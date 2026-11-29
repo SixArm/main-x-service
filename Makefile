@@ -24,8 +24,8 @@ ci-minimum-supported-rust-version:
 test-benchmarks:
 	scripts/ci-check.sh bench
 
-# Measure test coverage of the un-gated suite with cargo-tarpaulin, one
-# report per crate under target/tarpaulin/ (spec/testing §1.5). A report,
+# Measure test coverage of the un-gated suite with cargo-llvm-cov, one
+# report per crate under target/llvm-cov/ (spec/testing §1.5). A report,
 # not a gate. Pass CRATES="path/to/crate ..." to narrow it.
 test-coverage:
 	bin/make-test-coverage $(CRATES)

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Measure test coverage with cargo-tarpaulin (spec/testing §1.5).
+# Measure test coverage with cargo-llvm-cov (spec/testing §1.5).
 #
-# Runs `cargo tarpaulin` in every crate (or the crates named as arguments)
+# Runs `cargo llvm-cov` in every crate (or the crates named as arguments)
 # over the un-gated suite — DB-gated tests stay skipped, as in `cargo test` —
-# and writes an HTML and an LCOV report to <crate>/target/tarpaulin/. A
+# and writes an HTML and an LCOV report to <crate>/target/llvm-cov/. A
 # report, not a gate: it exits non-zero only when a crate's tests fail.
 #
-# Needs: cargo install cargo-tarpaulin
+# Needs: cargo install cargo-llvm-cov
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
-if ! cargo tarpaulin --version >/dev/null 2>&1; then
-  echo "cargo-tarpaulin is not installed:  cargo install cargo-tarpaulin" >&2
+if ! cargo llvm-cov --version >/dev/null 2>&1; then
+  echo "cargo-llvm-cov is not installed:  cargo install cargo-llvm-cov" >&2
   exit 2
 fi
 
@@ -28,9 +28,11 @@ summary=()
 for crate in "${crates[@]}"; do
   echo "==> ${crate}"
   log="$(mktemp)"
-  if (cd "${crate}" && cargo tarpaulin --skip-clean --timeout 300 \
-        --out Html --out Lcov --output-dir target/tarpaulin) 2>&1 | tee "${log}"; then
-    figure="$(grep -E '^[0-9.]+% coverage' "${log}" | tail -1)"
+  if (cd "${crate}" && cargo llvm-cov --no-report --ignore-filename-regex "/\.cargo/registry/" \
+        && cargo llvm-cov report --html --output-dir target/llvm-cov \
+        && cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info \
+        && cargo llvm-cov report) 2>&1 | tee "${log}"; then
+    figure="$(grep -E '^TOTAL' "${log}" | tail -1 | awk '{print $(NF-3)}')"
     summary+=("${crate}: ${figure:-no figure reported}")
   else
     summary+=("${crate}: FAILED")

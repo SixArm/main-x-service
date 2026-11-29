@@ -43,7 +43,7 @@ and most-frequently-run to most expensive:
 | **Request / integration tests** (gated) | `cargo test -- --ignored` | Yes (Postgres) | Full HTTP request/response cycles against a live database |
 | **Doc tests** (un-gated) | `cargo test --doc` | No | Public-API examples in `///` doc comments stay compilable and correct |
 | **Benchmarks** | `cargo bench` (Criterion) | No | Statistical performance of matching / search / validation hot paths |
-| **Coverage** | `make test-coverage` (`cargo tarpaulin`) | No | Which lines the un-gated suite reaches; a report, not a gate |
+| **Coverage** | `make test-coverage` (`cargo llvm-cov`) | No | Which lines the un-gated suite reaches; a report, not a gate |
 
 The design intent: a contributor on a database-less laptop runs
 `cargo test` and gets a fully green, meaningful signal. The
@@ -139,12 +139,12 @@ compile and link; reports land in `target/criterion/`.
 
 ### 1.5 Test coverage
 
-Coverage is measured with **`cargo-tarpaulin`** (`cargo install
-cargo-tarpaulin`). `make test-coverage` runs `bin/make-test-coverage`, which
-runs `cargo tarpaulin` in every crate (or the crates named in
+Coverage is measured with **`cargo-llvm-cov`** (`cargo install
+cargo-llvm-cov`). `make test-coverage` runs `bin/make-test-coverage`, which
+runs `cargo llvm-cov` in every crate (or the crates named in
 `CRATES="path/to/crate ..."`) over the un-gated suite, so DB-gated tests
 stay skipped exactly as in `cargo test`. Each crate writes an HTML and an
-LCOV report to its own `target/tarpaulin/`. The script prints one
+LCOV report to its own `target/llvm-cov/`. The script prints one
 `line coverage` figure per crate and a closing summary.
 
 Coverage is **a report, not a gate**: no threshold fails the build, because
