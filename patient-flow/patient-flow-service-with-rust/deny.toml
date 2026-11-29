@@ -12,7 +12,10 @@ yanked = "warn"
 # An ignore that matches nothing hides the next real advisory with the
 # same id, so add one back only for an advisory this tree actually hits,
 # with its reason.
-ignore = []
+ignore = [
+    "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend bug, no patch; backend is opt-in (cfg/target-feature) and no build here sets it
+    "RUSTSEC-2026-0543", # chrono (unmaintained, no patch), dev-only via axa-test -> axum-test -> expect-json
+]
 
 [licenses]
 version = 2

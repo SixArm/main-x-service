@@ -14,6 +14,9 @@ yanked = "warn"
 # these (an unused ignore is a harmless warning). Real, actionable
 # advisories NOT on this list still fail the build.
 ignore = [
+    "RUSTSEC-2026-0555", # chrono-tz (unmaintained, no patch), dev-dependency only
+    "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend bug, no patch; backend is opt-in (cfg/target-feature) and no build here sets it
+    "RUSTSEC-2026-0543", # chrono (unmaintained, no patch), dev-only via axa-test -> axum-test -> expect-json
     "RUSTSEC-2024-0370", # proc-macro-error (unmaintained), transitive
     "RUSTSEC-2024-0384", # instant (unmaintained), transitive
     "RUSTSEC-2024-0436", # paste (unmaintained), transitive

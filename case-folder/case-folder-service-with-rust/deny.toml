@@ -14,6 +14,7 @@ yanked = "warn"
 # these (an unused ignore is a harmless warning). Real, actionable
 # advisories NOT on this list still fail the build.
 ignore = [
+    "RUSTSEC-2026-0543", # chrono (unmaintained, no patch), dev-only via axa-test -> axum-test -> expect-json
     "RUSTSEC-2024-0370", # proc-macro-error (unmaintained), transitive
     "RUSTSEC-2024-0384", # instant (unmaintained), transitive
     "RUSTSEC-2024-0436", # paste (unmaintained), transitive
