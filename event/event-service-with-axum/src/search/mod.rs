@@ -625,7 +625,10 @@ mod tests {
         engine.delete_event(&a.id.to_string()).unwrap();
         engine.reload().unwrap();
         assert!(
-            engine.search("location_name:Zephyrhall", 10).unwrap().is_empty(),
+            engine
+                .search("location_name:Zephyrhall", 10)
+                .unwrap()
+                .is_empty(),
             "a deleted event is not found"
         );
         engine.optimize().unwrap();
