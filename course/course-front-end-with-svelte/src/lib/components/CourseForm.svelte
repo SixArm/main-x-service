@@ -152,8 +152,9 @@
         </LabeledField>
         <LabeledField label={t("form.status")} for="status">
             <select id="status" bind:value={form.value.status}>
-                {#each COURSE_STATUSES as s}<option value={s}>{s}</option
-                    >{/each}
+                {#each COURSE_STATUSES as s}<option value={s}>
+                        {s}
+                    </option>{/each}
             </select>
         </LabeledField>
     </FieldRow>
@@ -207,9 +208,9 @@
                 }}
             >
                 <option value="">—</option>
-                {#each EDUCATIONAL_LEVEL_OPTIONS as l}<option value={l}
-                        >{l}</option
-                    >{/each}
+                {#each EDUCATIONAL_LEVEL_OPTIONS as l}<option value={l}>
+                        {l}
+                    </option>{/each}
             </select>
         </LabeledField>
         <LabeledField
@@ -313,7 +314,9 @@
             type="button"
             class="button"
             onclick={() => form.reset()}
-            disabled={form.submitting}>{t("form.reset")}</button
+            disabled={form.submitting}
         >
+            {t("form.reset")}
+        </button>
     </div>
 </form>

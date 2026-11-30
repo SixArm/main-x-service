@@ -111,11 +111,12 @@
     <header class="row" style="justify-content: space-between">
         <h1>{course.name}</h1>
         <div class="row">
-            <a href={`/courses/${id}/edit`} class="button">{t("detail.edit")}</a
-            >
-            <a href={`/courses/${id}/audit`} class="button"
-                >{t("detail.audit")}</a
-            >
+            <a href={`/courses/${id}/edit`} class="button">
+                {t("detail.edit")}
+            </a>
+            <a href={`/courses/${id}/audit`} class="button">
+                {t("detail.audit")}
+            </a>
             <button
                 class="button"
                 onclick={handleExportGdpr}
@@ -123,9 +124,9 @@
             >
                 {exporting ? t("detail.exportingGdpr") : t("detail.exportGdpr")}
             </button>
-            <button class="button danger" onclick={handleDelete}
-                >{t("detail.delete")}</button
-            >
+            <button class="button danger" onclick={handleDelete}>
+                {t("detail.delete")}
+            </button>
         </div>
     </header>
 
@@ -151,16 +152,20 @@
                 {#if course.url}<a
                         href={course.url}
                         target="_blank"
-                        rel="noopener">{course.url}</a
-                    >{:else}{t("detail.empty")}{/if}
+                        rel="noopener"
+                    >
+                        {course.url}
+                    </a>{:else}{t("detail.empty")}{/if}
             </dd>
             <dt>{t("detail.license")}</dt>
             <dd>
                 {#if course.license}<a
                         href={course.license}
                         target="_blank"
-                        rel="noopener">{course.license}</a
-                    >{:else}{t("detail.empty")}{/if}
+                        rel="noopener"
+                    >
+                        {course.license}
+                    </a>{:else}{t("detail.empty")}{/if}
             </dd>
             <dt>{t("detail.free")}</dt>
             <dd>
@@ -186,8 +191,10 @@
                                 href={identifier.url}
                                 target="_blank"
                                 rel="noopener"
-                                class="small">↗</a
-                            >{/if}
+                                class="small"
+                            >
+                                ↗
+                            </a>{/if}
                     </li>
                 {/each}
             </ul>
@@ -240,15 +247,15 @@
                 {#each course.instances as inst}
                     <li>
                         <strong>{instanceLabel(inst)}</strong>
-                        {#if inst.status}<span class="muted small"
-                                >{inst.status}</span
-                            >{/if}
+                        {#if inst.status}<span class="muted small">
+                                {inst.status}
+                            </span>{/if}
                         {#if inst.maximum_attendee_capacity != null}
-                            <span class="muted small"
-                                >{t("detail.capacity")}
+                            <span class="muted small">
+                                {t("detail.capacity")}
                                 {inst.enrolled_count ??
-                                    0}/{inst.maximum_attendee_capacity}</span
-                            >
+                                    0}/{inst.maximum_attendee_capacity}
+                            </span>
                         {/if}
                     </li>
                 {/each}
