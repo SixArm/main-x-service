@@ -25,7 +25,7 @@ Two spec shapes exist on purpose and are not being unified:
 | Shape | Used by | Layout | Live task queue |
 |---|---|---|---|
 | Numbered | entity registries, matcher crates, front-ends | `spec/01-*.md` … (§1–§18, or §1–§25 for matchers) | §13 |
-| Topic-named | the five consumer apps | `spec/<topic>.md` + `requirements.md`/`design.md`/`tasks.md` | `spec/tasks.md` |
+| Topic-named | the consumer apps | `spec/<topic>.md` + `requirements.md`/`design.md`/`tasks.md` | `spec/tasks.md` |
 
 There is no per-subproject `plan.md`: planning content lives in the
 spec itself (§8–§12 numbered, `design.md` topic-named). The repo root
@@ -36,8 +36,8 @@ additionally keeps cross-cutting [`plan.md`](../plan.md) and
 
 No root `Cargo.toml` — **each crate is its own workspace**. This is
 deliberate (see `agents/share/architecture.md`), so nothing can build
-or check `--workspace`; every script iterates the ~55 crates
-individually (`scripts/ci-crates.sh`).
+or check `--workspace`; every script iterates the 25 crates
+(and any nested `migration/`/`fuzz/` workspaces) individually (`scripts/ci-crates.sh`).
 
 Four crate families, each entity nested under its own top-level
 directory (`person/`, `place/`, `organization/`, …):
@@ -66,11 +66,13 @@ directory (`person/`, `place/`, `organization/`, …):
   (the SSO provider) and `link/link-graph-service-with-axum/` (the
   read-model aggregator); neither is an entity registry.
 
-Consumer apps (`case-folder/`, `patient-flow/`,
-`workforce-planning-management/`, `contact-relationship-management/`,
-`content-management-system/`) *consume* the registries rather than
-being one; they use the topic-named spec shape and their own
-service+front-end pair.
+Consumer apps *consume* the registries rather than being one; they use
+the topic-named spec shape and their own service+front-end pair. Only
+`case-folder/` and `patient-flow/` are in this tree today;
+workforce-planning-management, contact-relationship-management,
+content-management-system and project-portfolio-management live in their
+own repositories (linked from `agents/share/overview.md`), even though some
+still appear in `ci/front-end-e2e-suites.txt` or as `entity-ref` consumers.
 
 Full map: [`agents/share/overview.md`](../agents/share/overview.md).
 Layered request flow and the two internal shapes in detail:
@@ -109,6 +111,14 @@ OpenTelemetry OTLP rollout, `PRO-H12`; header-based API versioning,
 
 ## Verifying a change (do this before calling it done)
 
+One-command local gate (`spec/local-ci/`): `make ci` runs the fast tier,
+change-aware against `origin/main` (fmt, docs, clippy, test, front-end
+check/vitest/lint on what the diff touches); `make ci-full` adds deny, msrv,
+bench, test-db and the Playwright suites in `ci/front-end-e2e-suites.txt`.
+A stage that cannot run is reported `SKIPPED`, never green. `make hooks`
+installs an opt-in pre-push hook; `make test-coverage` and
+`make ci-minimum-supported-rust-version` also exist. Per stage:
+
 ```sh
 scripts/ci-check.sh fmt      <crate>     # cargo fmt --check
 scripts/ci-check.sh clippy   <crate>     # cargo clippy --all-targets -- -D warnings
@@ -124,11 +134,10 @@ Every stage shells out through `scripts/ci-crates.sh` so Codeberg
 byte-identical commands. Verify independently rather than trusting a
 port compiled the first time — a clean `cargo build` does not imply
 clippy-pedantic-clean, MSRV-clean, or that the new tests actually run
-(see `feedback_verify_dont_infer` for why this matters here
-specifically).
+(a past port that only compiled was not actually verified).
 
 **MSRV** is current stable minus two, in [`ci/msrv.txt`](../ci/msrv.txt)
-(today 1.96) — declared per crate (`rust-version` in every
+(today 1.98; policy in `spec/rust-msrv-n-minus-2/`) — declared per crate (`rust-version` in every
 `[package]`; there's no root manifest to inherit from) and checked
 against that file, not hand-derived per crate.
 
@@ -150,6 +159,17 @@ scripts/ci-check.sh test-db <crate>
 scripts/test-db.sh down <crate>
 TEST_DB_PORT=5433 scripts/test-db.sh up <crate>   # a second one alongside
 ```
+
+## Governance and release
+
+`GOVERNANCE.md`, `MAINTAINERS.md` and `AI_STATEMENT.md` say who decides what:
+the maintainer merges, cuts releases and tags; publishing to crates.io is a
+decided, outward step. Each subproject keeps its own `CHANGELOG.md`; the root
+`CHANGELOG.md` and `NEWS.md` record only monorepo-wide events. Cross-cutting
+specs live in the root `spec/` (for example `local-ci`, `rust-msrv-n-minus-2`,
+`monorepo-github-pages`, `tech-stack`, `testing`); the docs site subtree
+(`main-x-service.github.io/`) publishes with `make github-pages`. CI runs on
+GitHub (`.github/workflows/ci.yml`, `fuzz.yml`) and Codeberg (`.woodpecker.yml`).
 
 ## Family-wide conventions that are easy to violate by accident
 

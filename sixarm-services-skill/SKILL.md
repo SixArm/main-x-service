@@ -141,6 +141,15 @@ record — matching only ever asks "are these two records of the *same
 entity kind* the same real thing," never "how are these two different
 kinds of record related."
 
+## Try it
+
+`tutorials/` has six live-verified walkthroughs (getting started, identity
+lifecycle, authentication and ABAC, cross-service linking, bulk import/export,
+the event bus). `examples/` holds Podman Compose stacks, synthetic JSONL
+fixtures with deliberate duplicate pairs, an ABAC policy cookbook and `.http`
+request collections. Each service runs from its own directory with
+`cargo run --release` (there is no root Cargo workspace).
+
 ## Where to go deeper
 
 - [`agents/share/overview.md`](../agents/share/overview.md) — the full
