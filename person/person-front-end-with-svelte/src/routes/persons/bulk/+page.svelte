@@ -357,13 +357,13 @@
         >
             <select id="bulk-import-format" bind:value={importFormat}>
                 {#each BULK_IMPORT_FORMATS as fmt (fmt)}
-                    <option value={fmt}
-                        >{t(
+                    <option value={fmt}>
+                        {t(
                             fmt === "jsonl"
                                 ? "bulk.format.jsonl"
                                 : "bulk.format.csv",
-                        )}</option
-                    >
+                        )}
+                    </option>
                 {/each}
             </select>
         </LabeledField>
@@ -495,9 +495,9 @@
                 {/each}
             </select>
         </label>
-        <button type="button" class="button" onclick={loadJobs}
-            >{t("bulk.jobs.refresh")}</button
-        >
+        <button type="button" class="button" onclick={loadJobs}>
+            {t("bulk.jobs.refresh")}
+        </button>
     </div>
     <p class="muted small">{t("bulk.jobs.orderNote")}</p>
     {#if jobsError}<div class="banner error" role="alert">{jobsError}</div>{/if}

@@ -118,11 +118,12 @@
             <button class="button" aria-pressed={masked} onclick={toggleMasked}>
                 {masked ? t("detail.showFull") : t("detail.showMasked")}
             </button>
-            <a href={`/persons/${id}/edit`} class="button">{t("detail.edit")}</a
-            >
-            <a href={`/persons/${id}/audit`} class="button"
-                >{t("detail.audit")}</a
-            >
+            <a href={`/persons/${id}/edit`} class="button">
+                {t("detail.edit")}
+            </a>
+            <a href={`/persons/${id}/audit`} class="button">
+                {t("detail.audit")}
+            </a>
             <button
                 class="button"
                 onclick={handleExportGdpr}
@@ -130,9 +131,9 @@
             >
                 {exporting ? t("detail.exportingGdpr") : t("detail.exportGdpr")}
             </button>
-            <button class="button danger" onclick={handleDelete}
-                >{t("detail.delete")}</button
-            >
+            <button class="button danger" onclick={handleDelete}>
+                {t("detail.delete")}
+            </button>
         </div>
     </header>
 
@@ -193,9 +194,9 @@
                         ]
                             .filter(Boolean)
                             .join(", ")}
-                        {#if a.use_type}<span class="muted small"
-                                >({a.use_type})</span
-                            >{/if}
+                        {#if a.use_type}<span class="muted small">
+                                ({a.use_type})
+                            </span>{/if}
                     </li>
                 {/each}
             </ul>
@@ -220,9 +221,9 @@
                 {#each person.emergency_contacts as ec}
                     <li>
                         <strong>{ec.name}</strong> — {ec.relationship}
-                        {#if ec.is_primary}<span class="muted small"
-                                >({t("detail.primary")})</span
-                            >{/if}
+                        {#if ec.is_primary}<span class="muted small">
+                                ({t("detail.primary")})
+                            </span>{/if}
                     </li>
                 {/each}
             </ul>
