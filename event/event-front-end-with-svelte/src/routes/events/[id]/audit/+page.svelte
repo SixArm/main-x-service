@@ -51,17 +51,19 @@
                 <li>
                     <header class="row">
                         <code>{entry.action}</code>
-                        <span class="muted small"
-                            >{new Date(entry.created_at).toLocaleString()}</span
-                        >
-                        {#if entry.user_id}<span class="muted small"
-                                >{t("audit.by")} {entry.user_id}</span
-                            >{/if}
+                        <span class="muted small">
+                            {new Date(entry.created_at).toLocaleString()}
+                        </span>
+                        {#if entry.user_id}<span class="muted small">
+                                {t("audit.by")}
+                                {entry.user_id}
+                            </span>{/if}
                     </header>
                     {#if entry.new_values}
                         <details>
-                            <summary class="small">{t("audit.payload")}</summary
-                            >
+                            <summary class="small">
+                                {t("audit.payload")}
+                            </summary>
                             <pre class="small">{JSON.stringify(
                                     entry.new_values,
                                     null,
