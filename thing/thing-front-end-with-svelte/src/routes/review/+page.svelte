@@ -530,9 +530,9 @@
                 <table class="compare" data-testid="review-breakdown">
                     <thead>
                         <tr>
-                            <th scope="col"
-                                >{t("review.breakdown.component")}</th
-                            >
+                            <th scope="col">
+                                {t("review.breakdown.component")}
+                            </th>
                             <th scope="col">{t("review.breakdown.weight")}</th>
                             <th scope="col">{t("review.breakdown.score")}</th>
                         </tr>
