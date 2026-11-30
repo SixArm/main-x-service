@@ -122,9 +122,9 @@
                 {masked ? t("detail.showFull") : t("detail.showMasked")}
             </button>
             <a href={`/places/${id}/edit`} class="button">{t("detail.edit")}</a>
-            <a href={`/places/${id}/audit`} class="button"
-                >{t("detail.audit")}</a
-            >
+            <a href={`/places/${id}/audit`} class="button">
+                {t("detail.audit")}
+            </a>
             <button
                 class="button"
                 onclick={handleExportGdpr}
@@ -132,9 +132,9 @@
             >
                 {exporting ? t("detail.exportingGdpr") : t("detail.exportGdpr")}
             </button>
-            <button class="button danger" onclick={handleDelete}
-                >{t("detail.delete")}</button
-            >
+            <button class="button danger" onclick={handleDelete}>
+                {t("detail.delete")}
+            </button>
         </div>
     </header>
 
@@ -158,8 +158,10 @@
                 {#if place.url}<a
                         href={place.url}
                         target="_blank"
-                        rel="noopener">{place.url}</a
-                    >{:else}—{/if}
+                        rel="noopener"
+                    >
+                        {place.url}
+                    </a>{:else}—{/if}
             </dd>
             <dt>{t("detail.telephone")}</dt>
             <dd>{place.telephone ?? "—"}</dd>
@@ -210,14 +212,14 @@
             <ul>
                 {#each place.identifiers as identifier}
                     <li>
-                        <strong
-                            >{typeof identifier.identifier_type === "string"
+                        <strong>
+                            {typeof identifier.identifier_type === "string"
                                 ? identifier.identifier_type
                                 : translate("detail.identifierCustom").replace(
                                       "{value}",
                                       identifier.identifier_type.Custom,
-                                  )}</strong
-                        >
+                                  )}
+                        </strong>
                         <code>{identifier.value}</code>
                     </li>
                 {/each}
