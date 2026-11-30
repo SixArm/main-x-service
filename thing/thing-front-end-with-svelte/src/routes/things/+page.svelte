@@ -136,22 +136,22 @@
         onsearch={runSearch}
     />
     <div class="row small">
-        <label
-            ><input type="checkbox" bind:checked={fuzzy} />
-            {t("things.fuzzy")}</label
-        >
-        <label
-            ><input type="checkbox" bind:checked={phonetic} />
-            {t("things.phonetic")}</label
-        >
-        <label
-            ><input
+        <label>
+            <input type="checkbox" bind:checked={fuzzy} />
+            {t("things.fuzzy")}
+        </label>
+        <label>
+            <input type="checkbox" bind:checked={phonetic} />
+            {t("things.phonetic")}
+        </label>
+        <label>
+            <input
                 type="checkbox"
                 bind:checked={maskSensitive}
                 onchange={() => runSearch(query)}
             />
-            {t("things.maskSensitive")}</label
-        >
+            {t("things.maskSensitive")}
+        </label>
         <span class="muted" style="margin-left: auto">
             {loading
                 ? t("things.loading")

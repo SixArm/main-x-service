@@ -179,7 +179,9 @@
             type="button"
             class="button"
             onclick={() => form.reset()}
-            disabled={form.submitting}>{t("form.reset")}</button
+            disabled={form.submitting}
         >
+            {t("form.reset")}
+        </button>
     </div>
 </form>

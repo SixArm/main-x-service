@@ -36,9 +36,9 @@
                     <header>
                         <strong>{r.thing.name}</strong>
                         <!-- data-quality drives the per-bucket pill colour in CSS. -->
-                        <span class="quality" data-quality={r.confidence}
-                            >{r.confidence}</span
-                        >
+                        <span class="quality" data-quality={r.confidence}>
+                            {r.confidence}
+                        </span>
                         <!-- Score is 0..1 from the API; show as a whole percentage. -->
                         <span class="score">{(r.score * 100).toFixed(0)}%</span>
                     </header>
@@ -47,17 +47,17 @@
                                 .additional_type}{/if}
                         <!-- Link to the candidate, abbreviating its UUID for readability. -->
                         {#if r.thing.id}
-                            · <a href={`/things/${r.thing.id}`}
-                                >{r.thing.id.slice(0, 8)}…</a
-                            >{/if}
+                            · <a href={`/things/${r.thing.id}`}>
+                                {r.thing.id.slice(0, 8)}…
+                            </a>{/if}
                     </div>
                     <!-- Optional per-component breakdown; each line only shows
                          when that component actually contributed (non-null). -->
                     {#if r.breakdown}
                         <details>
-                            <summary class="small"
-                                >{t("results.scoreBreakdown")}</summary
-                            >
+                            <summary class="small">
+                                {t("results.scoreBreakdown")}
+                            </summary>
                             <ul class="breakdown small">
                                 {#if r.breakdown.name_score != null}<li>
                                         {t("results.nameScore")}: {(

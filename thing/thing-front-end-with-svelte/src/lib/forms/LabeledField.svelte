@@ -38,8 +38,9 @@
 
 <div class="field" class:has-error={Boolean(error)}>
     <label for={htmlFor}>
-        {label}{#if required}<span class="required" aria-hidden="true">*</span
-            >{/if}
+        {label}{#if required}<span class="required" aria-hidden="true">
+                *
+            </span>{/if}
     </label>
     <!-- The caller-provided control (input/select/textarea). -->
     {@render children()}
