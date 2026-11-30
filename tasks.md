@@ -9080,3 +9080,14 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   create sent `"FileCabinet"` / `"RecordsRoom"` as bare strings, which
   place-service's tagged `PlaceType` refuses with `422`, and now sends them
   as `{"Other": …}` (fixed, with its search envelope).
+
+## Phase 14 — axa 0.24 upgrade (2026-11-30)
+
+- [ ] **AXA-24 (L)** Move every axa crate from 0.20 to 0.24, services and their
+  `fuzz/` sub-crates together. Dependabot's fuzz-only bumps (PRs 1112–1114:
+  care-pathway, case, organization) were closed because a fuzz crate on 0.24
+  beside a service on 0.20 fails `--locked` ("cannot update the lock file"),
+  and `axa-test` must move in step. Read axa's changelog for 0.21–0.24 first,
+  upgrade one service end to end (clippy, `test`, `test-db`, `msrv`, `fuzz`),
+  check the MSRV (`ci/msrv.txt`) against axa's `rust-version`, then roll the
+  rest; update `agents/share/axa.md`, which names `axa = "0.20"`.
