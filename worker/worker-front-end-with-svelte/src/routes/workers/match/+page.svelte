@@ -63,41 +63,30 @@
 <section class="surface stack">
     <form onsubmit={runMatch} class="stack">
         <FieldRow>
-            <LabeledField label={t("match.family")} for="m-family" required
-                ><input
-                    id="m-family"
-                    bind:value={family}
-                    required
-                /></LabeledField
-            >
+            <LabeledField label={t("match.family")} for="m-family" required>
+                <input id="m-family" bind:value={family} required />
+            </LabeledField>
             <LabeledField
                 label={t("match.given")}
                 for="m-given"
                 required
                 hint={t("match.givenHint")}
-                ><input
-                    id="m-given"
-                    bind:value={given}
-                    required
-                /></LabeledField
             >
+                <input id="m-given" bind:value={given} required />
+            </LabeledField>
         </FieldRow>
         <FieldRow>
-            <LabeledField label={t("match.birthDate")} for="m-dob"
-                ><input
-                    id="m-dob"
-                    type="date"
-                    bind:value={birthDate}
-                /></LabeledField
-            >
+            <LabeledField label={t("match.birthDate")} for="m-dob">
+                <input id="m-dob" type="date" bind:value={birthDate} />
+            </LabeledField>
             <LabeledField label={t("match.gender")} for="m-gender">
                 <select id="m-gender" bind:value={gender}>
                     {#each genders as g}<option value={g}>{g}</option>{/each}
                 </select>
             </LabeledField>
-            <LabeledField label={t("match.taxId")} for="m-tax"
-                ><input id="m-tax" bind:value={taxId} /></LabeledField
-            >
+            <LabeledField label={t("match.taxId")} for="m-tax">
+                <input id="m-tax" bind:value={taxId} />
+            </LabeledField>
             <LabeledField
                 label={t("match.threshold")}
                 for="m-threshold"
