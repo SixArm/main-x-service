@@ -19,9 +19,9 @@
     ] as const;
 </script>
 
-<svelte:head
-    ><title>{t("brand.name")} · {t("brand.tagline")}</title></svelte:head
->
+<svelte:head>
+    <title>{t("brand.name")} · {t("brand.tagline")}</title>
+</svelte:head>
 
 <div class="splash">
     <section class="hero" aria-labelledby="hero-title">

@@ -35,24 +35,24 @@
                 <li class="result">
                     <header>
                         <strong>{r.name}</strong>
-                        <span class="quality" data-quality={r.confidence}
-                            >{r.confidence}</span
-                        >
+                        <span class="quality" data-quality={r.confidence}>
+                            {r.confidence}
+                        </span>
                         <span class="score">{(r.score * 100).toFixed(0)}%</span>
                     </header>
                     <div class="meta small muted">
                         {#if r.course_code}{r.course_code}{/if}
                         <!-- Truncate the UUID to 8 chars for a compact, linkable hint. -->
                         {#if r.course_id}
-                            · <a href={`/courses/${r.course_id}`}
-                                >{r.course_id.slice(0, 8)}…</a
-                            >{/if}
+                            · <a href={`/courses/${r.course_id}`}>
+                                {r.course_id.slice(0, 8)}…
+                            </a>{/if}
                     </div>
                     {#if r.breakdown}
                         <details>
-                            <summary class="small"
-                                >{t("results.scoreBreakdown")}</summary
-                            >
+                            <summary class="small">
+                                {t("results.scoreBreakdown")}
+                            </summary>
                             <ul class="breakdown small">
                                 {#if r.breakdown.name_score != null}<li>
                                         {t("results.score.name")}: {(
@@ -69,8 +69,7 @@
                                             r.breakdown.provider_score * 100
                                         ).toFixed(0)}%
                                     </li>{/if}
-                                {#if r.breakdown.educational_level_score != null}<li
-                                    >
+                                {#if r.breakdown.educational_level_score != null}<li>
                                         {t("results.score.level")}: {(
                                             r.breakdown
                                                 .educational_level_score * 100
