@@ -33,9 +33,9 @@
                 <li class="result">
                     <header>
                         <strong>{r.event.name}</strong>
-                        <span class="quality" data-quality={r.quality}
-                            >{r.quality}</span
-                        >
+                        <span class="quality" data-quality={r.quality}>
+                            {r.quality}
+                        </span>
                         <span class="score">{(r.score * 100).toFixed(0)}%</span>
                     </header>
                     <div class="meta small muted">
@@ -46,15 +46,15 @@
                         {#if r.event.event_type}
                             · {r.event.event_type}{/if}
                         {#if r.event.id}
-                            · <a href={`/events/${r.event.id}`}
-                                >{r.event.id.slice(0, 8)}…</a
-                            >{/if}
+                            · <a href={`/events/${r.event.id}`}>
+                                {r.event.id.slice(0, 8)}…
+                            </a>{/if}
                     </div>
                     {#if r.breakdown}
                         <details>
-                            <summary class="small"
-                                >{t("results.breakdown")}</summary
-                            >
+                            <summary class="small">
+                                {t("results.breakdown")}
+                            </summary>
                             <ul class="breakdown small">
                                 <!-- Skip components the matcher left null (not applicable). -->
                                 {#each Object.entries(r.breakdown) as [field, score]}
