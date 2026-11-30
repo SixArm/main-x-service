@@ -217,8 +217,10 @@ const server = createServer(async (req, res) => {
     }
     if (!session.isAdmin) {
       return sendJson(res, 403, {
-        error: "forbidden",
-        description: "caller does not carry access=admin",
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "caller does not carry access=admin",
       });
     }
     const targetEmail =
