@@ -38,9 +38,9 @@
                             {r.worker.name.family}
                         </strong>
                         <!-- data-quality drives the badge colour via CSS. -->
-                        <span class="quality" data-quality={r.quality}
-                            >{r.quality}</span
-                        >
+                        <span class="quality" data-quality={r.quality}>
+                            {r.quality}
+                        </span>
                         <!-- Score is 0–1; render as a whole-number percentage. -->
                         <span class="score">{(r.score * 100).toFixed(0)}%</span>
                     </header>
@@ -50,15 +50,15 @@
                         {#if r.worker.gender}
                             · {r.worker.gender}{/if}
                         {#if r.worker.id}
-                            · <a href={`/workers/${r.worker.id}`}
-                                >{r.worker.id.slice(0, 8)}…</a
-                            >{/if}
+                            · <a href={`/workers/${r.worker.id}`}>
+                                {r.worker.id.slice(0, 8)}…
+                            </a>{/if}
                     </div>
                     {#if r.breakdown}
                         <details>
-                            <summary class="small"
-                                >{t("matchResults.breakdown")}</summary
-                            >
+                            <summary class="small">
+                                {t("matchResults.breakdown")}
+                            </summary>
                             <ul class="breakdown small">
                                 {#each Object.entries(r.breakdown) as [field, score]}
                                     <!-- Skip components that didn't contribute (null). -->
