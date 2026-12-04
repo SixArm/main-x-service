@@ -9451,3 +9451,32 @@ real gaps:
   warnings`; no secret scanning; OTLP missing in authentication and
   patient-flow; `/metrics.prom` missing in case-folder; no alert rules.
   *Verify:* each added to CI or the service.
+||||||| f03c09164
+- [ ] **CF-X1 (case-folder `spec/tasks.md`) — The folder store does not match thing-service's contract.**
+  *(found 2026-11-21, measuring case-folder coverage)* case-folder keeps
+  folders and volumes as Things, and its thing client writes `thing_type`
+  (`{"Other": "CaseFile"}`), `keywords` (`patient_id=`, `cabinet_path=`,
+  …) and `contained_in_thing`, updates with `PATCH /api/things/{id}`, and
+  reads search results from `{"things": [...]}`. thing-service has none
+  of those fields (its nearest is `additional_type`), routes `GET`/`PUT`/
+  `DELETE` only, and answers search with `{"results": [...], "total": n}`.
+  Against the real service a folder search is silently empty, a created
+  folder loses the fields that make it a folder, and a rename or move is
+  refused. Needs a decision: extend thing-service's model (type, keywords,
+  containment, `PATCH`), or re-model folders on what thing-service holds.
+  The place client had the same envelope drift (`places` vs `results`);
+  that one is fixed, since it changes nothing but the key read.
+  **Also the move log (found the same day).** case-folder records every
+  folder move as an Event, posting `event_type: {"Other": "FolderMove"}`,
+  `event_status: "Scheduled"` and `event_attendance_mode: "Offline"`.
+  event-service's `EventType` is a closed snake_case enum with no variant
+  that carries a string, and its status and attendance values are
+  snake_case, so it answers `422` (checked by posting case-folder's own
+  payload to event-service's router): against the real service no move is
+  ever recorded. The casing is case-folder's to fix; the type has nowhere to
+  go, so this is part of the same decision.
+  The place and patient clients were checked the same way (each posting
+  its own payload to the real router): patient works end to end; place's
+  create sent `"FileCabinet"` / `"RecordsRoom"` as bare strings, which
+  place-service's tagged `PlaceType` refuses with `422`, and now sends them
+  as `{"Other": …}` (fixed, with its search envelope).
