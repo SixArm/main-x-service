@@ -5,21 +5,27 @@
 //! [`agents/share/authorization-attributes.md`] §6: assigning a user's
 //! `users.attributes` (the string→strings subject-attribute map that is
 //! copied into the session at establishment and minted into the PASETO
-//! `attrs` claim). Until an operator assigns attributes a user has `{}`
-//! and is read-only under the default policy; machine peers are given a
-//! `svc=true` token by ops.
+//! `attrs` claim), plus time-bound `attribute_grants` (`NW-4`, NWS-H3).
+//! Until an operator assigns attributes a user has `{}` and is read-only
+//! under the default policy; machine peers are given a `svc=true` token
+//! by ops.
 //!
-//! This is a **CLI task first** (per §6): an HTTP admin API is a later
-//! follow-up once an operator UI needs it. Run with:
+//! Run with:
 //!
 //! ```text
-//! # show one user's current attributes
+//! # show one user's current permanent + active time-bound attributes
 //! cargo run -- task user_attributes email:alice@example.com
 //! cargo run -- task user_attributes op:show pid:0c4f1e2a-…
 //!
-//! # set (replace) one key's value list
+//! # set (replace) one permanent key's value list
 //! cargo run -- task user_attributes op:set email:alice@example.com key:access values:write
 //! cargo run -- task user_attributes op:set email:alice@example.com key:dept   values:cardiology,oncology
+//!
+//! # issue a time-bound grant (mandatory expires_in/expires_at, approver, reason)
+//! cargo run -- task user_attributes op:set email:alice@example.com key:access values:admin expires_in:2h approver:siro@nhs.wales reason:"INC-42 break-glass"
+//!
+//! # sweep expired time-bound grants and revoke affected sessions
+//! cargo run -- task user_attributes op:sweep
 //!
 //! # grant a machine peer everything
 //! cargo run -- task user_attributes op:set email:peer@svc key:svc values:true
@@ -29,12 +35,6 @@
 //! cargo run -- task user_attributes op:clear email:alice@example.com
 //! ```
 //!
-//! The parsing / validation / map-mutation core (`AttrCommand`,
-//! [`parse_values`], [`validate_key`], [`validate_value`], [`apply`]) is
-//! pure and unit-tested here; the [`Task`] impl only adds the DB lookup,
-//! the write via [`users::Model::set_attributes`], and the printed
-//! report.
-//!
 //! [`agents/share/authorization-attributes.md`]:
 //!     ../../../agents/share/authorization-attributes.md
 
@@ -42,7 +42,11 @@ use std::collections::BTreeMap;
 
 use axa::prelude::*;
 
-use crate::models::{auth_events::Model as AuthEvent, users};
+use crate::models::{
+    attribute_grants,
+    auth_events::{AttributeAssignmentMeta, Model as AuthEvent},
+    sessions, users,
+};
 
 /// How the target user is named on the command line: exactly one of
 /// `email:<addr>` or `pid:<uuid>`.
@@ -63,11 +67,10 @@ enum Selector {
 /// an operator).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttrCommand {
-    /// Print the current attributes; change nothing.
+    /// Print the current attributes and active grants; change nothing.
     Show,
-    /// Replace `key`'s value list with `values` (creating the key if
-    /// absent). `values` is non-empty (an empty list would match no
-    /// policy value anyway — use `Unset` to remove a key).
+    /// Replace `key`'s permanent value list with `values` (creating the key
+    /// if absent). `values` is non-empty (use `Unset` to remove a key).
     Set {
         /// The attribute key (validated by [`validate_key`]).
         key: String,
@@ -75,36 +78,55 @@ pub enum AttrCommand {
         /// [`validate_value`]; de-duplicated, order preserved).
         values: Vec<String>,
     },
-    /// Remove `key` entirely (no-op if absent).
+    /// Grant one time-bound attribute key/value list with mandatory
+    /// expiration, `approver`, and `reason` (`NW-4`, NWS-H3).
+    Grant {
+        /// The attribute key (validated by [`validate_key`]).
+        key: String,
+        /// The granted value list.
+        values: Vec<String>,
+        /// Relative duration (`"2h"`, `"30m"`), if supplied.
+        expires_in: Option<String>,
+        /// Explicit RFC 3339 expiry timestamp, if supplied.
+        expires_at: Option<String>,
+        /// Approved by whom.
+        approver: String,
+        /// Why granted (ticket / incident reference).
+        reason: String,
+    },
+    /// Remove `key` permanently and revoke active grants for `key`.
     Unset {
         /// The attribute key to remove.
         key: String,
     },
-    /// Remove every attribute (the user returns to read-only under the
-    /// default policy).
+    /// Remove every permanent attribute and revoke every active grant.
     Clear,
+    /// Sweep all overdue `attribute_grants` and revoke affected sessions.
+    Sweep,
 }
 
 impl AttrCommand {
-    /// The short op name for the audit trail (`show` / `set` / `unset` /
-    /// `clear`).
+    /// The short op name for the audit trail (`show` / `set` / `grant` /
+    /// `unset` / `clear` / `sweep`).
     #[must_use]
     pub fn op_name(&self) -> &'static str {
         match self {
             Self::Show => "show",
             Self::Set { .. } => "set",
+            Self::Grant { .. } => "grant",
             Self::Unset { .. } => "unset",
             Self::Clear => "clear",
+            Self::Sweep => "sweep",
         }
     }
 
     /// The attribute key this command changes, for the audit trail
-    /// (`Set` / `Unset`); `None` for `Show` / `Clear`.
+    /// (`Set` / `Grant` / `Unset`); `None` for `Show` / `Clear` / `Sweep`.
     #[must_use]
     pub fn changed_key(&self) -> Option<&str> {
         match self {
-            Self::Set { key, .. } | Self::Unset { key } => Some(key),
-            Self::Show | Self::Clear => None,
+            Self::Set { key, .. } | Self::Grant { key, .. } | Self::Unset { key } => Some(key),
+            Self::Show | Self::Clear | Self::Sweep => None,
         }
     }
 }
@@ -296,17 +318,16 @@ pub fn vocabulary() -> &'static AttributeVocabulary {
     })
 }
 
-/// Apply a parsed [`AttrCommand`] to an attribute map, returning the new
-/// map. Pure and total: `Show` returns the map unchanged; `Set` replaces
-/// (or inserts) one key; `Unset` removes one key (no-op if absent);
-/// `Clear` empties the map.
+/// Apply a parsed [`AttrCommand`] to a permanent attribute map, returning
+/// the new map. Time-bound `Grant` and `Sweep` operate on `attribute_grants`
+/// and leave the permanent map unchanged.
 #[must_use]
 pub fn apply(
     mut attrs: BTreeMap<String, Vec<String>>,
     command: &AttrCommand,
 ) -> BTreeMap<String, Vec<String>> {
     match command {
-        AttrCommand::Show => {}
+        AttrCommand::Show | AttrCommand::Grant { .. } | AttrCommand::Sweep => {}
         AttrCommand::Set { key, values } => {
             attrs.insert(key.clone(), values.clone());
         }
@@ -318,32 +339,55 @@ pub fn apply(
     attrs
 }
 
-/// Parse the CLI `op` / `key` / `values` arguments into an
-/// [`AttrCommand`], validating as it goes.
-///
-/// `op` defaults to `show`. `set` requires both `key` and `values`;
-/// `unset` requires `key`; `show` / `clear` take neither.
+/// Parse CLI arguments into an [`AttrCommand`], supporting optional
+/// time-bound grant flags (`expires_in`, `expires_at`, `approver`, `reason`)
+/// and `op:sweep`.
 ///
 /// # Errors
 ///
-/// Returns a human-readable message for an unknown `op`, a missing or
-/// invalid `key`, or missing / invalid `values`.
-fn parse_command(
+/// Returns a human-readable message on an unknown `op`, invalid/missing key
+/// or values, or a time-bound grant missing `approver`/`reason`.
+fn parse_command_with_grant(
     op: &str,
     key: Option<&str>,
     values: Option<&str>,
+    expires_in: Option<&str>,
+    expires_at: Option<&str>,
+    approver: Option<&str>,
+    reason: Option<&str>,
 ) -> std::result::Result<AttrCommand, String> {
     match op {
         "show" => Ok(AttrCommand::Show),
         "clear" => Ok(AttrCommand::Clear),
+        "sweep" => Ok(AttrCommand::Sweep),
         "set" => {
             let key = key.ok_or("`op:set` requires `key:<name>`")?;
             validate_key(key)?;
             let values = values.ok_or("`op:set` requires `values:<v1,v2,…>`")?;
-            Ok(AttrCommand::Set {
-                key: key.to_string(),
-                values: parse_values(values)?,
-            })
+            let parsed_values = parse_values(values)?;
+            let has_expiry = expires_in.is_some_and(|s| !s.trim().is_empty())
+                || expires_at.is_some_and(|s| !s.trim().is_empty());
+            if has_expiry {
+                let approver = attribute_grants::validate_approver(
+                    approver.ok_or("time-bound grant requires `approver:<who>`")?,
+                )?;
+                let reason = attribute_grants::validate_reason(
+                    reason.ok_or("time-bound grant requires `reason:<why>`")?,
+                )?;
+                Ok(AttrCommand::Grant {
+                    key: key.to_string(),
+                    values: parsed_values,
+                    expires_in: expires_in.map(str::to_string),
+                    expires_at: expires_at.map(str::to_string),
+                    approver,
+                    reason,
+                })
+            } else {
+                Ok(AttrCommand::Set {
+                    key: key.to_string(),
+                    values: parsed_values,
+                })
+            }
         }
         "unset" => {
             let key = key.ok_or("`op:unset` requires `key:<name>`")?;
@@ -353,9 +397,19 @@ fn parse_command(
             })
         }
         other => Err(format!(
-            "unknown op `{other}`: expected one of show | set | unset | clear"
+            "unknown op `{other}`: expected one of show | set | unset | clear | sweep"
         )),
     }
+}
+
+/// Legacy signature preserved for DB-free unit tests without expiry flags.
+#[cfg(test)]
+fn parse_command(
+    op: &str,
+    key: Option<&str>,
+    values: Option<&str>,
+) -> std::result::Result<AttrCommand, String> {
+    parse_command_with_grant(op, key, values, None, None, None, None)
 }
 
 /// Render an attribute map as stable, human-readable lines
@@ -372,8 +426,30 @@ fn render(attrs: &BTreeMap<String, Vec<String>>) -> String {
         .join("\n")
 }
 
+/// Render active time-bound grants for `op:show`.
+fn render_grants(grants: &[attribute_grants::Model]) -> String {
+    if grants.is_empty() {
+        return "  (none)".to_string();
+    }
+    grants
+        .iter()
+        .map(|g| {
+            format!(
+                "  #{} {} = {} (expires {} approver={:?} reason={:?})",
+                g.id,
+                g.attr_key,
+                g.values().join(", "),
+                g.expires_at.to_rfc3339(),
+                g.approver,
+                g.reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The `user_attributes` CLI task: assign / inspect a user's ABAC
-/// subject attributes. See the module docs for usage.
+/// subject attributes and time-bound grants. See the module docs for usage.
 pub struct UserAttributes;
 
 #[async_trait]
@@ -382,7 +458,7 @@ impl Task for UserAttributes {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "user_attributes".to_string(),
-            detail: "Assign or inspect a user's ABAC subject attributes (users.attributes → PASETO `attrs` claim). Args: (email:<addr>|pid:<uuid>) [op:show|set|unset|clear] [key:<name>] [values:<v1,v2,…>].".to_string(),
+            detail: "Assign or inspect a user's ABAC subject attributes and time-bound grants. Args: (email:<addr>|pid:<uuid>) [op:show|set|unset|clear|sweep] [key:<name>] [values:<v1,v2,…>] [expires_in:<dur>|expires_at:<rfc3339>] [approver:<who>] [reason:<why>].".to_string(),
         }
     }
 
@@ -394,65 +470,230 @@ impl Task for UserAttributes {
     /// Returns an error for bad / conflicting arguments, an unknown user,
     /// or a database failure.
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let selector = parse_selector(vars).map_err(|e| Error::string(&e))?;
         let op = vars.cli.get("op").map_or("show", String::as_str);
-        let command = parse_command(
+        let command = parse_command_with_grant(
             op,
             vars.cli.get("key").map(String::as_str),
             vars.cli.get("values").map(String::as_str),
+            vars.cli.get("expires_in").map(String::as_str),
+            vars.cli.get("expires_at").map(String::as_str),
+            vars.cli.get("approver").map(String::as_str),
+            vars.cli.get("reason").map(String::as_str),
         )
         .map_err(|e| Error::string(&e))?;
 
-        let user = find_target(&ctx.db, &selector).await?;
-        let before = user.attrs();
-
-        if matches!(command, AttrCommand::Show) {
-            println!("user {} <{}>", user.pid, user.email);
-            println!("attributes:\n{}", render(&before));
+        if matches!(command, AttrCommand::Sweep) {
+            let expired = crate::compliance::attribute_grant_expiry::sweep_expired(&ctx.db)
+                .await
+                .map_err(|e| Error::string(&e.to_string()))?;
+            println!("expired {expired} attribute grant(s)");
             return Ok(());
         }
 
-        // Enforce the configured attribute vocabulary on a `set` (catches
-        // typos like `dept=cardiolgy`). Unset/clear need no check.
-        if let AttrCommand::Set { key, values } = &command {
-            vocabulary()
-                .check(key, values)
-                .map_err(|e| Error::string(&e))?;
+        let selector = parse_selector(vars).map_err(|e| Error::string(&e))?;
+        let user = find_target(&ctx.db, &selector).await?;
+        let before_base = user.attrs();
+        let (before_effective, _, before_grants) =
+            attribute_grants::Model::effective_attrs_for_user(&ctx.db, &user).await?;
+
+        if matches!(command, AttrCommand::Show) {
+            println!("user {} <{}>", user.pid, user.email);
+            println!("permanent attributes:\n{}", render(&before_base));
+            println!(
+                "active time-bound grants:\n{}",
+                render_grants(&before_grants)
+            );
+            println!("effective attributes:\n{}", render(&before_effective));
+            return Ok(());
         }
 
-        let after = apply(before.clone(), &command);
-        let pid = user.pid;
-        let email = user.email.clone();
-        user.set_attributes(&ctx.db, users::attributes_to_value(&after))
-            .await?;
-        // SEC-A8: revoke the user's sessions so an attribute change takes
-        // effect immediately (a live session would otherwise keep minting
-        // tokens with the old attributes it snapshotted). Matches the admin
-        // HTTP API. No-op when the change was a no-op (before == after).
-        if before != after {
-            crate::models::sessions::Model::revoke_all_for_user(&ctx.db, pid).await?;
+        let optional_approver = vars
+            .cli
+            .get("approver")
+            .map(|v| attribute_grants::validate_approver(v))
+            .transpose()
+            .map_err(|e| Error::string(&e))?;
+        let optional_reason = vars
+            .cli
+            .get("reason")
+            .map(|v| attribute_grants::validate_reason(v))
+            .transpose()
+            .map_err(|e| Error::string(&e))?;
+
+        if let AttrCommand::Grant {
+            key,
+            values,
+            expires_in,
+            expires_at,
+            approver,
+            reason,
+        } = &command
+        {
+            return execute_grant(
+                ctx,
+                &user,
+                &before_effective,
+                key,
+                values,
+                expires_in.as_deref(),
+                expires_at.as_deref(),
+                approver,
+                reason,
+            )
+            .await;
         }
 
-        // Durable audit row for the assignment (best-effort — never
-        // fails the task). Actor is `cli`; values are omitted (see
-        // `record_attribute_assignment_best_effort`).
-        AuthEvent::record_attribute_assignment_best_effort(
-            &ctx.db,
-            Some(&email),
-            pid,
-            command.op_name(),
-            command.changed_key(),
-            "cli",
-            // A CLI task has no request/connecting-peer address (T-14).
-            None,
+        execute_permanent_mutation(
+            ctx,
+            user,
+            &command,
+            &before_base,
+            &before_effective,
+            optional_approver.as_deref(),
+            optional_reason.as_deref(),
         )
-        .await;
-        tracing::info!(user_pid = %pid, op = op, "operator updated user ABAC attributes");
-        println!("user {pid} <{email}>");
-        println!("before:\n{}", render(&before));
-        println!("after:\n{}", render(&after));
-        Ok(())
+        .await
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_grant(
+    ctx: &AppContext,
+    user: &users::Model,
+    before_effective: &BTreeMap<String, Vec<String>>,
+    key: &str,
+    values: &[String],
+    expires_in: Option<&str>,
+    expires_at: Option<&str>,
+    approver: &str,
+    reason: &str,
+) -> Result<()> {
+    vocabulary()
+        .check(key, values)
+        .map_err(|e| Error::string(&e))?;
+    let max_ttl = attribute_grants::max_grant_ttl_from_env().map_err(|e| Error::string(&e))?;
+    let resolved_expiry = attribute_grants::resolve_expiry(
+        chrono::Local::now().fixed_offset(),
+        expires_in,
+        expires_at,
+        max_ttl,
+    )
+    .map_err(|e| Error::string(&e))?;
+
+    let grant = attribute_grants::Model::create(
+        &ctx.db,
+        user.pid,
+        key,
+        values,
+        resolved_expiry,
+        approver,
+        reason,
+        "cli",
+    )
+    .await?;
+    sessions::Model::revoke_all_for_user(&ctx.db, user.pid).await?;
+    let meta = AttributeAssignmentMeta {
+        approver: Some(approver),
+        reason: Some(reason),
+        expires_at: Some(resolved_expiry),
+    };
+    AuthEvent::record_attribute_assignment_with_meta_best_effort(
+        &ctx.db,
+        Some(&user.email),
+        user.pid,
+        "grant",
+        Some(key),
+        "cli",
+        &meta,
+        None,
+    )
+    .await;
+    let (after_effective, _, _) =
+        attribute_grants::Model::effective_attrs_for_user(&ctx.db, user).await?;
+    tracing::info!(
+        user_pid = %user.pid,
+        grant_id = grant.id,
+        key = %key,
+        expires_at = %resolved_expiry,
+        "operator granted time-bound ABAC attribute"
+    );
+    println!("user {} <{}>", user.pid, user.email);
+    println!(
+        "grant #{} expires {}",
+        grant.id,
+        resolved_expiry.to_rfc3339()
+    );
+    println!("before effective:\n{}", render(before_effective));
+    println!("after effective:\n{}", render(&after_effective));
+    Ok(())
+}
+
+async fn execute_permanent_mutation(
+    ctx: &AppContext,
+    user: users::Model,
+    command: &AttrCommand,
+    before_base: &BTreeMap<String, Vec<String>>,
+    before_effective: &BTreeMap<String, Vec<String>>,
+    approver: Option<&str>,
+    reason: Option<&str>,
+) -> Result<()> {
+    if let AttrCommand::Set { key, values } = command {
+        let require_expiry =
+            attribute_grants::require_expiry_from_env().map_err(|e| Error::string(&e))?;
+        if require_expiry && key == "access" && values.iter().any(|v| v == "admin") {
+            return Err(Error::string(
+                "standing access=admin assignments are disabled (AUTH_ADMIN_REQUIRE_EXPIRY=true); pass expires_in:<dur> approver:<who> reason:<why>",
+            ));
+        }
+        vocabulary()
+            .check(key, values)
+            .map_err(|e| Error::string(&e))?;
+    }
+
+    let pid = user.pid;
+    let email = user.email.clone();
+    let after_base = apply(before_base.clone(), command);
+    let updated = user
+        .set_attributes(&ctx.db, users::attributes_to_value(&after_base))
+        .await?;
+    let grants_revoked = match command {
+        AttrCommand::Unset { key } => {
+            !attribute_grants::Model::revoke_key_for_user(&ctx.db, pid, key)
+                .await?
+                .is_empty()
+        }
+        AttrCommand::Clear => !attribute_grants::Model::revoke_all_for_user(&ctx.db, pid)
+            .await?
+            .is_empty(),
+        _ => false,
+    };
+    if *before_base != after_base || grants_revoked {
+        sessions::Model::revoke_all_for_user(&ctx.db, pid).await?;
+    }
+
+    let meta = AttributeAssignmentMeta {
+        approver,
+        reason,
+        expires_at: None,
+    };
+    AuthEvent::record_attribute_assignment_with_meta_best_effort(
+        &ctx.db,
+        Some(&email),
+        pid,
+        command.op_name(),
+        command.changed_key(),
+        "cli",
+        &meta,
+        None,
+    )
+    .await;
+    let (after_effective, _, _) =
+        attribute_grants::Model::effective_attrs_for_user(&ctx.db, &updated).await?;
+    tracing::info!(user_pid = %pid, op = command.op_name(), "operator updated user ABAC attributes");
+    println!("user {pid} <{email}>");
+    println!("before:\n{}", render(before_effective));
+    println!("after:\n{}", render(&after_effective));
+    Ok(())
 }
 
 /// Parse the target [`Selector`] from the CLI args: exactly one of
@@ -620,6 +861,58 @@ mod tests {
         assert!(parse_command("unset", None, None).is_err()); // no key
         assert!(parse_command("frob", None, None).is_err()); // unknown op
         assert!(parse_command("set", Some("email"), Some("x")).is_err()); // reserved key
+    }
+
+    #[test]
+    fn parse_command_with_grant_parses_grant_and_sweep_and_requires_approver_reason() {
+        assert_eq!(
+            super::parse_command_with_grant("sweep", None, None, None, None, None, None).unwrap(),
+            AttrCommand::Sweep
+        );
+        assert_eq!(
+            super::parse_command_with_grant(
+                "set",
+                Some("access"),
+                Some("admin"),
+                Some("2h"),
+                None,
+                Some("siro@nhs.wales"),
+                Some("INC-42")
+            )
+            .unwrap(),
+            AttrCommand::Grant {
+                key: "access".to_string(),
+                values: vec!["admin".to_string()],
+                expires_in: Some("2h".to_string()),
+                expires_at: None,
+                approver: "siro@nhs.wales".to_string(),
+                reason: "INC-42".to_string(),
+            }
+        );
+        assert!(
+            super::parse_command_with_grant(
+                "set",
+                Some("access"),
+                Some("admin"),
+                Some("2h"),
+                None,
+                None,
+                Some("INC-42")
+            )
+            .is_err()
+        );
+        assert!(
+            super::parse_command_with_grant(
+                "set",
+                Some("access"),
+                Some("admin"),
+                Some("2h"),
+                None,
+                Some("siro@nhs.wales"),
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]

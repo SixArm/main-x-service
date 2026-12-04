@@ -138,11 +138,7 @@ pub async fn get_fhir_worker(
             {
                 return audit_unavailable();
             }
-            let worker = if obligations.iter().any(|o| o == "mask") {
-                crate::privacy::mask_worker(&worker)
-            } else {
-                worker
-            };
+            let worker = crate::privacy::mask_worker_with_obligations(&worker, &obligations, false);
             fhir_json(StatusCode::OK, &to_fhir_worker(&worker))
         }
         Ok(None) => fhir_json(
@@ -413,14 +409,16 @@ pub async fn search_fhir_workers(
                         let Some(obligations) = read_visibility(&caller, &worker) else {
                             continue;
                         };
-                        let worker = if obligations.iter().any(|o| o == "mask") {
-                            let masked = crate::privacy::mask_worker(&worker);
+                        let plan =
+                            authentication_verifier::MaskPlan::from_obligations(&obligations);
+                        let worker = if plan.is_empty() {
+                            worker
+                        } else {
+                            let masked = crate::privacy::mask_worker_with_plan(&worker, &plan);
                             if !masked_still_matches(&search_query, &masked) {
                                 continue;
                             }
                             masked
-                        } else {
-                            worker
                         };
                         let fhir_worker = to_fhir_worker(&worker);
                         fhir_entries.push(serde_json::json!({

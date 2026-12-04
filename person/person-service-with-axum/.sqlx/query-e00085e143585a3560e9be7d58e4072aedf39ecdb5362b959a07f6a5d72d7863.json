@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO siem_export_cursor (id, last_exported_seq, updated_at)\n         VALUES (1, $1, NOW())\n         ON CONFLICT (id) DO UPDATE\n         SET last_exported_seq = GREATEST(siem_export_cursor.last_exported_seq, EXCLUDED.last_exported_seq),\n             updated_at = NOW()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e00085e143585a3560e9be7d58e4072aedf39ecdb5362b959a07f6a5d72d7863"
+}

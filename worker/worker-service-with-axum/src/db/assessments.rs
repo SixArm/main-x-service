@@ -23,6 +23,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Result;
+use crate::compliance::data_encryption::{
+    self, CipherKeySet, decrypt_assessment_notes_with, decrypt_assessment_results_with,
+    encrypt_assessment_notes_with, encrypt_assessment_results_with, is_encrypted_notes,
+    is_encrypted_results,
+};
 use crate::db::convert::{date_to_time, offset_to_ts, time_to_date, ts_to_offset};
 use crate::db::models::{AssessmentRaw, worker_assessments as row};
 use crate::db::not_updated;
@@ -30,15 +35,26 @@ use crate::models::assessment::{
     Assessment, AssessmentCategory, AssessmentResult, AssessmentStatus,
 };
 
-/// Convert a stored row into the domain [`Assessment`].
+/// Convert a stored row into the domain [`Assessment`] using the configured
+/// column-encryption keys.
 ///
 /// # Errors
 ///
-/// Returns [`crate::Error::Internal`] when the row carries a category
-/// or status token outside the domain vocabulary, or a `results`
-/// payload that is not a list of assessment results — i.e. when the
-/// stored data has drifted from the model.
+/// Returns [`crate::Error::Internal`] when the row carries an unknown
+/// category/status token, malformed `results`, or an unreadable/tampered
+/// encrypted column envelope.
 pub fn to_domain(m: &row::Model) -> Result<Assessment> {
+    to_domain_with_keys(m, data_encryption::keys())
+}
+
+/// Convert a stored row into the domain [`Assessment`] using an explicit
+/// [`CipherKeySet`].
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Internal`] if tokens/payload are invalid or
+/// decryption fails (fail-closed on unavailable keys or bad AEAD tags).
+pub fn to_domain_with_keys(m: &row::Model, keys: &CipherKeySet) -> Result<Assessment> {
     let category = AssessmentCategory::from_token(&m.category).ok_or_else(|| {
         crate::Error::Internal(format!(
             "stored assessment {} has unknown category {:?}",
@@ -51,13 +67,10 @@ pub fn to_domain(m: &row::Model) -> Result<Assessment> {
             m.id, m.status
         ))
     })?;
-    let results: Vec<AssessmentResult> =
-        serde_json::from_value(m.results.clone()).map_err(|e| {
-            crate::Error::Internal(format!(
-                "stored assessment {} has malformed results: {e}",
-                m.id
-            ))
-        })?;
+    let results = decrypt_assessment_results_with(keys, m.id, m.worker_id, &m.results)
+        .map_err(|e| crate::Error::Internal(format!("assessment {} results: {e}", m.id)))?;
+    let notes = decrypt_assessment_notes_with(keys, m.id, m.worker_id, m.notes.as_deref())
+        .map_err(|e| crate::Error::Internal(format!("assessment {} notes: {e}", m.id)))?;
     Ok(Assessment {
         id: m.id,
         worker_id: m.worker_id,
@@ -68,14 +81,15 @@ pub fn to_domain(m: &row::Model) -> Result<Assessment> {
         administered_on: m.administered_on.map(time_to_date),
         expires_on: m.expires_on.map(time_to_date),
         administered_by: m.administered_by.clone(),
-        notes: m.notes.clone(),
+        notes,
         results,
         created_at: offset_to_ts(m.created_at),
         updated_at: offset_to_ts(m.updated_at),
     })
 }
 
-/// A domain [`Assessment`] as the row that will be stored.
+/// A domain [`Assessment`] as the row that will be stored, using the process
+/// data-encryption key set.
 ///
 /// Returns a `Model`, not an `ActiveModel`, so the caller can hash exactly
 /// the value it is about to write. `content_hash` is left `None` here and
@@ -84,11 +98,22 @@ pub fn to_domain(m: &row::Model) -> Result<Assessment> {
 ///
 /// # Errors
 ///
-/// Returns [`crate::Error::Internal`] when the results cannot be
-/// serialized.
+/// Returns [`crate::Error::Internal`] when results serialization or encryption
+/// fails.
 fn model_from_domain(a: &Assessment) -> Result<row::Model> {
-    let results = serde_json::to_value(&a.results)
-        .map_err(|e| crate::Error::Internal(format!("cannot serialize assessment results: {e}")))?;
+    model_from_domain_with_keys(a, data_encryption::keys())
+}
+
+/// A domain [`Assessment`] as a storage row using an explicit [`CipherKeySet`].
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Internal`] when serialization or encryption fails.
+pub fn model_from_domain_with_keys(a: &Assessment, keys: &CipherKeySet) -> Result<row::Model> {
+    let results = encrypt_assessment_results_with(keys, a.id, a.worker_id, &a.results)
+        .map_err(|e| crate::Error::Internal(format!("cannot encrypt assessment results: {e}")))?;
+    let notes = encrypt_assessment_notes_with(keys, a.id, a.worker_id, a.notes.as_deref())
+        .map_err(|e| crate::Error::Internal(format!("cannot encrypt assessment notes: {e}")))?;
     Ok(row::Model {
         id: a.id,
         worker_id: a.worker_id,
@@ -99,7 +124,7 @@ fn model_from_domain(a: &Assessment) -> Result<row::Model> {
         administered_on: a.administered_on.map(date_to_time),
         expires_on: a.expires_on.map(date_to_time),
         administered_by: a.administered_by.clone(),
-        notes: a.notes.clone(),
+        notes,
         results,
         created_at: ts_to_offset(a.created_at),
         updated_at: ts_to_offset(a.updated_at),
@@ -373,7 +398,15 @@ pub async fn update(
 /// round — setting `ActiveModel` fields and separately assembling a hash
 /// input — is what would let the digest describe something other than the
 /// stored row.
-fn apply_change(mut row: row::Model, change: &AssessmentUpdate) -> Result<row::Model> {
+fn apply_change(row: row::Model, change: &AssessmentUpdate) -> Result<row::Model> {
+    apply_change_with_keys(row, change, data_encryption::keys())
+}
+
+fn apply_change_with_keys(
+    mut row: row::Model,
+    change: &AssessmentUpdate,
+    keys: &CipherKeySet,
+) -> Result<row::Model> {
     if let Some(status) = change.status {
         row.status = status.as_str().to_string();
     }
@@ -393,15 +426,79 @@ fn apply_change(mut row: row::Model, change: &AssessmentUpdate) -> Result<row::M
         row.administered_by.clone_from(administered_by);
     }
     if let Some(notes) = &change.notes {
-        row.notes.clone_from(notes);
+        row.notes = encrypt_assessment_notes_with(keys, row.id, row.worker_id, notes.as_deref())
+            .map_err(|e| crate::Error::Internal(format!("cannot encrypt assessment notes: {e}")))?;
+    } else if keys.is_enabled() && row.notes.is_some() && !is_encrypted_notes(row.notes.as_deref())
+    {
+        row.notes =
+            encrypt_assessment_notes_with(keys, row.id, row.worker_id, row.notes.as_deref())
+                .map_err(|e| {
+                    crate::Error::Internal(format!("cannot encrypt assessment notes: {e}"))
+                })?;
     }
     if let Some(results) = &change.results {
-        row.results = serde_json::to_value(results).map_err(|e| {
-            crate::Error::Internal(format!("cannot serialize assessment results: {e}"))
-        })?;
+        row.results = encrypt_assessment_results_with(keys, row.id, row.worker_id, results)
+            .map_err(|e| {
+                crate::Error::Internal(format!("cannot encrypt assessment results: {e}"))
+            })?;
+    } else if keys.is_enabled() && !is_encrypted_results(&row.results) {
+        let plain: Vec<AssessmentResult> =
+            serde_json::from_value(row.results.clone()).map_err(|e| {
+                crate::Error::Internal(format!(
+                    "cannot parse assessment results for encryption: {e}"
+                ))
+            })?;
+        row.results = encrypt_assessment_results_with(keys, row.id, row.worker_id, &plain)
+            .map_err(|e| {
+                crate::Error::Internal(format!("cannot encrypt assessment results: {e}"))
+            })?;
     }
     row.updated_at = OffsetDateTime::now_utc();
     Ok(row)
+}
+
+/// Decrypt `stored` with any held active/retired key and re-encrypt
+/// `results` and `notes` under the active key, returning an updated row ready
+/// for [`write_hashed`].
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Internal`] when encryption is disabled or
+/// decryption/encryption fails.
+pub fn reencrypt_model_with_keys(stored: &row::Model, keys: &CipherKeySet) -> Result<row::Model> {
+    if !keys.is_enabled() {
+        return Err(crate::Error::Internal(
+            "cannot re-encrypt assessment row: data encryption key is disabled".to_string(),
+        ));
+    }
+    let results =
+        decrypt_assessment_results_with(keys, stored.id, stored.worker_id, &stored.results)
+            .map_err(|e| {
+                crate::Error::Internal(format!("assessment {} results: {e}", stored.id))
+            })?;
+    let notes =
+        decrypt_assessment_notes_with(keys, stored.id, stored.worker_id, stored.notes.as_deref())
+            .map_err(|e| crate::Error::Internal(format!("assessment {} notes: {e}", stored.id)))?;
+    let mut updated = stored.clone();
+    updated.results = encrypt_assessment_results_with(keys, stored.id, stored.worker_id, &results)
+        .map_err(|e| crate::Error::Internal(format!("cannot re-encrypt results: {e}")))?;
+    updated.notes =
+        encrypt_assessment_notes_with(keys, stored.id, stored.worker_id, notes.as_deref())
+            .map_err(|e| crate::Error::Internal(format!("cannot re-encrypt notes: {e}")))?;
+    updated.updated_at = OffsetDateTime::now_utc();
+    Ok(updated)
+}
+
+/// Re-encrypt an assessment row under the active data key and recompute its
+/// record integrity digests/MAC.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Internal`] on crypto failure or
+/// [`crate::Error::Database`] on DB failure.
+pub async fn reencrypt_row(db: impl Into<Db<'_>>, stored: row::Model) -> Result<row::Model> {
+    let reencrypted = reencrypt_model_with_keys(&stored, data_encryption::keys())?;
+    write_hashed(db, reencrypted, false).await
 }
 
 /// Soft-delete (withdraw) an assessment: stamp `deleted_at = now()`.
@@ -695,6 +792,61 @@ mod tests {
                 .await
                 .expect("find after delete")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn encrypted_assessment_row_verifies_digests_rotates_and_erases_cleanly() {
+        use crate::compliance::data_encryption::CipherKeySet;
+        use crate::compliance::record_integrity::{assessment_digests, verify_assessments};
+
+        const K1: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const K2: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+        let ks1 = CipherKeySet::load("worker-service", Some(K1), None, Some("k1"));
+        let ks2_rot = CipherKeySet::load(
+            "worker-service",
+            Some(K2),
+            Some(&format!("k1:{K1}")),
+            Some("k2"),
+        );
+        let ks2_only = CipherKeySet::load("worker-service", Some(K2), None, Some("k2"));
+
+        let mut a = Assessment::new(Uuid::new_v4(), AssessmentCategory::Psychometric, "WAIS-IV");
+        a.status = AssessmentStatus::Completed;
+        a.notes = Some("confidential clinical observation".to_string());
+        a.results.push(AssessmentResult::percentile(
+            AssessmentScale::NumericalReasoning,
+            82.5,
+        ));
+
+        let mut row = model_from_domain_with_keys(&a, &ks1).expect("encrypts");
+        assert!(is_encrypted_results(&row.results));
+        assert!(is_encrypted_notes(row.notes.as_deref()));
+
+        // Integrity digests cover the encrypted storage envelope.
+        let d = assessment_digests(&row);
+        row.content_hash = Some(d.sha256);
+        row.content_hash_sha3 = Some(d.sha3);
+        row.content_mac = d.mac;
+        assert!(verify_assessments(std::slice::from_ref(&row)).verified);
+
+        let decoded = to_domain_with_keys(&row, &ks1).expect("decrypts with k1");
+        assert_eq!(
+            decoded.notes.as_deref(),
+            Some("confidential clinical observation")
+        );
+        assert_eq!(decoded.results.len(), 1);
+        assert_eq!(decoded.results[0].percentile, Some(82.5));
+
+        // Re-encrypt under k2 using retired k1, then drop k1 (cryptographic erasure).
+        let reencrypted = reencrypt_model_with_keys(&row, &ks2_rot).expect("re-encrypts");
+        assert!(verify_assessments(std::slice::from_ref(&row)).verified);
+        assert!(to_domain_with_keys(&row, &ks2_only).is_err(), "k1 erased");
+        let rotated = to_domain_with_keys(&reencrypted, &ks2_only).expect("decrypts with k2");
+        assert_eq!(
+            rotated.notes.as_deref(),
+            Some("confidential clinical observation")
         );
     }
 }

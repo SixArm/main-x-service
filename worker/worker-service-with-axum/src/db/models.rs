@@ -592,3 +592,112 @@ impl From<AssessmentRaw> for worker_assessments::Model {
         }
     }
 }
+
+/// Bulk export / import job tracking rows (`bulk_jobs`, NW-14).
+pub mod bulk_jobs {
+    use serde::{Deserialize, Serialize};
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+
+    /// One bulk-job row: kind + format + status, per-row counts, and artifact
+    /// references.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Model {
+        /// Application-assigned primary key (the job id).
+        pub id: Uuid,
+        /// `import` or `export`.
+        pub kind: String,
+        /// The entity name (`worker`).
+        pub entity: String,
+        /// File format token (`jsonl`, `csv`, `tsv`).
+        pub format: String,
+        /// `queued|running|completed|completed_with_errors|failed`.
+        pub status: String,
+        /// Free-form job parameters (filter, masking profile, caller/access snapshot).
+        pub params: serde_json::Value,
+        /// Total record rows written/seen, once known.
+        pub rows_total: Option<i64>,
+        /// Rows processed so far.
+        pub rows_processed: i64,
+        /// Rows inserted as new records.
+        pub rows_created: i64,
+        /// Rows upserted onto an existing record.
+        pub rows_upserted: i64,
+        /// Rows routed to the duplicate review queue.
+        pub rows_to_review: i64,
+        /// Rows that failed validation/parse/persist.
+        pub rows_errored: i64,
+        /// Acting user pid (bearer `sub`), if any.
+        pub actor: Option<String>,
+        /// Client-supplied idempotency key, if any.
+        pub idempotency_key: Option<String>,
+        /// Artifact reference for an uploaded source file, if any.
+        pub input_url: Option<String>,
+        /// Artifact reference for the export output.
+        pub result_url: Option<String>,
+        /// Artifact reference for a per-row error report, if any.
+        pub error_report_url: Option<String>,
+        /// Creation timestamp.
+        pub created_at: OffsetDateTime,
+        /// Last-update timestamp.
+        pub updated_at: OffsetDateTime,
+        /// Artifact + row TTL, if set.
+        pub expires_at: Option<OffsetDateTime>,
+        /// When the periodic sweep physically deleted this job's artifacts.
+        pub artifact_deleted_at: Option<OffsetDateTime>,
+    }
+}
+
+/// The `chrono` twin of [`bulk_jobs::Model`] that `query_as!` fills.
+#[derive(Debug)]
+pub(crate) struct BulkJobRaw {
+    pub id: Uuid,
+    pub kind: String,
+    pub entity: String,
+    pub format: String,
+    pub status: String,
+    pub params: serde_json::Value,
+    pub rows_total: Option<i64>,
+    pub rows_processed: i64,
+    pub rows_created: i64,
+    pub rows_upserted: i64,
+    pub rows_to_review: i64,
+    pub rows_errored: i64,
+    pub actor: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub input_url: Option<String>,
+    pub result_url: Option<String>,
+    pub error_report_url: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub artifact_deleted_at: Option<DateTime<Utc>>,
+}
+
+impl From<BulkJobRaw> for bulk_jobs::Model {
+    fn from(r: BulkJobRaw) -> Self {
+        Self {
+            id: r.id,
+            kind: r.kind,
+            entity: r.entity,
+            format: r.format,
+            status: r.status,
+            params: r.params,
+            rows_total: r.rows_total,
+            rows_processed: r.rows_processed,
+            rows_created: r.rows_created,
+            rows_upserted: r.rows_upserted,
+            rows_to_review: r.rows_to_review,
+            rows_errored: r.rows_errored,
+            actor: r.actor,
+            idempotency_key: r.idempotency_key,
+            input_url: r.input_url,
+            result_url: r.result_url,
+            error_report_url: r.error_report_url,
+            created_at: ts_to_offset(r.created_at),
+            updated_at: ts_to_offset(r.updated_at),
+            expires_at: r.expires_at.map(ts_to_offset),
+            artifact_deleted_at: r.artifact_deleted_at.map(ts_to_offset),
+        }
+    }
+}

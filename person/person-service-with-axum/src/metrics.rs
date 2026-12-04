@@ -20,9 +20,14 @@
 //! | `http_request_duration_seconds` | histogram | — |
 //! | `person_match_score` | histogram | — |
 //! | `person_search_duration_seconds` | histogram | — |
+//! | `person_search_index_lag_seconds` | gauge | — |
+//! | `person_search_index_pending_records` | int gauge | — |
+//! | `person_search_index_failures_total` | counter | — |
+//! | `person_search_sync_batches_total` | counter | — |
 
 use prometheus::{
-    Counter, Encoder, Histogram, HistogramOpts, IntCounterVec, Opts, Registry, TextEncoder,
+    Counter, Encoder, Gauge, Histogram, HistogramOpts, IntCounterVec, IntGauge, Opts, Registry,
+    TextEncoder,
 };
 use std::sync::LazyLock;
 
@@ -51,6 +56,50 @@ pub struct Metrics {
     pub person_match_score: Histogram,
     /// Search query latency in seconds.
     pub person_search_duration_seconds: Histogram,
+    /// Age in seconds between the latest person update in `PostgreSQL` and this replica's committed search watermark.
+    pub person_search_index_lag_seconds: Gauge,
+    /// Count of person rows in `PostgreSQL` newer than this replica's committed search watermark.
+    pub person_search_index_pending_records: IntGauge,
+    /// Total search indexing or catch-up synchronization failures.
+    pub person_search_index_failures_total: Counter,
+    /// Total search catch-up batches committed.
+    pub person_search_sync_batches_total: Counter,
+}
+
+fn register_counter(registry: &Registry, name: &str, help: &str) -> Counter {
+    let collector =
+        Counter::with_opts(Opts::new(name, help)).expect("static counter opts are always valid");
+    registry
+        .register(Box::new(collector.clone()))
+        .expect("registering a freshly-constructed collector cannot fail");
+    collector
+}
+
+fn register_gauge(registry: &Registry, name: &str, help: &str) -> Gauge {
+    let collector =
+        Gauge::with_opts(Opts::new(name, help)).expect("static gauge opts are always valid");
+    registry
+        .register(Box::new(collector.clone()))
+        .expect("registering a freshly-constructed collector cannot fail");
+    collector
+}
+
+fn register_int_gauge(registry: &Registry, name: &str, help: &str) -> IntGauge {
+    let collector =
+        IntGauge::with_opts(Opts::new(name, help)).expect("static int-gauge opts are always valid");
+    registry
+        .register(Box::new(collector.clone()))
+        .expect("registering a freshly-constructed collector cannot fail");
+    collector
+}
+
+fn register_histogram(registry: &Registry, name: &str, help: &str, buckets: Vec<f64>) -> Histogram {
+    let collector = Histogram::with_opts(HistogramOpts::new(name, help).buckets(buckets))
+        .expect("static histogram opts are always valid");
+    registry
+        .register(Box::new(collector.clone()))
+        .expect("registering a freshly-constructed collector cannot fail");
+    collector
 }
 
 impl Metrics {
@@ -60,26 +109,36 @@ impl Metrics {
     fn new() -> Self {
         let registry = Registry::new();
 
-        let person_created_total = Counter::with_opts(Opts::new(
+        let person_created_total = register_counter(
+            &registry,
             "person_created_total",
             "Total person records created.",
-        ))
-        .expect("static counter opts are always valid");
-        let person_updated_total = Counter::with_opts(Opts::new(
+        );
+        let person_updated_total = register_counter(
+            &registry,
             "person_updated_total",
             "Total person records updated.",
-        ))
-        .expect("static counter opts are always valid");
-        let person_deleted_total = Counter::with_opts(Opts::new(
+        );
+        let person_deleted_total = register_counter(
+            &registry,
             "person_deleted_total",
             "Total person records soft-deleted.",
-        ))
-        .expect("static counter opts are always valid");
-        let person_matched_total = Counter::with_opts(Opts::new(
+        );
+        let person_matched_total = register_counter(
+            &registry,
             "person_matched_total",
             "Total person match operations performed.",
-        ))
-        .expect("static counter opts are always valid");
+        );
+        let person_search_index_failures_total = register_counter(
+            &registry,
+            "person_search_index_failures_total",
+            "Total search indexing or catch-up synchronization failures.",
+        );
+        let person_search_sync_batches_total = register_counter(
+            &registry,
+            "person_search_sync_batches_total",
+            "Total search catch-up batches committed.",
+        );
 
         let http_requests_total = IntCounterVec::new(
             Opts::new(
@@ -89,62 +148,43 @@ impl Metrics {
             &["method", "path", "status"],
         )
         .expect("static counter-vec opts are always valid");
-
-        let http_request_duration_seconds = Histogram::with_opts(
-            HistogramOpts::new(
-                "http_request_duration_seconds",
-                "HTTP request latency in seconds.",
-            )
-            .buckets(vec![
-                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
-            ]),
-        )
-        .expect("static histogram opts are always valid");
-
-        let person_match_score = Histogram::with_opts(
-            HistogramOpts::new(
-                "person_match_score",
-                "Match-confidence scores produced by the matching engine (0.0–1.0).",
-            )
-            .buckets(vec![
-                0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.0,
-            ]),
-        )
-        .expect("static histogram opts are always valid");
-
-        let person_search_duration_seconds = Histogram::with_opts(
-            HistogramOpts::new(
-                "person_search_duration_seconds",
-                "Search query latency in seconds.",
-            )
-            .buckets(vec![
-                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5,
-            ]),
-        )
-        .expect("static histogram opts are always valid");
-
-        for c in [
-            Box::new(person_created_total.clone()) as Box<dyn prometheus::core::Collector>,
-            Box::new(person_updated_total.clone()),
-            Box::new(person_deleted_total.clone()),
-            Box::new(person_matched_total.clone()),
-        ] {
-            registry
-                .register(c)
-                .expect("registering a freshly-constructed collector cannot fail");
-        }
         registry
             .register(Box::new(http_requests_total.clone()))
             .expect("registering a freshly-constructed collector cannot fail");
-        registry
-            .register(Box::new(http_request_duration_seconds.clone()))
-            .expect("registering a freshly-constructed collector cannot fail");
-        registry
-            .register(Box::new(person_match_score.clone()))
-            .expect("registering a freshly-constructed collector cannot fail");
-        registry
-            .register(Box::new(person_search_duration_seconds.clone()))
-            .expect("registering a freshly-constructed collector cannot fail");
+
+        let http_request_duration_seconds = register_histogram(
+            &registry,
+            "http_request_duration_seconds",
+            "HTTP request latency in seconds.",
+            vec![
+                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+            ],
+        );
+        let person_match_score = register_histogram(
+            &registry,
+            "person_match_score",
+            "Match-confidence scores produced by the matching engine (0.0–1.0).",
+            vec![
+                0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.0,
+            ],
+        );
+        let person_search_duration_seconds = register_histogram(
+            &registry,
+            "person_search_duration_seconds",
+            "Search query latency in seconds.",
+            vec![0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5],
+        );
+
+        let person_search_index_lag_seconds = register_gauge(
+            &registry,
+            "person_search_index_lag_seconds",
+            "Age in seconds between the latest person update in PostgreSQL and this replica's committed search watermark.",
+        );
+        let person_search_index_pending_records = register_int_gauge(
+            &registry,
+            "person_search_index_pending_records",
+            "Count of person rows in PostgreSQL newer than this replica's committed search watermark.",
+        );
 
         Self {
             registry,
@@ -156,6 +196,10 @@ impl Metrics {
             http_request_duration_seconds,
             person_match_score,
             person_search_duration_seconds,
+            person_search_index_lag_seconds,
+            person_search_index_pending_records,
+            person_search_index_failures_total,
+            person_search_sync_batches_total,
         }
     }
 
@@ -200,6 +244,22 @@ mod tests {
         assert!(body.contains("person_created_total"), "got: {body}");
         assert!(
             body.contains("http_request_duration_seconds"),
+            "got: {body}"
+        );
+        assert!(
+            body.contains("person_search_index_lag_seconds"),
+            "got: {body}"
+        );
+        assert!(
+            body.contains("person_search_index_pending_records"),
+            "got: {body}"
+        );
+        assert!(
+            body.contains("person_search_index_failures_total"),
+            "got: {body}"
+        );
+        assert!(
+            body.contains("person_search_sync_batches_total"),
             "got: {body}"
         );
     }

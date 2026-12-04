@@ -80,6 +80,7 @@ async fn insert_instance(
             subject_ref: &generated.subject_ref,
             status: &generated.status,
             urgency: &generated.urgency,
+            tier: None,
             enrolled_on: generated.enrolled_on,
             next_review_on: None,
             closed_on: generated.closed_on,

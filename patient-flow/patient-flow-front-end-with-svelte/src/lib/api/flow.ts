@@ -15,15 +15,25 @@ import type {
 export const getWards = (f?: typeof fetch) =>
   api<Ward[]>("/api/wards", { fetch: f });
 
-export const getWhiteboard = (wardPid: string, f?: typeof fetch) =>
-  api<Whiteboard>(`/api/whiteboard/${wardPid}`, { fetch: f });
+export const getWhiteboard = (
+  wardPid: string,
+  f?: typeof fetch,
+  masked = false,
+) =>
+  api<Whiteboard>(`/api/whiteboard/${wardPid}${masked ? "?masked=1" : ""}`, {
+    fetch: f,
+  });
 
 /** ETag-aware whiteboard poll: `body` is `null` while nothing changed. */
 export const pollWhiteboard = (
   wardPid: string,
   etag: string | null,
+  masked = false,
 ): Promise<Conditional<Whiteboard>> =>
-  apiConditional<Whiteboard>(`/api/whiteboard/${wardPid}`, etag);
+  apiConditional<Whiteboard>(
+    `/api/whiteboard/${wardPid}${masked ? "?masked=1" : ""}`,
+    etag,
+  );
 
 export const getAtAGlance = (f?: typeof fetch) =>
   api<AtAGlance>("/api/at-a-glance", { fetch: f });

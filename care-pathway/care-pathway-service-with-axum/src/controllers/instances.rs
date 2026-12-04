@@ -109,6 +109,10 @@ struct EnrollPayload {
     #[serde(default)]
     urgency: Option<String>,
     #[serde(default)]
+    tier: Option<String>,
+    #[serde(default)]
+    enrolled_on: Option<chrono::NaiveDate>,
+    #[serde(default)]
     next_review_on: Option<chrono::NaiveDate>,
     /// Optional initial steps (ordered).
     #[serde(default)]
@@ -138,6 +142,14 @@ async fn enroll(
             rules::URGENCY_LEVELS
         )));
     }
+    if let Some(ref tier) = payload.tier
+        && !rules::CARE_TIERS.contains(&tier.as_str())
+    {
+        return Err(refuse(&format!(
+            "tier must be one of {:?}",
+            rules::CARE_TIERS
+        )));
+    }
     // The template must exist (registry ownership; 404 otherwise).
     let template = PathwayModel::find_by_pid(&ctx.db, &pathway)
         .await
@@ -148,6 +160,16 @@ async fn enroll(
     {
         return Err(Error::NotFound);
     }
+    let enrolled_on = payload
+        .enrolled_on
+        .unwrap_or_else(|| chrono::Utc::now().date_naive());
+    let clock_start_at = payload
+        .enrolled_on
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map_or_else(
+            || chrono::Utc::now().into(),
+            |dt| chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(dt, chrono::Utc).into(),
+        );
     let mut txn = ctx.db.begin().await?;
     let instance = pathway_instances::Model::insert(
         &mut *txn,
@@ -156,7 +178,8 @@ async fn enroll(
             subject_ref: &payload.subject_ref,
             status: "active",
             urgency: &urgency,
-            enrolled_on: chrono::Utc::now().date_naive(),
+            tier: payload.tier.as_deref(),
+            enrolled_on,
             next_review_on: payload.next_review_on,
             closed_on: None,
             closure_reason: None,
@@ -164,7 +187,7 @@ async fn enroll(
             // The time-based-analysis clock starts at enrolment, at real
             // resolution rather than the day resolution `enrolled_on`
             // carries — see `spec/time-based-analysis.md` §5.2.
-            clock_start_at: Some(chrono::Utc::now().into()),
+            clock_start_at: Some(clock_start_at),
             clock_stop_at: None,
         },
     )
@@ -188,7 +211,11 @@ async fn enroll(
         instance.pid,
         "instance_enrolled",
         caller.actor(),
-        Some(serde_json::json!({ "pathway_pid": template.pid, "urgency": urgency })),
+        Some(serde_json::json!({
+            "pathway_pid": template.pid,
+            "urgency": urgency,
+            "tier": payload.tier,
+        })),
     )
     .await?;
     txn.commit().await?;
@@ -418,6 +445,56 @@ async fn set_urgency(
     format::json(updated)
 }
 
+/// `POST /api/instances/{pid}/tier` body (spec T-15e).
+#[derive(Debug, serde::Deserialize)]
+struct TierPayload {
+    to: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// `POST /api/instances/{pid}/tier` — step care up or down
+/// (`universal`, `targeted`, `specialist`); records a
+/// `tier_stepped_up` / `tier_stepped_down` event reaching `event_log`.
+#[debug_handler]
+async fn set_tier(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(raw): Path<String>,
+    Json(payload): Json<TierPayload>,
+) -> Result<Response> {
+    let instance = authorized_instance(&ctx, &caller, Action::Write, &raw)
+        .await?
+        .0;
+    let kind = rules::tier_transition(&instance.status, instance.tier.as_deref(), &payload.to)
+        .map_err(|e| refuse(&e))?;
+    let from = instance.tier.clone();
+    let instance_pid = instance.pid;
+    let updated = instance.set_tier(&ctx.db, &payload.to).await?;
+    instance_events::Model::insert(
+        &ctx.db,
+        instance_pid,
+        kind,
+        chrono::Utc::now().into(),
+        payload.note.as_deref(),
+        caller.actor(),
+    )
+    .await?;
+    Audit::record(
+        &ctx.db,
+        instance_pid,
+        "instance_tier_changed",
+        caller.actor(),
+        Some(serde_json::json!({
+            "from": from,
+            "to": payload.to,
+            "event_kind": kind,
+        })),
+    )
+    .await?;
+    format::json(updated)
+}
+
 /// `POST /api/instances/{pid}/steps/{step}/complete` — mark a step
 /// done (stamps `done_on`; idempotent).
 #[debug_handler]
@@ -585,6 +662,7 @@ async fn caseload(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Resul
         std::collections::BTreeMap::new();
     let mut by_urgency: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
+    let mut by_tier: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for instance in &instances {
         let setting = setting_of
             .get(&instance.pathway_pid)
@@ -592,6 +670,14 @@ async fn caseload(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Resul
             .unwrap_or_else(|| "unspecified".to_string());
         *by_setting.entry(setting).or_default() += 1;
         *by_urgency.entry(instance.urgency.clone()).or_default() += 1;
+        *by_tier
+            .entry(
+                instance
+                    .tier
+                    .clone()
+                    .unwrap_or_else(|| "unassigned".to_string()),
+            )
+            .or_default() += 1;
     }
     let urgent = instances
         .iter()
@@ -603,6 +689,7 @@ async fn caseload(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Resul
         "open": instances.len(),
         "by_setting": by_setting,
         "by_urgency": by_urgency,
+        "by_tier": by_tier,
         "urgent_or_emergency": urgent,
     }))
 }
@@ -808,9 +895,18 @@ async fn cohort(
         std::collections::BTreeMap::new();
     let mut by_urgency: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
+    let mut by_tier: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for instance in &instances {
         *by_status.entry(instance.status.clone()).or_default() += 1;
         *by_urgency.entry(instance.urgency.clone()).or_default() += 1;
+        *by_tier
+            .entry(
+                instance
+                    .tier
+                    .clone()
+                    .unwrap_or_else(|| "unassigned".to_string()),
+            )
+            .or_default() += 1;
     }
     let instance_pids: Vec<Uuid> = instances.iter().map(|i| i.pid).collect();
     let (mut steps_done, mut steps_total) = (0usize, 0usize);
@@ -825,6 +921,7 @@ async fn cohort(
         "instances": instances.len(),
         "by_status": by_status,
         "by_urgency": by_urgency,
+        "by_tier": by_tier,
         "step_completion": { "done": steps_done, "total": steps_total },
     }))
 }
@@ -1081,6 +1178,7 @@ pub fn routes() -> Routes {
         .add("/{pid}/status", post(set_status))
         .add("/{pid}/review", post(record_review))
         .add("/{pid}/urgency", post(set_urgency))
+        .add("/{pid}/tier", post(set_tier))
         .add("/{pid}/team", post(add_team_member))
         .add("/{pid}/events", post(add_event))
         .add("/{pid}/measures", post(record_measure))

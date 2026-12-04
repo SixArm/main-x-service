@@ -15,6 +15,8 @@
 
 use std::fmt;
 
+/// Time-bound ABAC attribute grants (`attribute_grants`, NW-4).
+pub mod attribute_grants;
 /// Auth-event model — durable audit trail of authentication events.
 pub mod auth_events;
 /// The rate limiter's window log (`auth_rate_limits`).
@@ -134,6 +136,12 @@ pub(crate) fn to_i64(n: u64) -> i64 {
 /// tables before the failing one are already empty.
 pub async fn delete_all_rows(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query!("DELETE FROM auth_events").execute(db).await?;
+    sqlx::query!("DELETE FROM siem_export_cursor")
+        .execute(db)
+        .await?;
+    sqlx::query!("DELETE FROM attribute_grants")
+        .execute(db)
+        .await?;
     sqlx::query!("DELETE FROM sessions").execute(db).await?;
     sqlx::query!("DELETE FROM users").execute(db).await?;
     auth_rate_limits::delete_all(db).await?;

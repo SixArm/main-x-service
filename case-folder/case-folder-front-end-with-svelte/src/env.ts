@@ -6,4 +6,8 @@ export const variables = defineEnvVars({
         public: true,
         schema: (input) => input ?? '',
     },
+    PUBLIC_MAGIC_LINK_SIGNIN_ENABLED: {
+        public: true,
+        schema: (input) => input ?? '',
+    },
 });

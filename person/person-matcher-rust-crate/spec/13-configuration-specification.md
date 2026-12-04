@@ -17,7 +17,7 @@ Weights (all renormalised against participating fields):
 
 Other defaults: `use_phonetic_matching = true`; `name_algorithm = Combined`; `nickname_table = NicknameTable::empty()`; `gmail_dot_folding = false`; `phone_default_country = Some("GB")`; `proof_bits = 30.0` (all presets).
 
-`proof_bits` is the evidence bar for `MatchStrength::Proven` (§12.7, [`agents/share/match-evidence.md`](../../../agents/share/match-evidence.md) §4): `log2(N) + log2(1/α)` bits for `N` records at false-merge rate `α`; it must be finite and positive, and it never affects `score`, `is_match` or `confidence`. The crate has no config validator, so the constraint is documented rather than enforced.
+`proof_bits` is the evidence bar for `MatchStrength::Proven` (§12.7, [`agents/share/match-evidence.md`](../../../agents/share/match-evidence.md) §4): `log2(N) + log2(1/α)` bits for `N` records at false-merge rate `α`; it must be finite and positive, and it never affects `score`, `is_match` or `confidence`. That constraint is enforced on deserialization, via `MatchConfig::validate` and `MatchingEngine::try_new` (returning `MatchingError::InvalidConfig`), and fails closed in evidence classification (non-finite or non-positive `proof_bits` passed via direct struct construction never yields `MatchStrength::Proven`).
 
 ### 13.2 `strict_mode` Semantics
 

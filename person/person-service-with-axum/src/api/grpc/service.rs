@@ -56,9 +56,7 @@ use tonic::{Request, Response, Status};
 use super::proto;
 use crate::api::rest::AppState;
 use crate::api::rest::auth::{self, MaybeAuthUser};
-use crate::api::rest::handlers::{
-    ResultDisposition, check_duplicates_internal, search_result_disposition,
-};
+use crate::api::rest::handlers::check_duplicates_internal;
 use crate::compliance::disclosure;
 use crate::models::{Gender, HumanName, Person};
 
@@ -334,6 +332,9 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .await
             .map_err(|e| Status::internal(format!("failed to create person: {e}")))?;
         if let Err(e) = self.state.search_engine.index_person(&created) {
+            crate::metrics::METRICS
+                .person_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC CreatePerson: failed to index in search engine: {e}");
         }
         Ok(Response::new(person_to_proto(&created)))
@@ -387,11 +388,7 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             ));
         }
 
-        let body = if obligations.iter().any(|o| o == "mask") {
-            crate::privacy::mask_person(&person)
-        } else {
-            person
-        };
+        let body = crate::privacy::mask_person_with_obligations(&person, &obligations, false);
         Ok(Response::new(person_to_proto(&body)))
     }
 
@@ -427,20 +424,17 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .await
             .map_err(|e| Status::internal(format!("failed to list persons: {e}")))?;
 
-        let mut persons = Vec::new();
-        for person in &rows {
-            let visibility = auth::read_visibility(&caller, person);
-            // No client-requested `mask_sensitive` on this proto (unlike
-            // REST's `ListQuery`), so only an ABAC `mask` obligation can
-            // trigger masking here.
-            match search_result_disposition(visibility.as_deref(), false) {
-                ResultDisposition::Omit => {}
-                ResultDisposition::Masked => {
-                    persons.push(person_to_proto(&crate::privacy::mask_person(person)));
-                }
-                ResultDisposition::Full => persons.push(person_to_proto(person)),
-            }
-        }
+        let persons: Vec<proto::Person> = rows
+            .iter()
+            .filter_map(|person| {
+                crate::api::rest::handlers::shown(
+                    person,
+                    auth::read_visibility(&caller, person).as_deref(),
+                    false,
+                )
+            })
+            .map(|person| person_to_proto(&person))
+            .collect();
         Ok(Response::new(proto::ListPersonsResponse { persons }))
     }
 
@@ -478,6 +472,9 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .await
             .map_err(|e| Status::internal(format!("failed to delete person: {e}")))?;
         if let Err(e) = self.state.search_engine.delete_person(&id.to_string()) {
+            crate::metrics::METRICS
+                .person_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC DeletePerson: failed to remove from search engine: {e}");
         }
         Ok(Response::new(proto::DeletePersonResponse {}))

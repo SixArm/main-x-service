@@ -205,3 +205,144 @@ async fn truncate_clears_processed_events_so_a_replay_reapplies() {
     })
     .await;
 }
+
+/// GRAPH-1: real serialized `person` and `worker` `merged` envelopes carry
+/// `merged_from` at the top level (with no `data` field). Both must repoint
+/// edges to the survivor, retire the duplicate, and replay idempotently.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test idempotency -- --ignored`"]
+async fn top_level_merged_from_repoints_person_and_worker_edges_and_replays() {
+    request::<App, _, _>(|_request, ctx| async move {
+        let org = format!("organization:{}", u(900));
+        for (idx, entity, edge_kind) in [
+            (0_u128, "person", "works_at"),
+            (10_u128, "worker", "employed_by"),
+        ] {
+            let duplicate_pid = u(910 + idx);
+            let survivor_pid = u(911 + idx);
+            let edge_id = u(912 + idx);
+            let dup_ref = format!("{entity}:{duplicate_pid}");
+            let surv_ref = format!("{entity}:{survivor_pid}");
+
+            // Seed an edge pointing at the duplicate.
+            let link_env: Envelope = serde_json::from_value(json!({
+                "entity": entity,
+                "pid": duplicate_pid.to_string(),
+                "kind": "linked",
+                "event_id": u(913 + idx).to_string(),
+                "seq": 1,
+                "occurred_at": "2026-08-03T10:00:00Z",
+                "data": {
+                    "edge_id": edge_id.to_string(),
+                    "from_ref": dup_ref,
+                    "to_ref": org,
+                    "edge_kind": edge_kind,
+                    "provenance": "operator"
+                }
+            }))
+            .unwrap();
+            apply_event_idempotent(&ctx.db, link_env)
+                .await
+                .expect("seed edge");
+
+            // Producer-exact merge envelope: top-level `merged_from`, no `data`.
+            let merge_env: Envelope = serde_json::from_value(json!({
+                "event_id": u(914 + idx).to_string(),
+                "schema_version": 1,
+                "entity": entity,
+                "kind": "merged",
+                "pid": survivor_pid.to_string(),
+                "seq": 2,
+                "name": "Survivor",
+                "merged_from": duplicate_pid.to_string()
+            }))
+            .unwrap();
+            apply_event_idempotent(&ctx.db, merge_env.clone())
+                .await
+                .expect("top-level merged_from must apply");
+            // Replay of the exact same merge event is idempotent.
+            apply_event_idempotent(&ctx.db, merge_env)
+                .await
+                .expect("replayed merge must succeed");
+
+            let edge = edges::Model::find(&ctx.db, edge_id)
+                .await
+                .expect("query edge")
+                .expect("edge exists");
+            assert_eq!(
+                edge.from_ref, surv_ref,
+                "{entity} edge must be repointed to survivor"
+            );
+            let dup_presence = entity_presence::Model::find(&ctx.db, &dup_ref)
+                .await
+                .expect("query duplicate presence")
+                .expect("duplicate presence recorded");
+            assert!(!dup_presence.alive, "{entity} duplicate must be retired");
+        }
+    })
+    .await;
+}
+
+/// GRAPH-2: a governed (`case -> person`, `subject_of`) link event applied
+/// concurrently or replayed produces exactly ONE audit row because
+/// `processed_events::try_claim`, edge upsert, audit log, and watermark
+/// commit in one transaction.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test idempotency -- --ignored`"]
+async fn governed_link_redelivery_and_race_writes_one_audit_entry() {
+    request::<App, _, _>(|_request, ctx| async move {
+        let event_id = u(950);
+        let edge_id = u(951);
+        let case_pid = u(952);
+        let person_pid = u(953);
+        let from = format!("case:{case_pid}");
+        let to = format!("person:{person_pid}");
+
+        let make_env = || -> Envelope {
+            serde_json::from_value(json!({
+                "entity": "case",
+                "pid": case_pid.to_string(),
+                "kind": "linked",
+                "event_id": event_id.to_string(),
+                "seq": 1,
+                "occurred_at": "2026-08-03T10:00:00Z",
+                "data": {
+                    "edge_id": edge_id.to_string(),
+                    "from_ref": from,
+                    "to_ref": to,
+                    "edge_kind": "subject_of",
+                    "provenance": "operator"
+                }
+            }))
+            .unwrap()
+        };
+
+        // Race two deliveries of the same governed event_id concurrently,
+        // then replay once more sequentially.
+        let (r1, r2) = tokio::join!(
+            apply_event_idempotent(&ctx.db, make_env()),
+            apply_event_idempotent(&ctx.db, make_env()),
+        );
+        r1.expect("first concurrent delivery");
+        r2.expect("second concurrent delivery");
+        apply_event_idempotent(&ctx.db, make_env())
+            .await
+            .expect("sequential replay");
+
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'apply_linked' AND from_ref = $1 AND to_ref = $2",
+        )
+        .bind(&from)
+        .bind(&to)
+        .fetch_one(&ctx.db)
+        .await
+        .expect("count audit rows");
+        assert_eq!(
+            audit_count, 1,
+            "governed link must produce exactly one audit entry across concurrent + replayed delivery"
+        );
+    })
+    .await;
+}

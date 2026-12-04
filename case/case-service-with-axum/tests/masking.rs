@@ -160,11 +160,29 @@ async fn read_is_concealed_on_every_path_for_a_denied_caller() {
         assert_eq!(
             request
                 .get(&format!("/fhir/Task/{pid}"))
-                .add_header(ok_k, ok_v)
+                .add_header(ok_k.clone(), ok_v.clone())
                 .await
                 .status_code(),
             200,
             "allowed caller: FHIR read ok"
+        );
+        assert_eq!(
+            request
+                .get(&format!("/api/cases/{pid}/masked"))
+                .add_header(ok_k.clone(), ok_v.clone())
+                .await
+                .status_code(),
+            200,
+            "allowed caller: masked read ok"
+        );
+        assert_eq!(
+            request
+                .get(&format!("/api/cases/{pid}/audit"))
+                .add_header(ok_k, ok_v)
+                .await
+                .status_code(),
+            200,
+            "allowed caller: audit read ok"
         );
 
         // A blocked caller (dept=blocked) is denied read on EVERY path.
@@ -190,11 +208,29 @@ async fn read_is_concealed_on_every_path_for_a_denied_caller() {
         assert_eq!(
             request
                 .get(&format!("/fhir/Task/{pid}"))
-                .add_header(bk, bv)
+                .add_header(bk.clone(), bv.clone())
                 .await
                 .status_code(),
             403,
             "SEC-G2: FHIR read is 403 for the denied caller (was unguarded)"
+        );
+        assert_eq!(
+            request
+                .get(&format!("/api/cases/{pid}/masked"))
+                .add_header(bk.clone(), bv.clone())
+                .await
+                .status_code(),
+            403,
+            "TI-2: masked read is 403 for the denied caller"
+        );
+        assert_eq!(
+            request
+                .get(&format!("/api/cases/{pid}/audit"))
+                .add_header(bk, bv)
+                .await
+                .status_code(),
+            403,
+            "TI-2: audit read is 403 for the denied caller"
         );
     })
     .await;

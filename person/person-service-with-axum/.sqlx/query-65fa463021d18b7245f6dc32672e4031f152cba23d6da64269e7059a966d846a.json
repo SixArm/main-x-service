@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT family FROM person_names WHERE person_id = $1 AND is_primary = TRUE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "family",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person_names",
+            "name": "family"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "65fa463021d18b7245f6dc32672e4031f152cba23d6da64269e7059a966d846a"
+}

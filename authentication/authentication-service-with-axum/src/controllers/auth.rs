@@ -36,7 +36,7 @@ use crate::{
     auth::{AuthUser, Claims},
     mailers::auth::Emailer,
     metrics::Metrics,
-    models::{auth_events::Model as AuthEvent, sessions, users},
+    models::{attribute_grants, auth_events::Model as AuthEvent, sessions, users},
     rate_limit,
     views::auth::{AccountAuditExport, AccountExport, CurrentResponse, LoginResponse},
 };
@@ -449,35 +449,40 @@ async fn verify(
     // delivered to the client in the readable `__Host-mxi_csrf` cookie,
     // echoed back in `X-CSRF-Token` on mutating cookie-authed requests.
     let csrf_token = crate::csrf::generate_token();
+    // Effective ABAC attributes merge `users.attributes` with any active
+    // time-bound `attribute_grants`; session and token lifetimes cap to
+    // the earliest active grant expiry so elevated access cannot outlive
+    // its grant (`NW-4`).
+    let (effective_attrs, grant_ceiling, _) =
+        attribute_grants::Model::effective_attrs_for_user(&ctx.db, &user).await?;
+
     // No token issuance without the `paseto` feature: the session cookie
     // is the only credential and the response body carries no token.
     #[cfg(feature = "paseto")]
-    let (access_token, _sid, _exp) = crate::auth::sign_access_token(
+    let (access_token, _sid, _exp) = crate::auth::sign_access_token_with_max_exp(
         &user.pid.to_string(),
         &user.email,
         &user.name,
         &sid,
-        user.attrs(),
+        effective_attrs.clone(),
+        grant_ceiling.map(|t| t.timestamp()),
     )
     .map_err(|e| Error::string(&e.to_string()))?;
     #[cfg(not(feature = "paseto"))]
     let access_token = String::new();
 
-    // Session establishment copies the user's ABAC attributes into the
-    // session payload (shared authorization-attributes.md §6), so token
+    // Session establishment copies the user's effective ABAC attributes into
+    // the session payload (shared authorization-attributes.md §6), so token
     // minting reads them from the session, not the users row. The session
-    // gets its own idle/absolute TTLs (independent of the ~5-min token
-    // exp) — see `sessions::Model::issue`. `user_agent` was previously
-    // hardcoded `None` here despite the column existing since day one —
-    // fixed in passing while threading `source_ip` (T-14) through the
-    // same call.
-    sessions::Model::issue(
+    // gets its own idle/absolute TTLs capped at `grant_ceiling`.
+    sessions::Model::issue_with_ceiling(
         &ctx.db,
         &sid,
         user.pid,
         user_agent_of(&headers),
         source_ip.clone(),
-        sessions::session_data(&user.attributes, &csrf_token),
+        sessions::session_data(&users::attributes_to_value(&effective_attrs), &csrf_token),
+        grant_ceiling,
     )
     .await?;
 
@@ -597,12 +602,13 @@ async fn token(headers: axum::http::HeaderMap, State(ctx): State<AppContext>) ->
     else {
         return unauthorized("account not found");
     };
-    let (access_token, _sid, _exp) = crate::auth::sign_access_token(
+    let (access_token, _sid, _exp) = crate::auth::sign_access_token_with_max_exp(
         &user.pid.to_string(),
         &user.email,
         &user.name,
         &sid,
         session.attrs(),
+        session.absolute_expires_at.map(|t| t.timestamp()),
     )
     .map_err(|e| Error::string(&e.to_string()))?;
     format::json(serde_json::json!({ "token": access_token }))
@@ -631,7 +637,9 @@ async fn me(auth: AuthUser, State(ctx): State<AppContext>) -> Result<Response> {
         // refuse to serve a deleted subject's record.
         return unauthorized("account not found");
     };
-    format::json(CurrentResponse::new(&user))
+    let (effective_attrs, _, _) =
+        attribute_grants::Model::effective_attrs_for_user(&ctx.db, &user).await?;
+    format::json(CurrentResponse::with_attrs(&user, effective_attrs))
 }
 
 /// Revoke the current session. Peer services that cached the token keep
@@ -780,9 +788,10 @@ async fn delete_account(
     // but the audit trail still carrying the email). On an early return
     // the transaction drops and rolls back.
     let mut txn = ctx.db.begin().await?;
-    // Revoke every live session first so a concurrent request cannot use
-    // a session that outlives the anonymisation.
+    // Revoke every live session and active time-bound grant first so a
+    // concurrent request cannot use credentials outliving anonymisation.
     sessions::Model::revoke_all_for_user(&mut *txn, pid).await?;
+    attribute_grants::Model::revoke_all_for_user(&mut *txn, pid).await?;
     user.erase(&mut *txn).await?;
     // SEC-A7: erasing the `users` row is not enough — the subject's email
     // also survives in the audit trail (`auth_events.email`, incl. pre-account

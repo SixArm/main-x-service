@@ -65,11 +65,21 @@ impl CurrentResponse {
     /// Build a current-user response from `user`.
     #[must_use]
     pub fn new(user: &users::Model) -> Self {
+        Self::with_attrs(user, user.attrs())
+    }
+
+    /// Build a current-user response carrying pre-resolved effective `attrs`
+    /// (`users.attributes` plus any active `attribute_grants`).
+    #[must_use]
+    pub fn with_attrs(
+        user: &users::Model,
+        attrs: std::collections::BTreeMap<String, Vec<String>>,
+    ) -> Self {
         Self {
             pid: user.pid.to_string(),
             name: user.name.clone(),
             email: user.email.clone(),
-            attrs: user.attrs(),
+            attrs,
         }
     }
 }

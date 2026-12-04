@@ -27,8 +27,6 @@ export interface SearchOptions {
   q: string;
   /** Max results to return (server-side pagination page size). */
   limit?: number;
-  /** Result offset for pagination. */
-  offset?: number;
   /** Enable fuzzy (edit-distance) matching. */
   fuzzy?: boolean;
   /** Enable phonetic (Soundex) name matching. */
@@ -36,6 +34,25 @@ export interface SearchOptions {
   /** Ask the server to mask sensitive fields in the returned records. */
   mask_sensitive?: boolean;
 }
+
+/** One page of persons returned by {@link PersonRepository.list}, `search`, or `nextPage`. */
+export interface PersonPage {
+  items: Person[];
+  total: number;
+  next: string | null;
+}
+
+/** One page of review-queue entries returned by {@link PersonRepository.listReviewQueuePage}. */
+export interface ReviewQueuePage {
+  items: ReviewQueueItem[];
+  total: number;
+  next: string | null;
+}
+
+type SearchEnvelope =
+  | Person[]
+  | { items: Person[]; total?: number }
+  | { persons: Person[]; total?: number };
 
 /** Parameters for {@link PersonRepository.listReviewQueue}. */
 export interface ReviewQueueOptions {
@@ -76,39 +93,65 @@ export class PersonRepository {
     );
   }
 
+  private normalizePage(data: SearchEnvelope, next: string | null): PersonPage {
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length, next };
+    }
+    const items = "items" in data ? data.items : data.persons;
+    return { items, total: data.total ?? items.length, next };
+  }
+
+  /**
+   * List persons with optional page-size limit (`GET /api/persons`).
+   * Follows cursor pagination via `Link: <…>; rel="next"`.
+   */
+  async list(
+    opts: { limit?: number; mask_sensitive?: boolean } = {},
+  ): Promise<PersonPage> {
+    const { data, next } = await this.http.getWithLink<SearchEnvelope>(
+      "/api/persons",
+      {
+        query: {
+          limit: opts.limit,
+          mask_sensitive: opts.mask_sensitive,
+        },
+      },
+    );
+    return this.normalizePage(data, next);
+  }
+
+  /**
+   * Fetch the next page from an opaque `next` link returned by {@link list}
+   * or {@link search}.
+   */
+  async nextPage(next: string): Promise<PersonPage> {
+    const { data, next: nextUrl } =
+      await this.http.getWithLink<SearchEnvelope>(next);
+    return this.normalizePage(data, nextUrl);
+  }
+
   /**
    * Full-text search for persons.
    *
-   * Normalizes the service's response into a stable `{ items, total }`
+   * Normalizes the service's response into a stable `{ items, total, next }`
    * shape regardless of which historical envelope the server returns.
    *
-   * @returns Matching persons plus the total hit count for pagination.
+   * @returns Matching persons, total hit count, and optional `next` cursor path.
    */
-  async search(
-    opts: SearchOptions,
-  ): Promise<{ items: Person[]; total: number }> {
-    // The endpoint has varied across service versions; accept all three
-    // shapes so the front-end is resilient to that drift.
-    type SearchEnvelope =
-      | Person[]
-      | { items: Person[]; total?: number }
-      | { persons: Person[]; total?: number };
-    const data = await this.http.get<SearchEnvelope>("/api/persons/search", {
-      query: {
-        q: opts.q,
-        limit: opts.limit,
-        offset: opts.offset,
-        fuzzy: opts.fuzzy,
-        phonetic: opts.phonetic,
-        mask_sensitive: opts.mask_sensitive,
+  async search(opts: SearchOptions): Promise<PersonPage> {
+    const { data, next } = await this.http.getWithLink<SearchEnvelope>(
+      "/api/persons/search",
+      {
+        query: {
+          q: opts.q,
+          limit: opts.limit,
+          fuzzy: opts.fuzzy,
+          phonetic: opts.phonetic,
+          mask_sensitive: opts.mask_sensitive,
+        },
       },
-    });
-    // Bare array: no separate total, so derive it from the length.
-    if (Array.isArray(data)) return { items: data, total: data.length };
-    // Service emits `{persons, total, query, offset, limit}`; older
-    // shape was `{items, total}`. Normalise both.
-    const items = "items" in data ? data.items : data.persons;
-    return { items, total: data.total ?? items.length };
+    );
+    return this.normalizePage(data, next);
   }
 
   /** Fetch one person by id. @throws {ApiError} 404 if not found. */
@@ -191,6 +234,29 @@ export class PersonRepository {
   }
 
   /**
+   * Load one page of the stored review queue (newest first), along with any
+   * `Link: <…>; rel="next"` cursor target.
+   */
+  async listReviewQueuePage(
+    options: ReviewQueueOptions = {},
+  ): Promise<ReviewQueuePage> {
+    const { data, next } = await this.http.getWithLink<ReviewQueueListResponse>(
+      "/api/persons/review-queue",
+      {
+        query: { status: options.status, limit: options.limit },
+      },
+    );
+    return { items: data.items, total: data.total, next };
+  }
+
+  /** Fetch the next page of the review queue using its opaque `next` link. */
+  async nextReviewQueuePage(next: string): Promise<ReviewQueuePage> {
+    const { data, next: nextUrl } =
+      await this.http.getWithLink<ReviewQueueListResponse>(next);
+    return { items: data.items, total: data.total, next: nextUrl };
+  }
+
+  /**
    * Load the stored review queue (newest first).
    *
    * @param options Optional server-side `status` filter and page size.
@@ -202,11 +268,7 @@ export class PersonRepository {
   listReviewQueue(
     options: ReviewQueueOptions = {},
   ): Promise<ReviewQueueItem[]> {
-    return this.http
-      .get<ReviewQueueListResponse>("/api/persons/review-queue", {
-        query: { status: options.status, limit: options.limit },
-      })
-      .then((response) => response.items);
+    return this.listReviewQueuePage(options).then((response) => response.items);
   }
 
   /**

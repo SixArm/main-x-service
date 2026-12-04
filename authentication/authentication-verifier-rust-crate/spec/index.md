@@ -182,10 +182,17 @@ PASETO trailer (here carrying `kid`), authenticated but not encrypted.
     here with an empty env.
   - `Decision` — `allowed` + `reason` (deciding rule index or the
     default decision) + `obligations` (v0.6) — the deciding allow
-    rule's advisory instructions (`"mask"` / `"audit"`) the enforcement
-    point must honour; empty on a deny/default. `Decision::requires`
-    checks one. So a 403 body and the audit trail can state exactly why,
-    and a conditional allow can carry a mask/audit obligation.
+    rule's advisory instructions (`"mask"`, `"mask:<group>"`, or
+    `"audit"`) the enforcement point must honour; empty on a
+    deny/default. `Decision::requires` checks an exact obligation;
+    `Decision::mask_plan` / `Decision::masks_group` and `MaskPlan` +
+    `mask_json_object_fields` (NW-3, 2026-12-02) parse targeted field-group
+    obligations (`"mask:<group>"`) alongside legacy all-or-nothing
+    `"mask"`, escalating malformed `"mask:"` fail-closed to `mask_all`
+    and hiding unassigned fields (`None` group) whenever any mask
+    obligation is active. So a 403 body and the audit trail can state
+    exactly why, and a conditional allow can carry a mask/audit
+    obligation.
 
 ### Algorithm agility (be-ready posture, 2026-07-27)
 

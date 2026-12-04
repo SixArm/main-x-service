@@ -170,7 +170,25 @@ pub async fn erase(
     ctx: &AccessContext,
     audit: &crate::db::AuditLogRepository,
 ) -> crate::Result<ErasureOutcome> {
-    // Read the pre-state we report on, before destroying it.
+    erase_with_basis(db, id, actor, ctx, audit, "gdpr_art17", None).await
+}
+
+/// Erase one worker with an explicit legal basis (e.g. `"gdpr_art17"` or
+/// `"retention_policy"`) and optional rule name recorded on the chained
+/// `erased` audit row (`NW-13`).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if any statement fails.
+pub async fn erase_with_basis(
+    db: &mut PgConnection,
+    id: Uuid,
+    actor: Option<&str>,
+    ctx: &AccessContext,
+    audit: &crate::db::AuditLogRepository,
+    basis: &str,
+    retention_rule: Option<&str>,
+) -> crate::Result<ErasureOutcome> {
     let existing = crate::db::erasure::worker_activity(db, id).await?;
     let was_active = existing.unwrap_or(false);
     let found = existing.is_some();
@@ -178,45 +196,15 @@ pub async fn erase(
     let child_rows_deleted = destroy_child_rows(db, id).await?;
 
     if found {
-        // 2. Scrub the parent row's own personal fields and retire it.
-        //    The digests (`content_hash`, `content_hash_sha3`) and the
-        //    keyed `content_mac` are set to NULL rather than recomputed
-        //    (WK-E1: the MAC used to survive, a keyed digest of content
-        //    that no longer exists): the digests cover the *assembled*
-        //    record and the child rows are deleted in step 1, so there is
-        //    no longer a record to hash.
-        //    NULL is the column's existing "not hashed" value, which
-        //    verification reports as a gap rather than a mismatch, so an
-        //    erased record does not masquerade as tampered.
-        //    `gender` is NOT NULL, so it takes the honest `unknown`.
         crate::db::erasure::scrub_worker(db, id, TOMBSTONE_GENDER, actor).await?;
-
-        // 3. Write back one tombstone name. Read paths assume a worker has
-        //    at least one; leaving none would make an erased record a
-        //    landmine rather than a clean degradation.
         crate::db::erasure::insert_tombstone_name(db, id, TOMBSTONE_NAME).await?;
     }
 
-    // 4. Withdraw cross-service links. A surviving `same_identity` edge
-    //    would still assert that this erased record and a worker record
-    //    are the same human.
     let links_withdrawn = crate::db::erasure::withdraw_links(db, id).await?;
 
-    // 5. Destroy the audit content, keeping the chain linkage. WK-E2: the
-    //    chain's append lock is taken first, on this transaction, and held
-    //    to the commit, so no audit row about the subject can be appended
-    //    between the sweep and the `erased` row below and survive
-    //    unredacted: every chained writer needs this lock, and one that
-    //    already holds it commits before the sweep's statement begins, so
-    //    the sweep sees its row. Taken after the entity rows above, the
-    //    order every other writer takes them in, so it cannot deadlock
-    //    against a concurrent write to this worker.
     crate::db::audit::lock_chain(&mut *db).await?;
     let audit_rows_redacted = audit.redact_for_entity(&mut *db, id).await?;
 
-    // 6. Append the accountability record for the erasure itself. It is
-    //    chained normally and is *not* redacted — it is the controller's
-    //    own record and holds no subject data.
     audit
         .log_erasure(
             &mut *db,
@@ -228,6 +216,8 @@ pub async fn erase(
                 audit_rows_redacted,
                 child_rows_deleted,
                 links_withdrawn,
+                basis,
+                retention_rule,
             ),
             ctx.is_disclosure(),
         )
@@ -251,10 +241,15 @@ fn erasure_context(
     redacted: u64,
     children: u64,
     links: u64,
+    basis: &str,
+    retention_rule: Option<&str>,
 ) -> serde_json::Value {
     let mut context = ctx.to_json();
     if let Some(map) = context.as_object_mut() {
-        map.insert("erasure_basis".to_string(), "gdpr_art17".into());
+        map.insert("erasure_basis".to_string(), basis.into());
+        if let Some(rule) = retention_rule {
+            map.insert("retention_rule".to_string(), rule.into());
+        }
         map.insert("audit_rows_redacted".to_string(), redacted.into());
         map.insert("child_rows_deleted".to_string(), children.into());
         map.insert("links_withdrawn".to_string(), links.into());
@@ -319,13 +314,18 @@ mod tests {
     #[test]
     fn erasure_context_records_basis_and_scale() {
         let ctx = AccessContext::from_parts(Some("care"), None, None);
-        let json = erasure_context(&ctx, 42, 7, 1);
+        let json = erasure_context(&ctx, 42, 7, 1, "gdpr_art17", None);
         assert_eq!(json["erasure_basis"], "gdpr_art17");
         assert_eq!(json["audit_rows_redacted"], 42);
         assert_eq!(json["child_rows_deleted"], 7);
         assert_eq!(json["links_withdrawn"], 1);
         assert_eq!(json["irreversible"], true);
         assert_eq!(json["purpose_of_use"], "care");
+        assert!(json.get("retention_rule").is_none());
+
+        let scheduled = erasure_context(&ctx, 1, 2, 0, "retention_schedule", Some("inactive_days"));
+        assert_eq!(scheduled["erasure_basis"], "retention_schedule");
+        assert_eq!(scheduled["retention_rule"], "inactive_days");
     }
 
     /// The outcome always states irreversibility, so an API consumer

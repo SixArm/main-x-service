@@ -55,6 +55,12 @@ pub mod mac;
 /// Row-level record integrity hashing (see the module docs).
 pub mod record_integrity;
 
+/// Controller-configured automated record and audit retention/purge (`NW-13`, NWS-A8/A6).
+pub mod retention;
+
+/// Background OTLP/HTTP SIEM log export of `audit_log` (`NW-7`, NWS-A6).
+pub mod siem_export;
+
 /// SOUP register (IEC 62304 §8.1.2 / ISO 27001 A.8) and `CycloneDX` SBOM.
 pub mod soup;
 

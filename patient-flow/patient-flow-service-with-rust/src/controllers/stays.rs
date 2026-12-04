@@ -190,6 +190,22 @@ async fn is_infectious(db: &sqlx::PgPool, stay_pid: Uuid) -> Result<bool> {
     Ok(flags.iter().any(|f| f.precaution != "protective"))
 }
 
+/// Derive record-level resource attributes for a stay together with its
+/// current ward (when enforcement is on).
+async fn stay_attrs(
+    db: &sqlx::PgPool,
+    stay: &stays::Model,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    if !auth::require_auth() {
+        return std::collections::BTreeMap::new();
+    }
+    let ward = match stay.ward_pid {
+        Some(ward_pid) => wards::Model::find_active(db, ward_pid).await.ok(),
+        None => None,
+    };
+    auth::stay_resource_attrs_with_ward(stay, ward.as_ref())
+}
+
 /// `POST /api/stays` — admit a patient into a bed.
 // One line over the pedantic limit (101/100). Admission is a single
 // transaction that validates the payload, checks bed state, writes the
@@ -218,11 +234,52 @@ async fn admit(
             .unwrap_or_else(|| payload.person_ref.clone())
     };
     let mut txn = ctx.db.begin().await?;
+    // Canonical lock order: lock `bed_requests` first (when supplied), then
+    // `beds`, matching `allocate` and `cancel`.
+    let locked_request = if let Some(request_pid) = payload.bed_request_pid {
+        let request = bed_requests::Model::lock_active(&mut *txn, request_pid)
+            .await?
+            .ok_or(Error::NotFound)?;
+        if request.person_ref != payload.person_ref {
+            return Err(unprocessable("bed request is for a different person"));
+        }
+        match request.status.as_str() {
+            "allocated" => {
+                if request.allocated_bed_pid != Some(payload.bed_pid) {
+                    return Err(unprocessable("bed request is allocated to a different bed"));
+                }
+            }
+            "open" => {}
+            other => return Err(unprocessable(&format!("bed request is {other}"))),
+        }
+        Some(request)
+    } else {
+        None
+    };
     let bed = lock_bed(&mut txn, payload.bed_pid).await?;
+    if let Some(request) = &locked_request {
+        if request.status == "allocated" && bed.state != "reserved" {
+            return Err(unprocessable(&format!(
+                "allocated bed is {}, expected reserved",
+                bed.state
+            )));
+        }
+        if request.status == "open" && bed.state == "reserved" {
+            return Err(unprocessable("bed is reserved for another request"));
+        }
+    }
     assert_unoccupied(&mut txn, bed.pid).await?;
-    let (_, ward) = bed_context(&mut txn, &bed).await?;
+    let (bay, ward) = bed_context(&mut txn, &bed).await?;
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
+        .map_err(record_rejection)?;
     if !ward.open {
         return Err(unprocessable("ward is closed"));
+    }
+    if ward.closed_to_admissions {
+        return Err(unprocessable("ward is closed to admissions"));
+    }
+    if bay.closed_to_admissions {
+        return Err(unprocessable("bay is closed to admissions"));
     }
     let outcome = super::topology::apply_transition(&bed, &Transition::Admit)?;
     let bed_row = super::topology::persist_outcome(&mut txn, bed, &outcome, caller.actor()).await?;
@@ -260,16 +317,15 @@ async fn admit(
     )
     .await?;
     // Fulfil the originating bed request, when named.
-    if let Some(request_pid) = payload.bed_request_pid
-        && let Ok(request) = records::find_bed_request(&mut *txn, request_pid).await
-    {
+    if let Some(request) = locked_request {
         bed_requests::Model::resolve(
             &mut *txn,
             request.id,
             "fulfilled",
             chrono::Utc::now().into(),
         )
-        .await?;
+        .await?
+        .ok_or_else(|| unprocessable("bed request can no longer be fulfilled"))?;
     }
     let snapshot = serde_json::json!({
         "ward_pid": ward.pid.to_string(),
@@ -328,15 +384,21 @@ async fn get_stay(
 ) -> Result<Response> {
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
     let obligations =
-        auth::authorize_record(&caller, Action::Read, &auth::stay_resource_attrs(&stay))
+        auth::authorize_record(&caller, Action::Read, &stay_attrs(&ctx.db, &stay).await)
             .map_err(record_rejection)?;
-    let mut stay = stay;
-    if obligations.iter().any(|o| o == "mask") {
-        stay = auth::mask_stay(stay);
-    }
+    let masked = obligations.iter().any(|o| o == "mask");
+    let stay = if masked { auth::mask_stay(stay) } else { stay };
     let transfer_rows = transfers::Model::for_stay(&ctx.db, stay.pid).await?;
-    let red_green = red_green_days::Model::for_stay(&ctx.db, stay.pid).await?;
-    let flags = infection_flags::Model::for_stay(&ctx.db, stay.pid).await?;
+    let mut red_green = red_green_days::Model::for_stay(&ctx.db, stay.pid).await?;
+    let mut flags = infection_flags::Model::for_stay(&ctx.db, stay.pid).await?;
+    if masked {
+        for entry in &mut red_green {
+            entry.note = None;
+        }
+        for flag in &mut flags {
+            flag.organism = None;
+        }
+    }
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     let detail = StayDetail {
         length_of_stay_days: journey::length_of_stay_days(
@@ -407,7 +469,7 @@ async fn stay_time_analysis(
     Path(pid): Path<String>,
 ) -> Result<Response> {
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record(&caller, Action::Read, &auth::stay_resource_attrs(&stay))
+    auth::authorize_record(&caller, Action::Read, &stay_attrs(&ctx.db, &stay).await)
         .map_err(record_rejection)?;
     let rows = red_green_days::Model::for_stay(&ctx.db, stay.pid).await?;
     let classifications: Vec<(chrono::NaiveDate, String)> = rows
@@ -486,6 +548,8 @@ async fn update_stay(
     }
     ensure_valid(&problems.into_vec())?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
@@ -548,6 +612,8 @@ async fn transfer(
     }
     ensure_valid(&problems.into_vec())?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
@@ -577,6 +643,8 @@ async fn transfer(
     // an uncleared transmissible flag may only move to a side room /
     // isolation-capable bed (spec `infection-control.md`).
     let (to_bay, to_ward) = bed_context(&mut txn, &to_bed).await?;
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&to_ward))
+        .map_err(record_rejection)?;
     let facts = crate::flow::allocation::BedFacts {
         state: BedState::parse(&to_bed.state).map_err(|e| unprocessable(&e.to_string()))?,
         ward_open: to_ward.open,
@@ -685,6 +753,8 @@ async fn discharge_ready(
     problems.require_token("pathway", tokens::DISCHARGE_PATHWAYS, &payload.pathway);
     ensure_valid(&problems.into_vec())?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status != "admitted" {
         return Err(unprocessable(&format!("stay is {}", stay.status)));
     }
@@ -750,6 +820,8 @@ async fn discharge(
     );
     ensure_valid(&problems.into_vec())?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is already discharged"));
     }
@@ -829,6 +901,8 @@ async fn red_green(
     journey::validate_red_green(&payload.classification, &payload.delay_reasons)
         .map_err(|problems| super::ensure_valid(&problems).expect_err("non-empty problems"))?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
@@ -888,6 +962,8 @@ async fn add_flag(
     problems.cap_opt("organism", payload.organism.as_deref());
     ensure_valid(&problems.into_vec())?;
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
@@ -944,6 +1020,8 @@ async fn clear_flag(
     Path((pid, flag_pid)): Path<(String, String)>,
 ) -> Result<Response> {
     let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
+        .map_err(record_rejection)?;
     let flag =
         infection_flags::Model::find_on_stay(&ctx.db, records::parse_pid(&flag_pid)?, stay.pid)
             .await?

@@ -150,18 +150,53 @@ impl Model {
         Ok(rows)
     }
 
-    /// Reserve `bed_pid` for the request: status `allocated`, returning
-    /// the row.
+    /// The active (not soft-deleted) request with this `pid`, locked
+    /// `FOR UPDATE` for a transactional state transition. Pass the
+    /// transaction.
+    ///
+    /// Canonical lock order across `allocate`, `cancel`, and `admit`:
+    /// lock `bed_requests` **before** `beds` so concurrent operations on
+    /// the same request and bed cannot deadlock.
     ///
     /// # Errors
     ///
-    /// When the update fails, or no row has this `id`.
-    pub async fn allocate(db: impl Into<Db<'_>>, id: i64, bed_pid: Uuid) -> ModelResult<Self> {
+    /// When the query fails.
+    pub async fn lock_active(db: impl Into<Db<'_>>, pid: Uuid) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, person_ref, origin, target_ward_pid, specialty, priority,
+                      requirements, status, allocated_bed_pid,
+                      requested_at AS "requested_at: _", resolved_at AS "resolved_at: _",
+                      deleted_at AS "deleted_at: _"
+               FROM bed_requests
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
+    /// Reserve `bed_pid` for an `open` request: status `allocated`,
+    /// returning `Some(row)` when the transition applied or `None` if the
+    /// row is no longer `open` (defense-in-depth alongside `FOR UPDATE`).
+    ///
+    /// # Errors
+    ///
+    /// When the update fails.
+    pub async fn allocate(
+        db: impl Into<Db<'_>>,
+        id: i64,
+        bed_pid: Uuid,
+    ) -> ModelResult<Option<Self>> {
         let mut conn = db.into().acquire().await?;
         let row = sqlx::query_as!(
             Self,
             r#"UPDATE bed_requests SET updated_at = now(), status = 'allocated', allocated_bed_pid = $2
-               WHERE id = $1
+               WHERE id = $1 AND status = 'open' AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, person_ref, origin, target_ward_pid, specialty, priority,
                          requirements, status, allocated_bed_pid,
@@ -170,28 +205,29 @@ impl Model {
             id,
             bed_pid,
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
         Ok(row)
     }
 
-    /// Resolve the request (`fulfilled` or `cancelled`) at `at`,
-    /// returning the row.
+    /// Resolve an `open` or `allocated` request (`fulfilled` or
+    /// `cancelled`) at `at`, returning `Some(row)` when the transition
+    /// applied or `None` if the row was already resolved.
     ///
     /// # Errors
     ///
-    /// When the update fails, or no row has this `id`.
+    /// When the update fails.
     pub async fn resolve(
         db: impl Into<Db<'_>>,
         id: i64,
         status: &str,
         at: DateTime<FixedOffset>,
-    ) -> ModelResult<Self> {
+    ) -> ModelResult<Option<Self>> {
         let mut conn = db.into().acquire().await?;
         let row = sqlx::query_as!(
             Self,
             r#"UPDATE bed_requests SET updated_at = now(), status = $2, resolved_at = $3
-               WHERE id = $1
+               WHERE id = $1 AND status IN ('open', 'allocated') AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, person_ref, origin, target_ward_pid, specialty, priority,
                          requirements, status, allocated_bed_pid,
@@ -201,7 +237,7 @@ impl Model {
             status,
             at,
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
         Ok(row)
     }

@@ -377,6 +377,26 @@ fn assessment_not_found(id: Uuid) -> Response {
         .respond(StatusCode::NOT_FOUND)
 }
 
+/// Serialize an [`Assessment`] for `audit_log` mutation records, redacting
+/// encrypted special-category fields (`results`, `notes`) when column
+/// encryption is enabled so key destruction achieves cryptographic erasure
+/// across both `worker_assessments` and `audit_log` (`NW-5`, NWS-A5/A9).
+#[must_use]
+pub fn audit_snapshot(assessment: &Assessment, encrypted: bool) -> serde_json::Value {
+    let mut val =
+        serde_json::to_value(assessment).unwrap_or_else(|_| json!({ "id": assessment.id }));
+    if encrypted && let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "results".to_string(),
+            json!({ "_encrypted": true, "count": assessment.results.len() }),
+        );
+        if obj.get("notes").is_some_and(|v| !v.is_null()) {
+            obj.insert("notes".to_string(), json!("[encrypted]"));
+        }
+    }
+    val
+}
+
 /// `500` — database or data-integrity failure.
 fn db_error(e: &crate::Error) -> Response {
     ApiProblem::new("database_error", format!("{e}")).respond(StatusCode::INTERNAL_SERVER_ERROR)
@@ -449,9 +469,9 @@ async fn worker_and_obligations(
     }
 }
 
-/// Whether the ABAC decision requires a masked response.
+/// Whether the ABAC decision requires masking assessment results (`"mask"` or `"mask:assessments"`).
 fn wants_mask(obligations: &[String]) -> bool {
-    obligations.iter().any(|o| o == "mask")
+    authentication_verifier::MaskPlan::from_obligations(obligations).masks_group("assessments")
 }
 
 /// Project an assessment for the response, honouring the `mask`
@@ -533,11 +553,11 @@ pub async fn create_assessment(
     };
 
     let ctx = audit_context_of(&caller, client);
-    if let Ok(new_values) = serde_json::to_value(&created)
-        && let Err(e) = state
-            .audit_log
-            .log_create("worker_assessment", created.id, new_values, &actor(&ctx))
-            .await
+    let audit_val = audit_snapshot(&created, crate::compliance::data_encryption::is_enabled());
+    if let Err(e) = state
+        .audit_log
+        .log_create("worker_assessment", created.id, audit_val, &actor(&ctx))
+        .await
     {
         tracing::warn!("failed to audit worker assessment create: {e}");
     }
@@ -804,10 +824,10 @@ pub async fn update_assessment(
     };
 
     let ctx = audit_context_of(&caller, client);
-    if let (Ok(old_values), Ok(new_values)) = (
-        serde_json::to_value(&current),
-        serde_json::to_value(&updated),
-    ) && let Err(e) = state
+    let enc_on = crate::compliance::data_encryption::is_enabled();
+    let old_values = audit_snapshot(&current, enc_on);
+    let new_values = audit_snapshot(&updated, enc_on);
+    if let Err(e) = state
         .audit_log
         .log_update(
             "worker_assessment",
@@ -863,7 +883,7 @@ pub async fn delete_assessment(
     };
     let old_values = assessments::to_domain(&stored)
         .ok()
-        .and_then(|a| serde_json::to_value(&a).ok());
+        .map(|a| audit_snapshot(&a, crate::compliance::data_encryption::is_enabled()));
 
     match assessments::soft_delete(&state.db, stored).await {
         Ok(deleted) => {
@@ -1223,7 +1243,10 @@ mod tests {
 
         assert!(!wants_mask(&[]));
         assert!(!wants_mask(&["audit".to_string()]));
+        assert!(!wants_mask(&["mask:identifiers".to_string()]));
         assert!(wants_mask(&["audit".to_string(), "mask".to_string()]));
+        assert!(wants_mask(&["mask:assessments".to_string()]));
+        assert!(wants_mask(&["mask:".to_string()]));
 
         let open = project(&a, false);
         assert_eq!(open.results[0].percentile, Some(65.0));
@@ -1274,5 +1297,31 @@ mod tests {
             is_more_recent(&same_day, &dated),
             "same date ⇒ the later update wins"
         );
+    }
+
+    #[test]
+    fn audit_snapshot_withholds_scores_and_notes_when_encryption_is_on() {
+        let worker = Uuid::new_v4();
+        let mut a = completed(
+            worker,
+            AssessmentCategory::Psychometric,
+            "Hogan",
+            day(2026, 4, 1),
+            None,
+            vec![AssessmentResult::percentile(
+                AssessmentScale::EmotionalIntelligence,
+                77.0,
+            )],
+        );
+        a.notes = Some("confidential occupational health note".to_string());
+
+        let redacted = super::audit_snapshot(&a, true);
+        let text = redacted.to_string();
+        assert!(!text.contains("77.0"));
+        assert!(!text.contains("emotional_intelligence"));
+        assert!(!text.contains("occupational"));
+        assert_eq!(redacted["results"]["_encrypted"], serde_json::json!(true));
+        assert_eq!(redacted["results"]["count"], serde_json::json!(1));
+        assert_eq!(redacted["notes"], serde_json::json!("[encrypted]"));
     }
 }

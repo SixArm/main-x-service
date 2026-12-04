@@ -19,18 +19,30 @@ import { API_BASE_URL } from "#lib/config.js";
 
 /** Parameters for {@link WorkerRepository.search}. */
 export interface SearchOptions {
-  /** Full-text query string (use `"*"` to list all). */
+  /** Full-text query string. */
   q: string;
   /** Max results to return. */
   limit?: number;
-  /** Pagination offset. */
-  offset?: number;
   /** Enable fuzzy (edit-distance) matching. */
   fuzzy?: boolean;
   /** Enable phonetic (Soundex) matching. */
   phonetic?: boolean;
   /** Mask sensitive fields (e.g. tax id) in the results. */
   mask_sensitive?: boolean;
+}
+
+/** One page of workers returned by {@link WorkerRepository.list}, `search`, or `nextPage`. */
+export interface WorkerPage {
+  items: Worker[];
+  total: number;
+  next: string | null;
+}
+
+/** One page of review-queue entries returned by {@link WorkerRepository.listReviewQueuePage}. */
+export interface ReviewQueuePage {
+  items: ReviewQueueItem[];
+  total: number;
+  next: string | null;
 }
 
 /** Parameters for {@link WorkerRepository.listReviewQueue}. */
@@ -69,11 +81,52 @@ export class WorkerRepository {
     );
   }
 
+  private normalizePage(
+    data: Worker[] | { workers: Worker[]; total?: number },
+    next: string | null,
+  ): WorkerPage {
+    if (Array.isArray(data)) return { items: data, total: data.length, next };
+    return {
+      items: data.workers,
+      total: data.total ?? data.workers.length,
+      next,
+    };
+  }
+
+  /**
+   * List workers with optional page-size limit (`GET /api/workers`).
+   * Follows cursor pagination via `Link: <…>; rel="next"`.
+   */
+  async list(
+    opts: { limit?: number; mask_sensitive?: boolean } = {},
+  ): Promise<WorkerPage> {
+    const { data, next } = await this.http.getWithLink<
+      Worker[] | { workers: Worker[]; total?: number }
+    >("/api/workers", {
+      query: {
+        limit: opts.limit,
+        mask_sensitive: opts.mask_sensitive,
+      },
+    });
+    return this.normalizePage(data, next);
+  }
+
+  /**
+   * Fetch the next page from an opaque `next` link returned by {@link list}
+   * or {@link search}.
+   */
+  async nextPage(next: string): Promise<WorkerPage> {
+    const { data, next: nextUrl } = await this.http.getWithLink<
+      Worker[] | { workers: Worker[]; total?: number }
+    >(next);
+    return this.normalizePage(data, nextUrl);
+  }
+
   /**
    * Full-text search for workers.
    *
    * Normalizes the two response shapes the service may emit (a bare array,
-   * or `{ workers, total }`) into a single `{ items, total }` result so
+   * or `{ workers, total }`) into a single `{ items, total, next }` result so
    * callers don't have to branch. `workers` is the real service's field
    * name (worker-service-with-axum/src/api/rest/handlers.rs::SearchResponse)
    * — this used to say `items`, a name the service never actually
@@ -82,28 +135,22 @@ export class WorkerRepository {
    * thing-front-end T-30 and place-front-end T-28; see either spec §13
    * for the full account).
    *
-   * @returns The matching workers plus a total count.
+   * @returns The matching workers, total count, and optional `next` cursor path.
    * @throws {ApiError} On request failure.
    */
-  async search(
-    opts: SearchOptions,
-  ): Promise<{ items: Worker[]; total: number }> {
-    const data = await this.http.get<
+  async search(opts: SearchOptions): Promise<WorkerPage> {
+    const { data, next } = await this.http.getWithLink<
       Worker[] | { workers: Worker[]; total?: number }
     >("/api/workers/search", {
       query: {
         q: opts.q,
         limit: opts.limit,
-        offset: opts.offset,
         fuzzy: opts.fuzzy,
         phonetic: opts.phonetic,
         mask_sensitive: opts.mask_sensitive,
       },
     });
-    // Bare array → synthesize a total from its length; object → trust
-    // its `total`, falling back to item count when absent.
-    if (Array.isArray(data)) return { items: data, total: data.length };
-    return { items: data.workers, total: data.total ?? data.workers.length };
+    return this.normalizePage(data, next);
   }
 
   /**
@@ -185,22 +232,39 @@ export class WorkerRepository {
   }
 
   /**
+   * Load one page of the stored review queue (newest first), along with any
+   * `Link: <…>; rel="next"` cursor target.
+   */
+  async listReviewQueuePage(
+    options: ReviewQueueOptions = {},
+  ): Promise<ReviewQueuePage> {
+    const { data, next } = await this.http.getWithLink<ReviewQueueListResponse>(
+      "/api/workers/review-queue",
+      {
+        query: { status: options.status, limit: options.limit },
+      },
+    );
+    return { items: data.items, total: data.total, next };
+  }
+
+  /** Fetch the next page of the review queue using its opaque `next` link. */
+  async nextReviewQueuePage(next: string): Promise<ReviewQueuePage> {
+    const { data, next: nextUrl } =
+      await this.http.getWithLink<ReviewQueueListResponse>(next);
+    return { items: data.items, total: data.total, next: nextUrl };
+  }
+
+  /**
    * Load the stored review queue (newest first).
    *
-   * @param options - Optional `status` filter and page-size `limit`. There
-   *   is no `offset` on this endpoint — `limit` is the whole of the
-   *   pagination story. An unrecognised `status` gets a `422
-   *   INVALID_STATUS` from the service — do not pass a literal `"all"`;
-   *   omit the field instead.
+   * @param options - Optional `status` filter and page-size `limit`.
+   *   An unrecognised `status` gets a `422 INVALID_STATUS` from the
+   *   service — do not pass a literal `"all"`; omit the field instead.
    */
   listReviewQueue(
     options: ReviewQueueOptions = {},
   ): Promise<ReviewQueueItem[]> {
-    return this.http
-      .get<ReviewQueueListResponse>("/api/workers/review-queue", {
-        query: { status: options.status, limit: options.limit },
-      })
-      .then((response) => response.items);
+    return this.listReviewQueuePage(options).then((response) => response.items);
   }
 
   /**

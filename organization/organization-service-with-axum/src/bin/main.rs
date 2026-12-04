@@ -26,10 +26,10 @@ use organization_service::app::App;
 /// Returns the failure from [`App::run`].
 #[tokio::main]
 async fn main() -> axa::Result<()> {
-    // One crypto backend, explicitly: ring. Only a `fluvio` build has a second
-    // one (aws-lc-rs, forced by fluvio-future) compiled in to choose between.
-    #[cfg(feature = "fluvio")]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Two TLS providers are compiled in (`sqlx` brings `ring`), so name the
+    // default: `aws-lc-rs`, which offers the post-quantum hybrid first.
+    // spec/post-quantum-cryptography/main-x-service.md
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     App::run(cli::parse(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),

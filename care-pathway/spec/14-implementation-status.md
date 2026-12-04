@@ -57,7 +57,7 @@ See §13 T-1 for the full reasoning.
 | No terminology-server check that codes exist in a published release (formats are validated; existence is not) | T-9 follow-up |
 | No privacy controls (none required while no restricted fields exist — §12.3) | (re-assess; no task) |
 | No localization of the operator UI | (roadmap §15; no task yet) |
-| `patient-flow` exposes no timeline endpoint, so a stay leg of a stitched journey reports `not_configured` — the contract it must satisfy is in `src/journey.rs` | patient-flow adoption |
+| ~~`patient-flow` exposes no timeline endpoint, so a stay leg of a stitched journey reports `not_configured` — the contract it must satisfy is in `src/journey.rs`~~ — closed in `patient-flow` (PF-T19 `GET /api/stays/{pid}/time-analysis`, 2026-08-24; OpenAPI PF-T20; exact key-set allowlist PF-T21, 2026-09-05) | patient-flow adoption *(done)* |
 | The instance and insight endpoints are still absent from `openapi.json` (the TBA surface is documented; they are not) | time-based-analysis §17 |
 | ~~The instance layer takes no record-level decision~~ — closed 2026-11-14: every instance, cohort and time-analysis handler decides against the pathway template; `/metrics.prom` withholds special-category pathways | T-15h (done) |
 | SNOMED-only coding is not recognised as mental-health content (§12.5) | T-15a (limit, no task) |

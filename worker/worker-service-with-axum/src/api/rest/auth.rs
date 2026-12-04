@@ -723,6 +723,23 @@ pub fn read_visibility(caller: &MaybeAuthUser, worker: &Worker) -> Option<Vec<St
     authorize_record(caller, Action::Read, &worker_resource_attrs(worker)).ok()
 }
 
+/// Evaluate per-record `Action::Read` visibility for stored [`Claims`] when running
+/// asynchronously in a background job worker (`NW-14`).
+#[must_use]
+pub fn read_visibility_for_claims(claims: &Claims, worker: &Worker) -> Option<Vec<String>> {
+    if !require_auth() {
+        return Some(Vec::new());
+    }
+    let decision = policy().current().evaluate_with_context(
+        claims,
+        Action::Read,
+        ENTITY,
+        &worker_resource_attrs(worker),
+        &request_env_attrs(),
+    );
+    decision.allowed.then_some(decision.obligations)
+}
+
 /// Build an [`AuditContext`](crate::db::AuditContext) for a request from the
 /// caller's verified claims and client address. `user_id` is the bearer `sub`
 /// when a valid token was presented, else the `"system"` actor. `client` is the

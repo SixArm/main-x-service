@@ -14,6 +14,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — outbound TLS prefers post-quantum key exchange
+
+- TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the
+  hybrid `X25519MLKEM768` is offered first; a peer without it still gets a
+  classical group. PostgreSQL connections are **not** covered:
+  `sqlx` still takes `ring`. See
+  [post-quantum cryptography](../../spec/post-quantum-cryptography/main-x-service.md). Test: `tests/post_quantum_tls.rs`.
+
 ### Changed — axa 0.11
 
 - `axa` 0.10 → 0.11 and `axa-test` 0.1 → 0.2. **Deploy settings change before

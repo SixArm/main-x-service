@@ -356,11 +356,7 @@ impl proto::worker_service_server::WorkerService for WorkerGrpcService {
             &auth::worker_resource_attrs(&worker),
         )
         .map_err(map_record_authz_error)?;
-        let body = if obligations.iter().any(|o| o == "mask") {
-            crate::privacy::mask_worker(&worker)
-        } else {
-            worker
-        };
+        let body = crate::privacy::mask_worker_with_obligations(&worker, &obligations, false);
         Ok(Response::new(worker_to_proto(&body)))
     }
 

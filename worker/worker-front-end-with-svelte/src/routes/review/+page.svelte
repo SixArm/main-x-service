@@ -69,12 +69,32 @@
         limit,
     });
 
+    let next = $state<string | null>(null);
+    let loadingMore = $state(false);
+
     async function load(options: ReviewQueueOptions = query) {
         error = null;
         try {
-            items = await repo.listReviewQueue(options);
+            const page = await repo.listReviewQueuePage(options);
+            items = page.items;
+            next = page.next;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
+        }
+    }
+
+    async function loadMore() {
+        if (!next || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const page = await repo.nextReviewQueuePage(next);
+            items = [...(items ?? []), ...page.items];
+            next = page.next;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -439,6 +459,17 @@
                 {/each}
             </tbody>
         </table>
+        {#if next}
+            <p>
+                <button
+                    type="button"
+                    onclick={() => void loadMore()}
+                    disabled={loadingMore}
+                >
+                    {loadingMore ? t("common.loading") : t("list.more")}
+                </button>
+            </p>
+        {/if}
     {/if}
 {/if}
 

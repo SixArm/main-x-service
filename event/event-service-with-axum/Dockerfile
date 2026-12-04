@@ -8,9 +8,7 @@
 # crate's own directory. This crate's Cargo.toml (like every crate in
 # the family — there is no root Cargo.toml, so no shared vendor/lock
 # step) depends on sibling crates by path: `integrity-mac`,
-# `authentication-verifier` (its matcher, `event-matcher`, is a
-# crates.io registry dependency, not a path dependency, so it needs no
-# sibling COPY). Build with:
+# `event-matcher`, `authentication-verifier`. Build with:
 #
 #   podman build -f event/event-service-with-axum/Dockerfile \
 #     -t event-service .
@@ -38,17 +36,20 @@ WORKDIR /app
 # Sibling path dependencies, copied in before this crate's own sources
 # so they layer-cache independently of day-to-day edits here.
 COPY integrity/integrity-mac-rust-crate integrity/integrity-mac-rust-crate
+COPY event/event-matcher-rust-crate event/event-matcher-rust-crate
 COPY authentication/authentication-verifier-rust-crate authentication/authentication-verifier-rust-crate
 
-# This crate itself: manifests first (better layer caching), then the
-# plain-SQL `migrations/` that `sqlx::migrate!` embeds, the `.sqlx/`
-# query data the `query!` macros check against (no database at build
-# time), `benches/` (Cargo.toml declares
+# This crate itself: manifests first (better layer caching), then `build.rs`
+# and `proto/` (gRPC codegen), the plain-SQL `migrations/` that
+# `sqlx::migrate!` embeds, the `.sqlx/` query data the `query!` macros check
+# against (no database at build time), `benches/` (Cargo.toml declares
 # `[[bench]]` targets — cargo refuses to parse the manifest for ANY
 # target, including `--bin`-only builds, if a declared bench file is
 # missing; unlike person/worker, this crate has no `compliance/`
 # directory), then sources.
 COPY event/event-service-with-axum/Cargo.toml event/event-service-with-axum/Cargo.lock event/event-service-with-axum/
+COPY event/event-service-with-axum/build.rs event/event-service-with-axum/build.rs
+COPY event/event-service-with-axum/proto event/event-service-with-axum/proto
 COPY event/event-service-with-axum/migrations event/event-service-with-axum/migrations
 COPY event/event-service-with-axum/.sqlx event/event-service-with-axum/.sqlx
 COPY event/event-service-with-axum/benches event/event-service-with-axum/benches
@@ -60,7 +61,7 @@ WORKDIR /app/event/event-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin event-service
+RUN cargo build --release --locked --bin event-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

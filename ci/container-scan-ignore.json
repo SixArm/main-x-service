@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "description": "Container image vulnerability gate policy for NW-8 (NWS-A2). Temporary waivers in ignored_vulnerabilities MUST carry id, reason, owner, and expires (YYYY-MM-DD); expired waivers fail closed.",
+  "fail_on_severities": ["CRITICAL"],
+  "report_severities": ["CRITICAL", "HIGH"],
+  "ignored_vulnerabilities": []
+}

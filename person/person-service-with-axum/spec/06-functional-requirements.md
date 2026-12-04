@@ -77,7 +77,8 @@ canonical algorithm.
 ### 6.3 Search
 
 Powered by Tantivy across 11 indexed fields. Full-text + fuzzy +
-phonetic, boolean syntax, pagination (`offset` + `limit`), optional
+phonetic, boolean syntax, signed cursor pagination (`limit` + `cursor` +
+`Link: rel="next"`, `MAX_LIMIT = 500`, `agents/share/restful.md`), optional
 sensitive-field masking. Index stays synchronised with database writes;
 bulk re-index supported.
 

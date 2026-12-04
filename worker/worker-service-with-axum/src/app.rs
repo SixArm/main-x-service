@@ -8,12 +8,14 @@ use axa::{
     boot::{BootResult, TestApp},
     cli::{Cli, Command, DbCommand, parse_vars},
     config::{Config as ServiceConfig, Defaults, MB},
+    queue::{Queue, QueueOptions, warn_if_unserved},
     routes::AppRoutes,
     server,
     task::Tasks,
+    worker::{BackgroundWorker, WorkerMode},
 };
 use axum::Router as AxumRouter;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::{
     api::rest::{ApiDoc, AppState, auth, fhir_routes, metrics_routes, workers_routes},
@@ -101,15 +103,32 @@ impl App {
             .add_route(metrics_routes())
     }
 
+    /// Boot-time singletons built once and kept in the shared store.
+    ///
+    /// # Errors
+    ///
+    /// Fails when configuration loading, search-index opening, or bulk store
+    /// initialization fails.
+    async fn shared_state(ctx: &AppContext) -> Result<AppState> {
+        if let Some(state) = ctx.shared_store.get::<AppState>() {
+            return Ok(state.clone());
+        }
+        let config = Config::from_env().map_err(|e| axa::Error::string(&e.to_string()))?;
+        let search_engine = SearchEngine::new(&config.search.index_path)
+            .map_err(|e| axa::Error::string(&e.to_string()))?;
+        let matcher = ProbabilisticMatcher::new(config.matching.clone());
+        auth::init().await;
+        let bulk_store: Arc<dyn crate::bulk::store::ArtifactStore> = Arc::from(
+            crate::bulk::store::from_env().map_err(|e| axa::Error::string(&e.to_string()))?,
+        );
+        let state = AppState::new(ctx.db.clone(), search_engine, matcher, config)
+            .with_bulk_store(bulk_store);
+        ctx.shared_store.insert(state.clone());
+        Ok(state)
+    }
+
     /// Post-routing hook: builds boot-time singletons, injects shared state,
     /// and adds Swagger UI and the auth guard to the routes.
-    ///
-    /// Constructs the domain [`Config`], the Tantivy [`SearchEngine`], and
-    /// the [`ProbabilisticMatcher`], bundles them with the axa DB handle
-    /// into [`AppState`], and stashes that in `ctx.shared_store` so handlers
-    /// can retrieve it. Then merges the Swagger UI (served at `/swagger-ui`,
-    /// spec at `/api-docs/openapi.json`). [`App::router`] adds axa's CORS
-    /// layer outside this.
     ///
     /// # Errors
     ///
@@ -117,49 +136,21 @@ impl App {
     /// search-engine initialization fails; domain errors are stringified
     /// into [`axa::Error::string`].
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
-        // Load domain config (env + defaults); map domain error to axa error.
-        let config = Config::from_env().map_err(|e| axa::Error::string(&e.to_string()))?;
-        // Open/create the Tantivy index at the configured path.
-        let search_engine = SearchEngine::new(&config.search.index_path)
-            .map_err(|e| axa::Error::string(&e.to_string()))?;
-        // Build the probabilistic matcher from the matching thresholds.
-        let matcher = ProbabilisticMatcher::new(config.matching.clone());
-        // Boot-time PASETO key-set fetch (`WORKER_PASETO_KEYS_URL`, spec
-        // §13 T-1b fetch item): resolve the verifier — fetched key set
-        // when the URL is set and reachable, env key set otherwise —
-        // BEFORE the enforcement middleware and the shared-store state
-        // are built, so both router surfaces (the enforcement layer,
-        // which captures the verifier here, and the handlers' `AuthUser`
-        // extractor, which reads it from the shared-store `AppState`)
-        // verify against the same key set. Fetch failure falls back to
-        // the env path — the service always boots.
-        auth::init().await;
+        let state = Self::shared_state(ctx).await?;
         // Key rotation and policy edits without a restart: both loops are
         // no-ops unless their source is configured
         // (`WORKER_PASETO_KEYS_URL` / `WORKER_ABAC_POLICY_FILE`).
         auth::spawn_key_refresh();
         auth::spawn_policy_watcher();
-        // Grabbed before `config` moves into `AppState::new` below.
-        let grpc_config = config.server.clone();
-        // Bundle DB handle + singletons into shared application state.
-        let state = AppState::new(ctx.db.clone(), search_engine, matcher, config);
+        let grpc_config = state.config.server.clone();
         // PRO-H11: the real gRPC server, spawned alongside the REST
-        // router rather than blocking boot on it. Shares this exact
-        // `AppState` (cloned — the REST router below takes the
-        // original), so both surfaces see one database pool, one
-        // search index, one matcher. A bind/serve failure is logged,
-        // not fatal: the REST surface still comes up even if the gRPC
-        // port is unavailable, matching this crate's existing
-        // "always boot" posture for other best-effort subsystems (key
-        // refresh, policy watch, the outbox relay).
+        // router rather than blocking boot on it.
         let grpc_state = state.clone();
         tokio::spawn(async move {
             if let Err(e) = crate::api::grpc::serve(grpc_config, grpc_state).await {
                 tracing::error!("gRPC server failed to start or exited: {e}");
             }
         });
-        // Make the state retrievable by request handlers via the shared store.
-        ctx.shared_store.insert(state);
         // Durable event bus Phase 3: spawn the outbox relay loop. A no-op
         // unless `WORKER_EVENT_TRANSPORT=outbox` AND `WORKER_EVENT_RELAY`
         // are both set, so the default `memory` transport is unchanged.
@@ -181,14 +172,29 @@ impl App {
         // versioning and the auth guard too: a 401 or 403 is measured.
         // After the auth guard, so the lockout counts its 401s; inside the
         // telemetry layer, so a 429 is measured.
+        crate::cursor_key::init_from_env()?;
         let router = crate::client_limits::from_env(router)?;
         Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
 
-    /// CLI-task registration hook. No custom tasks are registered.
+    /// Register background workers.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a worker cannot be registered.
+    pub fn connect_workers(ctx: &AppContext, queue: &mut Queue) -> Result<()> {
+        queue.register(crate::bulk::worker::BulkJobWorker::build(ctx));
+        Ok(())
+    }
+
+    /// CLI-task registration hook.
     pub fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(crate::tasks::bulk_artifact_sweep::BulkArtifactSweep);
         tasks.register(crate::tasks::integrity_key::IntegrityKey);
         tasks.register(crate::tasks::integrity_resign::IntegrityResign);
+        tasks.register(crate::tasks::encryption_key::EncryptionKey);
+        tasks.register(crate::tasks::assessment_reencrypt::AssessmentReencrypt);
+        tasks.register(crate::tasks::retention_sweep::RetentionSweep);
     }
 }
 
@@ -219,7 +225,14 @@ impl App {
     /// Fails when the database cannot be reached.
     pub async fn context(environment: Environment, config: ServiceConfig) -> Result<AppContext> {
         let db = axa::db::connect(&config.database).await?;
-        Ok(AppContext::new(environment, db, config))
+        let mut ctx = AppContext::new(environment, db, config);
+        if ctx.config.workers == WorkerMode::BackgroundQueue {
+            let mut queue =
+                Queue::connect(&ctx.config.database.uri, QueueOptions::default()).await?;
+            Self::connect_workers(&ctx, &mut queue)?;
+            ctx.queue_provider = Some(Arc::new(queue));
+        }
+        Ok(ctx)
     }
 
     /// Build the full router: the routes, this service's own layers, then
@@ -303,6 +316,11 @@ impl App {
                 config.server.port = *port;
             }
         }
+        // NWS-A6 / NW-7: fail fast at boot if WORKER_SIEM_* config is invalid.
+        if matches!(cli.command, Command::Start { .. }) {
+            crate::compliance::siem_export::config_from_env().map_err(|msg| Error::string(&msg))?;
+            crate::compliance::retention::policy_from_env().map_err(|msg| Error::string(&msg))?;
+        }
         let ctx = Self::context(environment, config).await?;
         if !Self::init_logger(&ctx)? {
             axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
@@ -312,10 +330,32 @@ impl App {
         }
         match cli.command {
             Command::Check | Command::Health { .. } => Ok(()),
-            Command::Start { .. } => {
+            Command::Start { worker, all, .. } => {
+                warn_if_unserved(&ctx, worker || all);
+                crate::bulk::reconcile::spawn(&ctx, worker || all);
                 crate::compliance::address_retention::spawn(ctx.db.clone())?;
-                let router = Self::router(&ctx).await?;
-                server::serve(router, &ctx.config.server).await?;
+                crate::compliance::siem_export::spawn(ctx.db.clone())?;
+                // The sweep removes search documents, so it needs the index.
+                let search = Self::shared_state(&ctx).await?.search_engine;
+                crate::compliance::retention::spawn(ctx.db.clone(), search)?;
+                if worker || all {
+                    Self::shared_state(&ctx).await?;
+                }
+                let (stop, stopped) = tokio::sync::watch::channel(false);
+                let jobs = (worker || all)
+                    .then(|| ctx.queue_provider.clone())
+                    .flatten()
+                    .map(|queue| tokio::spawn(queue.run(stopped)));
+                if worker {
+                    server::shutdown_signal().await;
+                } else {
+                    let router = Self::router(&ctx).await?;
+                    server::serve(router, &ctx.config.server).await?;
+                }
+                let _ = stop.send(true);
+                if let Some(jobs) = jobs {
+                    let _ = jobs.await;
+                }
                 Self::on_shutdown(&ctx);
                 Ok(())
             }

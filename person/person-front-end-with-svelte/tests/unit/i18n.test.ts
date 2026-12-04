@@ -155,6 +155,7 @@ const CANONICAL_KEYS: StringKey[] = [
   "persons.fuzzy",
   "persons.phonetic",
   "persons.loading",
+  "list.more",
   "persons.recordCount.one",
   "persons.recordCount.other",
   "grid.id",

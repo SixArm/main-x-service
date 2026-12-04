@@ -37,12 +37,14 @@ reaching a real broker**:
    endpoint. The boot log line names which sink is active — check
    `fluvio_endpoint="(none — LoggingSink)"` in the `starting event-outbox
    relay` line first, always.
-2. **The Fluvio send call doesn't wait for a broker acknowledgement.**
-   The relay calls the producer's send and moves on without awaiting the
-   returned handle's completion or flushing — so a row can be marked
-   published while its record is still only locally batched, not
-   confirmed by the broker. This is an upstream client-library behaviour
-   this codebase's relay doesn't currently compensate for.
+2. **Broker acknowledgement boundary (`EVENT-1`).** Historically, the
+   relays discarded Fluvio's `ProduceOutput` before calling `mark_published`.
+   As of `EVENT-1` (2026-12-01), all nine entity `FluvioSink::send`
+   implementations call `self.producer.flush().await?` and await
+   `output.wait().await?` before returning `Ok(())`, so `published_at` is
+   only stamped after broker acknowledgement. (If checking an older release
+   build prior to `EVENT-1`, treat `published_at` with caution during a broker
+   stall.)
 3. **Retention purges published rows on age alone.** A row marked
    published by either of the above is eligible for deletion after
    `<ENTITY>_EVENT_RETENTION_DAYS` (default `7`) — so a misconfigured

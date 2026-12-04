@@ -187,3 +187,108 @@ async fn bad_targets_and_arguments_are_refused() {
         "a refused command writes nothing"
     );
 }
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with: cargo test -- --ignored"]
+async fn time_bound_grant_cli_and_sweep_revoke_sessions_and_audit() {
+    use authentication_service::models::attribute_grants;
+
+    let boot = boot_test::<App>().await.expect("boot");
+    let ctx = &boot.app_context;
+    let user = users::Model::create_passwordless(&ctx.db, "jit@example.com", "jit")
+        .await
+        .expect("user");
+    let session = sessions::Model::issue(
+        &ctx.db,
+        "jit-cli-session",
+        user.pid,
+        None,
+        None,
+        serde_json::json!({}),
+    )
+    .await
+    .expect("session");
+    assert!(session.is_active());
+
+    UserAttributes
+        .run(
+            ctx,
+            &vars(&[
+                ("email", "jit@example.com"),
+                ("op", "set"),
+                ("key", "access"),
+                ("values", "admin"),
+                ("expires_in", "1h"),
+                ("approver", "customer-ops@nhs.wales"),
+                ("reason", "CHG-777"),
+            ]),
+        )
+        .await
+        .expect("time-bound grant succeeds");
+
+    let grants = attribute_grants::Model::active_for_user(&ctx.db, user.pid)
+        .await
+        .unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].approver, "customer-ops@nhs.wales");
+    assert_eq!(grants[0].reason, "CHG-777");
+
+    let sessions_after_grant = sessions::Model::find_all_by_user_pid(&ctx.db, user.pid)
+        .await
+        .unwrap();
+    assert!(sessions_after_grant.iter().all(|s| !s.is_active()));
+
+    // Issue another session, expire the grant in DB, then run `op:sweep`.
+    let session2 = sessions::Model::issue(
+        &ctx.db,
+        "jit-cli-session-2",
+        user.pid,
+        None,
+        None,
+        serde_json::json!({ "attrs": { "access": ["admin"] } }),
+    )
+    .await
+    .expect("session2");
+    assert!(session2.is_active());
+
+    sqlx::query(
+        "UPDATE attribute_grants SET expires_at = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(grants[0].id)
+    .execute(&ctx.db)
+    .await
+    .unwrap();
+
+    UserAttributes
+        .run(ctx, &vars(&[("op", "sweep")]))
+        .await
+        .expect("sweep succeeds");
+
+    assert!(
+        attribute_grants::Model::active_for_user(&ctx.db, user.pid)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let sessions_after_sweep = sessions::Model::find_all_by_user_pid(&ctx.db, user.pid)
+        .await
+        .unwrap();
+    assert!(sessions_after_sweep.iter().all(|s| !s.is_active()));
+
+    let events = AuthEvent::for_subject(&ctx.db, user.pid, "jit@example.com")
+        .await
+        .unwrap();
+    assert!(events.iter().any(|e| {
+        e.event == auth_events::ATTRIBUTES_ASSIGNED
+            && e.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("op=grant") && d.contains("customer-ops@nhs.wales"))
+    }));
+    assert!(events.iter().any(|e| {
+        e.event == auth_events::ATTRIBUTES_ASSIGNED
+            && e.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("op=expire") && d.contains("actor=system"))
+    }));
+}

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Start / stop a service's throwaway Postgres for its DB-gated test suite.
 #
@@ -26,10 +26,10 @@
 # Two databases at once (they would otherwise both want port 5432):
 #   TEST_DB_PORT=5433 scripts/test-db.sh up <other-crate>
 #
-set -euo pipefail
+set -eu
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${ROOT}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}" || exit 1
 
 CMD="${1:?usage: test-db.sh <up|down|psql|logs|url|status|down-all> [crate-path]}"
 
@@ -42,29 +42,30 @@ die() { echo "test-db: $*" >&2; exit 1; }
 # Resolve a crate path to its compose file, failing loudly rather than
 # letting compose report a confusing "no configuration file" error.
 compose_file() {
-  local crate="${1:?usage: test-db.sh ${CMD} <crate-path>}"
-  crate="${crate%/}"
-  local file="${crate}/compose.test.yaml"
-  [[ -f "${file}" ]] || die "no ${file} — is '${crate}' a service crate?"
-  printf '%s' "${file}"
+  _cf_crate="${1:?usage: test-db.sh ${CMD} <crate-path>}"
+  _cf_crate="${_cf_crate%/}"
+  _cf_file="${_cf_crate}/compose.test.yaml"
+  [ -f "${_cf_file}" ] || die "no ${_cf_file} — is '${_cf_crate}' a service crate?"
+  printf '%s' "${_cf_file}"
 }
 
 # The database name the crate's compose file declares. Parsed from the one
 # place it is written down, so this script cannot disagree with the
 # container it just started.
 db_name() {
-  sed -n 's/^[[:space:]]*POSTGRES_DB:[[:space:]]*\([A-Za-z0-9_]*\).*/\1/p' "$1" | head -1
+  sed -n 's/^[[:space:]]*POSTGRES_DB:[[:space:]]*\([A-Za-z0-9_]*\).*/\1/p' "$1" | head -n 1
 }
 
 container_name() {
-  sed -n 's/^[[:space:]]*container_name:[[:space:]]*\([A-Za-z0-9_.-]*\).*/\1/p' "$1" | head -1
+  sed -n 's/^[[:space:]]*container_name:[[:space:]]*\([A-Za-z0-9_.-]*\).*/\1/p' "$1" | head -n 1
 }
 
 compose() {
-  local file="$1"; shift
+  _cmp_file="$1"
+  shift
   # `podman compose` shells out to whichever compose provider is
   # installed; the banner it prints on every call is noise here.
-  TEST_DB_PORT="${PORT}" podman compose -f "${file}" "$@" 2>&1 \
+  TEST_DB_PORT="${PORT}" podman compose -f "${_cmp_file}" "$@" 2>&1 \
     | grep -v 'Executing external compose provider' || true
 }
 
@@ -78,15 +79,18 @@ case "${CMD}" in
     # initdb that has not finished accepts no connections, and a suite
     # started too early fails in a way that looks like a code defect.
     printf 'test-db: waiting for %s' "${NAME}"
-    for _ in $(seq 1 60); do
+    i=1
+    state="unknown"
+    while [ "${i}" -le 60 ]; do
       state="$(podman inspect "${NAME}" --format '{{.State.Health.Status}}' 2>/dev/null || echo unknown)"
       case "${state}" in
         healthy) echo; break ;;
         unhealthy) echo; die "${NAME} is unhealthy — try: scripts/test-db.sh logs ${2}" ;;
         *) printf '.'; sleep 1 ;;
       esac
+      i=$((i + 1))
     done
-    [[ "${state:-}" == "healthy" ]] || die "${NAME} did not become healthy in 60s"
+    [ "${state}" = "healthy" ] || die "${NAME} did not become healthy in 60s"
     # Healthy only means the server inside the container answers. Check
     # from *outside* too, because the published port is not guaranteed to
     # reach it: on macOS podman publishes on IPv6 `*` while another
@@ -142,11 +146,12 @@ case "${CMD}" in
     # Stop by name pattern, so a container whose compose file has since
     # been edited (or deleted) is still cleanable.
     names="$(podman ps -aq --filter 'name=^mxi-.*-test-db$')"
-    if [[ -z "${names}" ]]; then
+    if [ -z "${names}" ]; then
       echo "test-db: nothing running"
     else
       # shellcheck disable=SC2086 # deliberate word splitting: one id per arg
       podman rm -f ${names} >/dev/null
+      # shellcheck disable=SC2086 # deliberate word splitting: count one id per line
       echo "test-db: removed $(printf '%s\n' ${names} | wc -l | tr -d ' ') container(s)"
     fi
     ;;

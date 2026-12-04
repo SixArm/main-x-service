@@ -39,5 +39,11 @@ pub mod mac;
 /// How long a row keeps the client's address.
 pub mod address_retention;
 
+/// Background expiry sweep and session revocation for time-bound attribute grants (`NW-4`).
+pub mod attribute_grant_expiry;
+
 /// Keyed integrity over `auth_events` rows.
 pub mod audit_integrity;
+
+/// Background OTLP/HTTP SIEM log export of `auth_events` (`NW-7`, NWS-A6).
+pub mod siem_export;

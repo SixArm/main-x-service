@@ -212,6 +212,11 @@ async fn duplicate_paths_conceal_denied_and_mask_obligated_candidates() {
     let (status, body) = body_of(
         search_workers(
             State(state.clone()),
+            axum::extract::OriginalUri(
+                format!("/api/workers/search?q={family}")
+                    .parse()
+                    .expect("valid uri"),
+            ),
             Query(serde_json::from_value(json!({ "q": family })).expect("search query")),
             caller().await,
             access,

@@ -266,18 +266,28 @@ single-use (cleared on consumption).
       malformed entries are inert and can never fail minting.
     - Attribute **assignment** is an operator action, with **two
       landed surfaces**: the **CLI task** (`user_attributes`,
-      `src/tasks/attributes.rs`): `op:show|set|unset|clear` over one
-      user's `users.attributes`, selected by `email:` or `pid:`; and
-      the **HTTP admin API** (`GET`/`PUT
-      /api/auth/admin/users/{pid}/attributes`, `src/controllers/admin.rs`,
-      gated by a caller whose own `attrs` include `access=admin` — the
-      bootstrap admin is assigned via the CLI). Both validate keys/values
-      as short lowercase tokens (reserved `sub`/`email`/`entity`
-      refused), write an `attributes_assigned` `auth_events` audit row,
-      and revoke every session for the affected user (SEC-A8), so a
-      session cannot keep minting a stale `attrs` snapshot. Until
-      assigned, users hold `{}` and are read-only under the family's
-      default policy.
+      `src/tasks/attributes.rs`): `op:show|set|unset|clear|sweep` over one
+      user's `users.attributes` and time-bound `attribute_grants`,
+      selected by `email:` or `pid:`; and the **HTTP admin API**
+      (`GET`/`PUT /api/auth/admin/users/{pid}/attributes`, `POST`
+      `/api/auth/admin/users/{pid}/attribute-grants`, `DELETE`
+      `/api/auth/admin/users/{pid}/attribute-grants/{grant_id}`,
+      `src/controllers/admin.rs`, gated by a caller whose own `attrs`
+      include `access=admin` — the bootstrap admin is assigned via the
+      CLI). Both validate keys/values as short lowercase tokens
+      (reserved `sub`/`email`/`entity` refused), write an
+      `attributes_assigned` `auth_events` audit row (carrying optional or
+      mandatory `approver`, `reason`, and `expires_at` metadata for
+      time-bound grants), and revoke every session for the affected user
+      (SEC-A8), so a session cannot keep minting a stale `attrs`
+      snapshot. Under `NW-4` (`2026-12-02`), setting
+      `AUTH_ADMIN_REQUIRE_EXPIRY=true` refuses standing `access=admin`
+      assignments, active grants cap session and PASETO lifetimes to the
+      earliest grant expiry, and `compliance::attribute_grant_expiry`
+      sweeps due grants on `AUTH_ATTRIBUTE_GRANT_SWEEP_SECS` (default 30s)
+      to mark them expired, revoke live sessions, and audit `op=expire`.
+      Until assigned, users hold `{}` and are read-only under the
+      family's default policy.
 
 13. **Keyed integrity verification** (`src/compliance/`, landed
     2026-07-28 — see §13 for the doc-catch-up note). `GET
@@ -437,9 +447,11 @@ partial index, §13), `2022010100000009_hash_credentials_at_rest`
 (SEC-A9: hashes the magic-link token / session `jid` / CSRF token at
 rest; its down is a no-op), `2026072800000001_add_auth_event_mac`
 (adds `auth_events.hash` / `hash_sha3` / `mac` — the keyed-integrity
-columns §6.13 verifies), and the two T-14 `source_ip` columns
+columns §6.13 verifies), the two T-14 `source_ip` columns
 (`2026090600000001_sessions_source_ip`,
-`2026090600000002_auth_events_source_ip`).
+`2026090600000002_auth_events_source_ip`), time-bound ABAC grants
+(`2026120200000001_attribute_grants`, NW-4), and the monotonic SIEM export
+cursor (`2026120200000002_siem_export_cursor`, NW-7).
 
 `auto_migrate` is on in development, off in production.
 
@@ -984,6 +996,30 @@ only by that subject.
         OpenAPI admin-path assertions; DB-gated request tests
         (`tests/requests/admin.rs`): admin replace+show+audit, non-admin
         `403`, missing-token `401`.
+  - [x] **Time-bound attribute grants + expiry enforcement (NW-4, NWS-H3)** *(2026-12-02)*.
+        Added `attribute_grants` table (migration
+        `2026120200000001_attribute_grants`), `models::attribute_grants`
+        (`effective_attrs_for_user`, `resolve_expiry`, `expire_due`,
+        `AUTH_ADMIN_REQUIRE_EXPIRY`, `AUTH_ADMIN_MAX_GRANT_TTL_SECS`),
+        `compliance::attribute_grant_expiry` background sweeper
+        (`AUTH_ATTRIBUTE_GRANT_SWEEP_SECS`, default 30 s), session/PASETO
+        ceiling clamping (`issue_with_ceiling`, `sign_access_token_with_max_exp`),
+        `POST`/`DELETE .../attribute-grants` endpoints + OpenAPI schemas,
+        and `user_attributes` grant/sweep CLI args, plus DB-free unit tests
+        and DB-gated admin & CLI integration tests (`tests/requests/admin.rs`,
+        `tests/tasks/mod.rs`).
+  - [x] **SIEM export of `auth_events` via OTLP/HTTP JSON Logs (NW-7, NWS-A6)** *(2026-12-02)*.
+        Added `siem_export_cursor` table (migration
+        `2026120200000002_siem_export_cursor`), `AuthEvent::after_id` /
+        `siem_cursor_get` / `siem_cursor_advance`, and
+        `compliance::siem_export` (`AUTH_SIEM_ENDPOINT`,
+        `AUTH_SIEM_BEARER_TOKEN_FILE`, `AUTH_SIEM_BATCH_SIZE`,
+        `AUTH_SIEM_INTERVAL_SECS`, `AUTH_SIEM_TIMEOUT_SECS`,
+        `AUTH_SIEM_ALLOW_INSECURE`), shipping committed `auth_events` with
+        their integrity `hash`/`hash_sha3`/`mac` fields to `POST .../v1/logs`
+        at-least-once and failing closed on plain `http://` to non-loopback
+        hosts unless `AUTH_SIEM_ALLOW_INSECURE=true`. Verified with DB-free
+        unit/loopback HTTP tests and DB-gated cursor/retry tests.
 
 - [x] **T-13 (S) Adopt the `Accepts-version` header helper.** *(resolved 2026-09-04.)* Per
       [`agents/share/api-versioning.md`](../../../agents/share/api-versioning.md)
@@ -1278,7 +1314,10 @@ only by that subject.
       **Env vars** — see `AGENTS.md`'s Configuration table:
       `AUTH_OIDC_ISSUER_URL`, `AUTH_OIDC_CLIENT_ID`,
       `AUTH_OIDC_CLIENT_SECRET[_FILE]`, `AUTH_OIDC_REDIRECT_URL`,
-      `AUTH_OIDC_CLAIM_MAP[_FILE]`, `AUTH_OIDC_JIT_PROVISIONING`.
+      `AUTH_OIDC_CLAIM_MAP[_FILE]`, `AUTH_OIDC_JIT_PROVISIONING`,
+      `AUTH_OIDC_REQUIRED_AMR`, `AUTH_OIDC_REQUIRED_ACR` (NW-2: optional
+      comma-separated `amr` / `acr` ID-token MFA enforcement; `403` +
+      `mfa_required` audit row on failure).
       **Verified:** `cargo test --lib --features oidc` (95/95, +5 pure
       `oidc::` tests), `cargo test --features oidc -- --ignored`
       (DB-gated suite green, +6 new `requests::oidc::*`), `cargo build`/

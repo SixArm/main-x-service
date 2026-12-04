@@ -26,6 +26,8 @@ use crate::config::DatabaseConfig;
 pub mod assessments;
 /// HIPAA-style audit-log repository ([`audit::AuditLogRepository`]).
 pub mod audit;
+/// Bulk export job tracking (`bulk_jobs`).
+pub mod bulk_jobs;
 /// `chrono` <-> `time` conversions at the persistence boundary.
 pub mod convert;
 /// Cross-service entity-link write-side persistence (`same_identity`).

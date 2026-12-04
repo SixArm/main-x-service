@@ -39,19 +39,23 @@ impl Model {
         Ok(found.is_some())
     }
 
-    /// Record `event_id` as processed. Idempotent on the primary key — a
-    /// duplicate record (a second successful apply of an already-recorded
-    /// event, which [`is_processed`](Model::is_processed) should normally
-    /// prevent, but which a race between two consumers of the same
-    /// redelivered event could still produce) is a no-op, not an error.
+    /// Atomically claim `event_id` for processing inside the caller's
+    /// transaction. Returns `Ok(true)` if this call inserted the row (the
+    /// caller owns the event and should apply it before committing), or
+    /// `Ok(false)` if `event_id` was already processed (redelivery — the
+    /// caller should treat it as a no-op).
+    ///
+    /// If the surrounding transaction rolls back after a failure, the
+    /// inserted claim rolls back with it, so redelivery will claim and
+    /// apply the event cleanly (GRAPH-2).
     ///
     /// # Errors
     ///
     /// When the insert fails.
-    pub async fn mark_processed(db: impl Into<Db<'_>>, event_id: Uuid) -> ModelResult<()> {
+    pub async fn try_claim(db: impl Into<Db<'_>>, event_id: Uuid) -> ModelResult<bool> {
         let mut conn = db.into().acquire().await?;
         let processed_at: DateTime<FixedOffset> = Utc::now().fixed_offset();
-        sqlx::query!(
+        let res = sqlx::query!(
             "INSERT INTO processed_events (event_id, processed_at)
              VALUES ($1, $2)
              ON CONFLICT (event_id) DO NOTHING",
@@ -60,6 +64,17 @@ impl Model {
         )
         .execute(&mut *conn)
         .await?;
+        Ok(res.rows_affected() == 1)
+    }
+
+    /// Record `event_id` as processed. Idempotent on the primary key — a
+    /// duplicate record is a no-op, not an error.
+    ///
+    /// # Errors
+    ///
+    /// When the insert fails.
+    pub async fn mark_processed(db: impl Into<Db<'_>>, event_id: Uuid) -> ModelResult<()> {
+        let _ = Self::try_claim(db, event_id).await?;
         Ok(())
     }
 

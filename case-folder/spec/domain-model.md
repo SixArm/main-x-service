@@ -19,8 +19,8 @@ upstream renames, deletes, or outages.
 | **Main Patient Service** | Patient records keyed by NHS Number                        |
 | **Main Place Service**   | Buildings → rooms → cabinets (parent chain)                |
 | **Main Worker Service**  | Workforce — clinicians, nurses, porters, administrators    |
-| **Main Thing Service**   | Folders (`thing_type = "CaseFile"`)                        |
-| **Main Event Service**   | Move audit log (`event_type = "FolderMove"`)               |
+| **Main Thing Service**   | Folders (`additional_type = .../case-file`) and Volumes (`.../volume`) |
+| **Main Event Service**   | Move audit log (`event_type = "generic"`, keyword `event_type=FolderMove`) |
 
 ## Entities
 

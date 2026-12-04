@@ -200,6 +200,7 @@ discovers the ~55 crates and feeds them to each stage.
 | `fuzz` | `cargo +nightly fuzz run <target>` | `FUZZ_SECONDS` (default 30) per target, for the `fuzz/` sub-crates; a short smoke, not exhaustive fuzzing |
 | `msrv` | `cargo +<msrv> check --all-targets` | asserts every `rust-version` equals [`ci/msrv.txt`](ci/msrv.txt), then compiles against that toolchain |
 | `bench` | `cargo bench --no-run` | compiles the Criterion benches (`--all-targets` already type-checks them; this proves they *link*) |
+| `container-scan` | Trivy image / base-image scan (`scripts/scan-container-images.py`) | builds each service `Dockerfile` (`image` mode, GitHub Actions [container-scan.yml](.github/workflows/container-scan.yml)) or scans its final runtime base image (`base-image` mode, [`.woodpecker.yml`](.woodpecker.yml)) and fails on `CRITICAL` CVEs per [`ci/container-scan-ignore.json`](ci/container-scan-ignore.json) |
 
 **The MSRV is the current stable minus two** — today **1.98**, from
 stable 1.100. It is declared per crate (`rust-version` in every

@@ -8,8 +8,7 @@
 # crate's own directory. This crate's Cargo.toml (like every crate in
 # the family — there is no root Cargo.toml, so no shared vendor/lock
 # step) depends on sibling crates by path: `integrity-mac`,
-# `authentication-verifier` (its matcher, `thing-matcher`, is pulled
-# from crates.io, not a path dependency, so it needs no COPY here).
+# `thing-matcher`, `authentication-verifier`.
 # Build with:
 #
 #   podman build -f thing/thing-service-with-axum/Dockerfile \
@@ -38,6 +37,7 @@ WORKDIR /app
 # Sibling path dependencies, copied in before this crate's own sources
 # so they layer-cache independently of day-to-day edits here.
 COPY integrity/integrity-mac-rust-crate integrity/integrity-mac-rust-crate
+COPY thing/thing-matcher-rust-crate thing/thing-matcher-rust-crate
 COPY authentication/authentication-verifier-rust-crate authentication/authentication-verifier-rust-crate
 
 # This crate itself: manifests first (better layer caching), then the
@@ -60,7 +60,7 @@ WORKDIR /app/thing/thing-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin thing-service
+RUN cargo build --release --locked --bin thing-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

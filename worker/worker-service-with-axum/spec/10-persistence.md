@@ -147,22 +147,23 @@ create-on-collision.
 **CSV column set + flattening** (per shared §5; JSONL remains the
 lossless reference — prefer it when fidelity matters):
 
-- **Scalar columns** (one each): `pid`, `active`, `name.use_type`,
-  `name.family`, `name.given` (space-joined; JSON-encoded if any given
-  name contains a space), `name.prefix`, `name.suffix`, `gender`,
-  `birth_date`, `tax_id`, `marital_status`, `multiple_birth`,
-  `deceased`, `deceased_datetime`, `managing_organization`,
-  `created_at`, `updated_at`.
-- **Single nested object → dotted columns** — the primary address:
-  `address.line1`, `address.line2`, `address.city`, `address.state`,
-  `address.postal_code`, `address.country`.
-- **Arrays / arrays-of-objects → one JSON-encoded cell each**:
-  `identifiers`, `additional_names`, `telecom`, `addresses` (the full
-  list; the dotted `address.*` columns mirror only the primary),
-  `documents`, `emergency_contacts`, `photo`, `links` (within-entity
-  `WorkerLink`), and `entity_links` (cross-service edges, §10.3 —
-  importable per shared §9, same `provenance = import` + the
-  `UNIQUE (from_pid, kind, to_ref, valid_from)` upsert key).
+- **Scalar columns** (one each): `id`, `active`, `worker_type`, `name.family`,
+  `name.use_type`, `gender`, `birth_date`, `tax_id`, `deceased`,
+  `deceased_datetime`, `marital_status`, `multiple_birth`,
+  `managing_organization`, `created_at`, `updated_at`.
+- **JSON-encoded arrays / arrays-of-objects**: `name.given`, `name.prefix`,
+  `name.suffix`, `identifiers`, `additional_names`, `telecom`, `documents`,
+  `emergency_contacts`, `addresses`, `photo`, and `links` (`WorkerLink`).
+
+> **NW-14 delivery note (2026-12-02):** Whole-workforce bulk **export**
+> (`POST /api/workers/export`, `GET /api/workers/export/{id}`,
+> `GET /api/workers/bulk-jobs`, `GET /api/workers/bulk-jobs/{id}`, plus
+> `bulk_jobs` table and `bulk_artifact_sweep` task) is implemented for
+> JSONL, CSV, and TSV (`src/bulk/`), with streaming temp-file spooling,
+> per-record ABAC filtering and obligations, `masking_profile=full` and
+> `include_soft_deleted=true` gated to `Action::Destructive`, and
+> delivery-gating `EXPORT` audit rows (`WorkerBulkExport`). Bulk **import**
+> (`POST /api/workers/import`) and S3/Parquet remain deferred under T-11.
 
 **Export sensitivity.** Worker is **personal data** (demographics, DOB,
 national identifiers, credentials, emergency contacts — compliance §12,
@@ -220,6 +221,37 @@ invariant 2).
 
 Migration: `m20260723_000001_create_worker_assessments`
 (`migrations/2026072300000001_create_worker_assessments/{up,down}.sql`).
+
+#### Column-level AEAD encryption (`NW-5`, 2026-12-02)
+
+When `WORKER_DATA_ENCRYPTION_KEY_FILE` (preferred) or
+`WORKER_DATA_ENCRYPTION_KEY` is configured (`src/compliance/data_encryption.rs`),
+`worker_assessments.results` (`JSONB`) and `worker_assessments.notes` (`VARCHAR`)
+are encrypted at the application persistence boundary (`src/db/assessments.rs`)
+before row digests/MACs are computed:
+
+- **Cipher & KDF:** AES-256-GCM (`ring::aead`) with fresh 96-bit OS CSPRNG
+  nonces per write and HKDF-SHA256 domain subkeys
+  (`mxi/worker-service/data-encryption/assessment-results/v1` and
+  `assessment-notes/v1`), zeroizing raw key material immediately after key
+  expansion. Strictly separate from `WORKER_INTEGRITY_MAC_KEY*`.
+- **Row & column AAD binding:** `worker-service\x1fworker_assessments\x1f<field>\x1f<id>\x1f<worker_id>`
+  prevents ciphertext splicing across rows, workers, or columns.
+- **Storage envelopes:** `results` stores
+  `{"_enc":"v1","alg":"aes-256-gcm","kid":"<kid>","ct":"<base64url>"}`;
+  `notes` stores `"enc:v1:<kid>:<base64url>"`. Unconfigured deployments stay
+  plaintext; legacy plaintext rows stay readable until migrated via
+  `cargo run -- task assessment_reencrypt op:apply`, while any encrypted
+  envelope fails closed if its key is missing/destroyed (enabling
+  cryptographic erasure, accompanied by `audit_snapshot` redaction on
+  `audit_log` mutations). Key rotation is supported via
+  `WORKER_DATA_ENCRYPTION_KEY_ID` + `WORKER_DATA_ENCRYPTION_KEYS_RETIRED`
+  and `cargo run -- task encryption_key`.
+- **Search & matching policy:** Encrypted assessment columns are never
+  indexed in Tantivy full-text search and never projected into
+  `worker-matcher` (`spec/05-domain-model.md`); listing/filtering uses
+  unencrypted metadata (`worker_id`, `category`, `status`,
+  `administered_on`, `expires_on`).
 
 ### 10.6 Client address on audit rows
 

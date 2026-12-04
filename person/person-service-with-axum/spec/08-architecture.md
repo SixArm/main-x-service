@@ -15,7 +15,9 @@ src/
 ├── models/                  # Person, HumanName, Identifier, …
 ├── db/                      # all SQL: sqlx row structs, repositories, audit, outbox, erasure
 ├── matching/                # algorithms + scoring + phonetic
+├── relay.rs                 # durable outbox relay loop + retention purge
 ├── search/                  # Tantivy index + query
+├── search_sync.rs           # durable per-replica PostgreSQL→Tantivy catch-up + lag metrics
 ├── streaming/               # EventProducer trait + InMemoryEventPublisher
 ├── validation/              # boundary validators + normalisers
 ├── privacy/                 # masking + GDPR export + consent
@@ -97,6 +99,21 @@ GET → `Matcher::find_matches` → score + classify → Response.
 
 **Merge:** HTTP POST → fetch both → transfer data → update main →
 soft-delete duplicate → update index → publish `Merged` → Response.
+
+**Multi-replica search catch-up (`SEARCH-1`):** Inline handlers update the
+receiving replica's local Tantivy index synchronously (serialized via
+`SearchEngine`'s writer mutex so concurrent writes never collide on
+Tantivy's single-writer lock, and deleting any prior `id` term before
+adding so updates are idempotent). Each replica also runs
+`search_sync::spawn` (`SEARCH_SYNC_INTERVAL_MS`, default `1000` ms;
+`SEARCH_SYNC_BATCH_SIZE`, default `200`; 5-second lookback overlap;
+5-second documented convergence SLA), tailing `persons` in `(updated_at, id)`
+order against a persisted per-replica cursor
+(`.search_sync_watermark.json` inside `SEARCH_INDEX_PATH`) and publishing
+`person_search_index_lag_seconds`, `person_search_index_pending_records`,
+`person_search_index_failures_total`, and `person_search_sync_batches_total`
+on `GET /metrics.prom`. A failed index write leaves the watermark
+unadvanced so the replica converges cleanly on retry or restart.
 
 ### 8.6 Cross-service entity links (write side)
 

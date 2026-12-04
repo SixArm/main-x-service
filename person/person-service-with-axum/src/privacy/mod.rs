@@ -26,7 +26,8 @@
 //! assert_eq!(mask_person(&p).tax_id.as_deref(), Some("***-**-6789"));
 //! ```
 
-use crate::models::Person;
+use crate::models::{Gender, HumanName, Person};
+use authentication_verifier::MaskPlan;
 use chrono::Utc;
 
 /// Return a copy of `person` with sensitive fields masked for display.
@@ -72,6 +73,125 @@ pub fn mask_person(person: &Person) -> Person {
     }
 
     masked
+}
+
+/// Map a serialized [`Person`] field name to its ABAC field group (`NW-3`).
+///
+/// Every serialized field belongs to one canonical group; any unknown/unassigned
+/// field name returns `None` and is hidden fail-closed under any active mask or
+/// field-group obligation.
+#[must_use]
+pub fn person_field_group(field_name: &str) -> Option<&'static str> {
+    match field_name {
+        "name" | "additional_names" => Some("identity"),
+        "tax_id" | "identifiers" => Some("identifiers"),
+        "documents" => Some("documents"),
+        "telecom" => Some("contacts"),
+        "emergency_contacts" => Some("emergency_contacts"),
+        "addresses" => Some("addresses"),
+        "gender" | "birth_date" | "deceased" | "deceased_datetime" | "marital_status"
+        | "multiple_birth" => Some("demographics"),
+        "photo" => Some("photos"),
+        "links" => Some("links"),
+        "id" | "active" | "managing_organization" | "created_at" | "updated_at" => Some("metadata"),
+        _ => None,
+    }
+}
+
+/// Project `person` according to an ABAC [`MaskPlan`] (`NW-3`).
+///
+/// - Empty plan → returns `person` untouched.
+/// - `plan.mask_all` (`"mask"`, `"mask:"`, or client `mask_sensitive`) →
+///   applies legacy [`mask_person`] partial redaction (`***-**-6789`).
+/// - Targeted `"mask:<group>"` entries → hides all fields in each named group.
+#[must_use]
+pub fn mask_person_with_plan(person: &Person, plan: &MaskPlan) -> Person {
+    // Exhaustive field binding ensures any field added to `Person` must be
+    // reviewed and assigned to a canonical field group above (`NWS-A4`).
+    let Person {
+        id: _,
+        identifiers: _,
+        active: _,
+        name: _,
+        additional_names: _,
+        telecom: _,
+        gender: _,
+        birth_date: _,
+        tax_id: _,
+        documents: _,
+        emergency_contacts: _,
+        deceased: _,
+        deceased_datetime: _,
+        addresses: _,
+        marital_status: _,
+        multiple_birth: _,
+        photo: _,
+        managing_organization: _,
+        links: _,
+        created_at: _,
+        updated_at: _,
+    } = person;
+
+    if plan.is_empty() {
+        return person.clone();
+    }
+
+    let mut masked = if plan.mask_all {
+        mask_person(person)
+    } else {
+        person.clone()
+    };
+
+    for group in &plan.groups {
+        match group.as_str() {
+            "identity" => {
+                masked.name = HumanName {
+                    use_type: None,
+                    family: "***".to_string(),
+                    given: Vec::new(),
+                    prefix: Vec::new(),
+                    suffix: Vec::new(),
+                };
+                masked.additional_names.clear();
+            }
+            "identifiers" => {
+                masked.tax_id = None;
+                masked.identifiers.clear();
+            }
+            "documents" => masked.documents.clear(),
+            "contacts" => masked.telecom.clear(),
+            "emergency_contacts" => masked.emergency_contacts.clear(),
+            "addresses" => masked.addresses.clear(),
+            "demographics" => {
+                masked.gender = Gender::Unknown;
+                masked.birth_date = None;
+                masked.deceased = false;
+                masked.deceased_datetime = None;
+                masked.marital_status = None;
+                masked.multiple_birth = None;
+            }
+            "photos" => masked.photo.clear(),
+            "links" => masked.links.clear(),
+            "metadata" => masked.managing_organization = None,
+            _ => {}
+        }
+    }
+
+    masked
+}
+
+/// Apply ABAC `obligations` and client `mask_sensitive` parameter to `person`.
+#[must_use]
+pub fn mask_person_with_obligations(
+    person: &Person,
+    obligations: &[String],
+    mask_sensitive: bool,
+) -> Person {
+    let mut plan = MaskPlan::from_obligations(obligations);
+    if mask_sensitive {
+        plan = plan.with_mask_all();
+    }
+    mask_person_with_plan(person, &plan)
 }
 
 /// Mask phone, SMS and fax values to their last four characters, leaving
@@ -357,5 +477,80 @@ mod tests {
         assert_eq!(telecom[0].value, "+** **** **0123");
         assert_eq!(telecom[1].value, "jane@example.org");
         assert_eq!(masked.emergency_contacts[0].name, "Jane Smith");
+    }
+
+    #[test]
+    fn every_serialized_person_field_has_a_group() {
+        use crate::models::*;
+
+        let person = Person::new(
+            HumanName {
+                use_type: Some(NameUse::Official),
+                family: "Evans".into(),
+                given: vec!["Gareth".into()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            Gender::Male,
+        );
+        let serde_json::Value::Object(mut obj) = serde_json::to_value(&person).unwrap() else {
+            panic!("person must serialize to object");
+        };
+        for key in obj.keys() {
+            assert!(
+                person_field_group(key).is_some(),
+                "Person field `{key}` must belong to an ABAC field group"
+            );
+        }
+
+        // Unassigned fields fail closed under any active field-group obligation.
+        obj.insert(
+            "sensitive_notes".to_string(),
+            serde_json::Value::String("classified".into()),
+        );
+        let plan = MaskPlan::from_obligations(&["mask:identifiers".into()]);
+        authentication_verifier::mask_json_object_fields(&mut obj, &plan, person_field_group);
+        assert!(obj.contains_key("name"));
+        assert!(!obj.contains_key("sensitive_notes"));
+    }
+
+    #[test]
+    fn mask_person_with_field_groups_hides_only_targeted_groups() {
+        use crate::models::*;
+
+        let mut p = Person::new(
+            HumanName {
+                use_type: None,
+                family: "Davies".into(),
+                given: vec!["Nia".into()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            Gender::Female,
+        );
+        p.tax_id = Some("123-45-6789".into());
+        p.identifiers.push(Identifier::ssn("123-45-6789".into()));
+        p.telecom.push(ContactPoint {
+            system: ContactPointSystem::Phone,
+            value: "+447700900111".into(),
+            use_type: None,
+        });
+
+        let id_masked = mask_person_with_obligations(&p, &["mask:identifiers".into()], false);
+        assert_eq!(id_masked.name.family, "Davies");
+        assert!(id_masked.tax_id.is_none());
+        assert!(id_masked.identifiers.is_empty());
+        assert_eq!(id_masked.telecom.len(), 1);
+
+        let contact_masked = mask_person_with_obligations(&p, &["mask:contacts".into()], false);
+        assert_eq!(contact_masked.tax_id.as_deref(), Some("123-45-6789"));
+        assert!(contact_masked.telecom.is_empty());
+
+        let legacy_masked = mask_person_with_obligations(&p, &["mask".into()], false);
+        assert_eq!(legacy_masked.tax_id.as_deref(), Some("***-**-6789"));
+        assert_eq!(legacy_masked.name.family, "Davies");
+
+        let malformed_masked = mask_person_with_obligations(&p, &["mask:".into()], false);
+        assert_eq!(malformed_masked.tax_id.as_deref(), Some("***-**-6789"));
     }
 }

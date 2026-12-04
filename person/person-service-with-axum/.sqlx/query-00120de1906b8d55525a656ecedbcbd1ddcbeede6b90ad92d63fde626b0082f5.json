@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id\n         FROM persons p\n         WHERE p.active = FALSE\n           AND p.deleted_at IS NULL\n           AND p.updated_at < $1\n           AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY p.updated_at ASC\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "persons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "00120de1906b8d55525a656ecedbcbd1ddcbeede6b90ad92d63fde626b0082f5"
+}

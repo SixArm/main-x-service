@@ -64,6 +64,48 @@ pub struct Model {
     pub source_ip: Option<String>,
 }
 
+/// Optional governance metadata attached to `attributes_assigned` audit
+/// rows for time-bound / approved privilege assignments (`NW-4`, NWS-H3).
+#[derive(Debug, Clone, Default)]
+pub struct AttributeAssignmentMeta<'a> {
+    /// Approver identity/reference, if supplied.
+    pub approver: Option<&'a str>,
+    /// Justification / ticket reference, if supplied.
+    pub reason: Option<&'a str>,
+    /// Grant expiry timestamp, when time-bound.
+    pub expires_at: Option<DateTime<FixedOffset>>,
+}
+
+/// Format the `auth_events.detail` string for an `attributes_assigned`
+/// event. Preserves the historical `op={op}[ key={key}] actor={actor}` prefix
+/// and appends optional `expires_at`, `approver`, and `reason` metadata.
+#[must_use]
+pub fn format_attribute_assignment_detail(
+    op: &str,
+    key: Option<&str>,
+    actor: &str,
+    meta: &AttributeAssignmentMeta<'_>,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut detail = match key {
+        Some(key) => format!("op={op} key={key} actor={actor}"),
+        None => format!("op={op} actor={actor}"),
+    };
+    if let Some(expires_at) = meta.expires_at {
+        let _ = write!(detail, " expires_at={}", expires_at.to_rfc3339());
+    }
+    if let Some(approver) = meta.approver {
+        let quoted = serde_json::to_string(approver).unwrap_or_else(|_| format!("{approver:?}"));
+        let _ = write!(detail, " approver={quoted}");
+    }
+    if let Some(reason) = meta.reason {
+        let quoted = serde_json::to_string(reason).unwrap_or_else(|_| format!("{reason:?}"));
+        let _ = write!(detail, " reason={quoted}");
+    }
+    detail
+}
+
 /// The `event` value for an ABAC attribute-assignment audit row, written
 /// whenever an operator changes a user's `users.attributes` (via the
 /// `user_attributes` CLI task or the admin HTTP API). Distinct from the
@@ -172,6 +214,31 @@ impl Model {
         }
     }
 
+    /// Record an ABAC **attribute-assignment** audit row (best-effort) with
+    /// optional governance metadata (`approver`, `reason`, `expires_at`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_attribute_assignment_with_meta_best_effort(
+        db: &PgPool,
+        target_email: Option<&str>,
+        target_pid: Uuid,
+        op: &str,
+        key: Option<&str>,
+        actor: &str,
+        meta: &AttributeAssignmentMeta<'_>,
+        source_ip: Option<&str>,
+    ) {
+        let detail = format_attribute_assignment_detail(op, key, actor, meta);
+        Self::record_best_effort(
+            db,
+            ATTRIBUTES_ASSIGNED,
+            target_email,
+            Some(target_pid),
+            Some(&detail),
+            source_ip,
+        )
+        .await;
+    }
+
     /// Record an ABAC **attribute-assignment** audit row (best-effort).
     /// The row's subject is the **target** user (`email` / `user_pid`);
     /// the `detail` captures the operation (`op`), the affected `key`
@@ -190,16 +257,14 @@ impl Model {
         actor: &str,
         source_ip: Option<&str>,
     ) {
-        let detail = match key {
-            Some(key) => format!("op={op} key={key} actor={actor}"),
-            None => format!("op={op} actor={actor}"),
-        };
-        Self::record_best_effort(
+        Self::record_attribute_assignment_with_meta_best_effort(
             db,
-            ATTRIBUTES_ASSIGNED,
             target_email,
-            Some(target_pid),
-            Some(&detail),
+            target_pid,
+            op,
+            key,
+            actor,
+            &AttributeAssignmentMeta::default(),
             source_ip,
         )
         .await;
@@ -320,6 +385,65 @@ impl Model {
         .await?;
         Ok(rows)
     }
+
+    /// Authentication events strictly after `after_id`, oldest first, capped at `limit`.
+    ///
+    /// Used by [`crate::compliance::siem_export`] to stream rows monotonically in
+    /// id order so the persistent export cursor never skips an earlier row.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn after_id(db: &PgPool, after_id: i64, limit: u64) -> ModelResult<Vec<Self>> {
+        let rows = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, event, email, user_pid, detail, hash, hash_sha3, mac, source_ip
+               FROM auth_events
+               WHERE id > $1
+               ORDER BY id ASC
+               LIMIT $2"#,
+            after_id,
+            to_i64(limit),
+        )
+        .fetch_all(db)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Read the persistent SIEM export cursor (`siem_export_cursor.last_exported_seq`),
+    /// returning `0` if the singleton row has been cleared.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn siem_cursor_get(db: &PgPool) -> ModelResult<i64> {
+        let seq =
+            sqlx::query_scalar!("SELECT last_exported_seq FROM siem_export_cursor WHERE id = 1")
+                .fetch_optional(db)
+                .await?
+                .unwrap_or(0);
+        Ok(seq)
+    }
+
+    /// Monotonically advance the persistent SIEM export cursor to at least `seq`.
+    ///
+    /// # Errors
+    ///
+    /// When the upsert fails.
+    pub async fn siem_cursor_advance(db: &PgPool, seq: i64) -> ModelResult<()> {
+        sqlx::query!(
+            "INSERT INTO siem_export_cursor (id, last_exported_seq, updated_at)
+             VALUES (1, $1, NOW())
+             ON CONFLICT (id) DO UPDATE
+             SET last_exported_seq = GREATEST(siem_export_cursor.last_exported_seq, EXCLUDED.last_exported_seq),
+                 updated_at = NOW()",
+            seq,
+        )
+        .execute(db)
+        .await?;
+        Ok(())
+    }
 }
 
 /// Normalise an email the same way the rate limiter keys it: trim and
@@ -330,11 +454,46 @@ fn normalise_email(email: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalise_email;
+    use super::{AttributeAssignmentMeta, format_attribute_assignment_detail, normalise_email};
+    use chrono::{FixedOffset, TimeZone};
 
     #[test]
     fn normalise_email_trims_and_lowercases() {
         assert_eq!(normalise_email("  Alice@Example.COM "), "alice@example.com");
         assert_eq!(normalise_email("bob@example.com"), "bob@example.com");
+    }
+
+    #[test]
+    fn format_attribute_assignment_detail_includes_governance_metadata() {
+        let plain = format_attribute_assignment_detail(
+            "set",
+            Some("access"),
+            "cli",
+            &AttributeAssignmentMeta::default(),
+        );
+        assert_eq!(plain, "op=set key=access actor=cli");
+
+        let ts = FixedOffset::east_opt(0)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 2, 14, 0, 0)
+            .unwrap();
+        let meta = AttributeAssignmentMeta {
+            approver: Some("siro@nhs.wales"),
+            reason: Some("INC-42 support break-glass"),
+            expires_at: Some(ts),
+        };
+        let detailed = format_attribute_assignment_detail(
+            "grant",
+            Some("access"),
+            "pid:11111111-1111-1111-1111-111111111111",
+            &meta,
+        );
+        assert!(
+            detailed
+                .starts_with("op=grant key=access actor=pid:11111111-1111-1111-1111-111111111111")
+        );
+        assert!(detailed.contains("expires_at=2026-12-02T14:00:00+00:00"));
+        assert!(detailed.contains("approver=\"siro@nhs.wales\""));
+        assert!(detailed.contains("reason=\"INC-42 support break-glass\""));
     }
 }

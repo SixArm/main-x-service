@@ -118,9 +118,9 @@ describe("WorkerRepository", () => {
     expect(result.id).toBe("p1");
   });
 
-  // Pins: a bare-array search payload becomes { items, total } with total
+  // Pins: a bare-array search payload becomes { items, total, next } with total
   // derived from array length.
-  it("normalises bare-array search responses to {items, total}", async () => {
+  it("normalises bare-array search responses to {items, total, next}", async () => {
     const client = new ApiClient({
       baseUrl: "http://test",
       fetch: mockFetch(async () => jsonResponse([sampleWorker])),
@@ -129,6 +129,7 @@ describe("WorkerRepository", () => {
     const result = await repo.search({ q: "Smith" });
     expect(result.items).toHaveLength(1);
     expect(result.total).toBe(1);
+    expect(result.next).toBeNull();
   });
 
   // Pins: an already-{workers,total} payload passes its `total` through
@@ -145,6 +146,106 @@ describe("WorkerRepository", () => {
     const repo = new WorkerRepository(client);
     const result = await repo.search({ q: "Smith" });
     expect(result.total).toBe(42);
+    expect(result.next).toBeNull();
+  });
+
+  it("list() and nextPage() follow Link rel=next without offset", async () => {
+    const capturedUrls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        const url = String(input);
+        capturedUrls.push(url);
+        if (capturedUrls.length === 1) {
+          return new Response(JSON.stringify([sampleWorker]), {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              link: '</api/workers?limit=1&cursor=tok1>; rel="next"',
+            },
+          });
+        }
+        return jsonResponse([{ ...sampleWorker, id: "p2" }]);
+      }),
+    });
+    const repo = new WorkerRepository(client);
+    const first = await repo.list({ limit: 1 });
+    expect(first.items).toHaveLength(1);
+    expect(first.next).toBe("/api/workers?limit=1&cursor=tok1");
+    expect(capturedUrls[0]).toBe("http://test/api/workers?limit=1");
+
+    const second = await repo.nextPage(first.next!);
+    expect(second.items[0]?.id).toBe("p2");
+    expect(second.next).toBeNull();
+    expect(capturedUrls[1]).toBe(
+      "http://test/api/workers?limit=1&cursor=tok1",
+    );
+  });
+
+  it("listReviewQueuePage() and nextReviewQueuePage() expose Link rel=next", async () => {
+    const capturedUrls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        capturedUrls.push(String(input));
+        if (capturedUrls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "r1",
+                  worker_id_a: "aaaaaaaa-0000-4000-8000-000000000001",
+                  worker_id_b: "bbbbbbbb-0000-4000-8000-000000000002",
+                  match_score: 0.91,
+                  match_quality: "probable",
+                  detection_method: "batch_deduplication",
+                  score_breakdown: { name_score: 0.94 },
+                  status: "pending",
+                  reviewed_by: null,
+                  created_at: "2026-08-04T09:00:00Z",
+                  reviewed_at: null,
+                },
+              ],
+              total: 2,
+            }),
+            {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                link: '</api/workers/review-queue?limit=1&cursor=rq1>; rel="next"',
+              },
+            },
+          );
+        }
+        return jsonResponse({
+          items: [
+            {
+              id: "r2",
+              worker_id_a: "aaaaaaaa-0000-4000-8000-000000000003",
+              worker_id_b: "bbbbbbbb-0000-4000-8000-000000000004",
+              match_score: 0.85,
+              match_quality: "possible",
+              detection_method: "batch_deduplication",
+              score_breakdown: { name_score: 0.85 },
+              status: "pending",
+              reviewed_by: null,
+              created_at: "2026-08-04T09:01:00Z",
+              reviewed_at: null,
+            },
+          ],
+          total: 2,
+        });
+      }),
+    });
+    const repo = new WorkerRepository(client);
+    const page1 = await repo.listReviewQueuePage({ limit: 1 });
+    expect(page1.next).toBe("/api/workers/review-queue?limit=1&cursor=rq1");
+    const page2 = await repo.nextReviewQueuePage(page1.next!);
+    expect(page2.items[0]?.id).toBe("r2");
+    expect(page2.next).toBeNull();
+    expect(capturedUrls[1]).toBe(
+      "http://test/api/workers/review-queue?limit=1&cursor=rq1",
+    );
   });
 
   // T-30: `phonetic` reaches the wire exactly as `fuzzy` does

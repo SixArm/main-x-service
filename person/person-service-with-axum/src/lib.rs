@@ -37,6 +37,8 @@ pub mod client_limits;
 /// (`spec/compliance` §8.5 step 3).
 pub mod compliance;
 pub mod config;
+/// The secret that signs page cursors (`CURSOR_KEY`).
+pub mod cursor_key;
 /// PostgreSQL persistence: row structs, repositories, audit log, outbox.
 pub mod db;
 /// Crate-wide [`Error`] enum and [`Result`] alias.
@@ -53,6 +55,8 @@ pub mod privacy;
 pub mod relay;
 /// Tantivy full-text search engine and index.
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 /// Event streaming (PersonEvent, producers, consumers).
 pub mod streaming;
 /// CLI tasks (axa extension point).

@@ -8,6 +8,33 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — erasure and retention against concurrent writes
+
+- A retention sweep could erase a record that had been reactivated or
+  restored after it was selected. Each candidate is now locked and re-checked;
+  the report adds `records_requalified`.
+- An erasure that overlapped an update could leave that update's names and
+  other child rows behind. Erasure now locks the record first.
+- A merge could write personal data back onto an erased survivor. A
+  soft-deleted or erased record now takes no update or merge.
+- Scheduled and CLI sweeps left purged records in the search index. They now
+  remove them and report `search_removals_failed`. `retention::sweep` and
+  `retention::spawn` take the search engine.
+
+### Changed — outbound TLS prefers post-quantum key exchange
+
+- TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the
+  hybrid `X25519MLKEM768` is offered first; a peer without it still gets a
+  classical group. So does the S3
+  artifact store. PostgreSQL connections are **not** covered:
+  `sqlx` still takes `ring`. See
+  [post-quantum cryptography](../../spec/post-quantum-cryptography/main-x-service.md). Test: `tests/post_quantum_tls.rs`.
+
+### Changed — signed cursor pagination on list, search, and review queue (`CUR-1`)
+
+- `GET /api/persons`, `GET /api/persons/search`, and `GET /api/persons/review-queue` now page through `axa::cursor_pagination` (`CursorPage` + `CURSOR_KEY` via `src/cursor_key.rs`, initialised in `App::after_routes`) with `Link: rel="next"` headers and `MAX_LIMIT = 500` (refused with `422 invalid_page`, never clamped).
+- Removed `?offset=` and `MAX_SEARCH_OFFSET` from the REST handlers (`src/api/rest/handlers.rs`) and removed the 500-row clamp in `db::review_queue::list` (`OFFSET $3` added); more-follow is decided before record-level ABAC visibility filtering so concealed/deleted rows do not end a cursor walk early. Added `tests/review_queue_paging.rs` and updated `tests/api_integration_test.rs`.
+
 ### Fixed — a merge no longer doubles a shared address
 
 - The merge's address transfer, commented "not already present", pushed

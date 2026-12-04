@@ -48,6 +48,24 @@ describe("proxy CSRF gate", () => {
     expect(fetchSpy).toHaveBeenCalled();
   });
 
+  it("relays the upstream Link header on GET", async () => {
+    const { event } = makeEvent({ method: "GET" });
+    event.fetch = vi.fn(
+      async () =>
+        new Response("[]", {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '</api/workers?limit=10&cursor=abc>; rel="next"',
+          },
+        }),
+    ) as unknown as typeof fetch;
+    const response = await GET(event);
+    expect(response.headers.get("link")).toBe(
+      '</api/workers?limit=10&cursor=abc>; rel="next"',
+    );
+  });
+
   it("rejects POST with no CSRF cookie or header", async () => {
     const { event, fetchSpy } = makeEvent({ method: "POST" });
     const response = await POST(event);

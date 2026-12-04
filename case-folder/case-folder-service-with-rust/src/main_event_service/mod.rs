@@ -1,30 +1,32 @@
-//! Client for the Main Event Service.
+//! Client for the Main Event Service (`event-service-with-axum`).
 //!
-//! The Main Event Service is an external Rust service that owns the
-//! registry of time-bounded `Event` records (schema.org/Event). Case
-//! Tracking uses it to store **folder-move events** — each
-//! recorded folder movement is an `Event` with
-//! `event_type = Other("FolderMove")`.
+//! The Main Event Service owns the registry of time-bounded `schema.org/Event`
+//! records. Case Tracking stores each **folder-move event** as an `Event`
+//! conforming to `event-service`'s closed snake_case enums (`event_type = "generic"`,
+//! `event_status = "scheduled"`, `event_attendance_mode = "offline"`), tagged
+//! with `"event_type=FolderMove"` in `keywords` and a unique `TRANSACTIONID`
+//! identifier per move (`CF-X1`).
 //!
 //! ## MoveEvent ↔ Event mapping
 //!
-//! | Tracker field            | Event field                                              |
-//! | ------------------------ | -------------------------------------------------------- |
-//! | `id`                     | `id`                                                     |
-//! | `moved_at`               | `start_date` (also `end_date` — instantaneous)           |
-//! | `folder_title`           | `name`                                                   |
-//! | `reason`                 | `description`                                            |
-//! | `folder_id`              | `keywords["folder_id=<uuid>"]`                           |
-//! | `patient_id`             | `keywords["patient_id=<uuid>"]`                          |
-//! | `nhs_number`             | `keywords["nhs_number=<XXX XXX XXXX>"]`                  |
-//! | `patient_name`           | `keywords["patient_name=<name>"]`                        |
-//! | `from_cabinet_id`        | `keywords["from_cabinet_id=<uuid>"]`                     |
-//! | `to_cabinet_id`          | `keywords["to_cabinet_id=<uuid>"]`                       |
-//! | `from_cabinet_label`     | `keywords["from_cabinet_label=<label>"]`                 |
-//! | `to_cabinet_label`       | `keywords["to_cabinet_label=<label>"]`                   |
-//! | `worker_id`              | `keywords["worker_id=<uuid>"]`                           |
-//! | `moved_by`               | `keywords["moved_by=<name>"]`                            |
-//! | `worker_role_snapshot`   | `keywords["worker_role=<role>"]`                         |
+//! | Tracker field            | Event field                                                        |
+//! | ------------------------ | ------------------------------------------------------------------ |
+//! | `id`                     | `id` (and `identifiers[0]` `TRANSACTIONID` / unique `url`)         |
+//! | marker (`FolderMove`)    | `event_type = "generic"`, `keywords["event_type=FolderMove"]`      |
+//! | `moved_at`               | `start_date`                                                       |
+//! | `folder_title`           | `name`                                                             |
+//! | `reason`                 | `description`                                                      |
+//! | `folder_id`              | `keywords["folder_id=<uuid>"]`                                     |
+//! | `patient_id`             | `keywords["patient_id=<uuid>"]`                                    |
+//! | `nhs_number`             | `keywords["nhs_number=<XXX XXX XXXX>"]`                            |
+//! | `patient_name`           | `keywords["patient_name=<name>"]`                                  |
+//! | `from_cabinet_id`        | `keywords["from_cabinet_id=<uuid>"]`                               |
+//! | `to_cabinet_id`          | `keywords["to_cabinet_id=<uuid>"]`                                 |
+//! | `from_cabinet_label`     | `keywords["from_cabinet_label=<label>"]`                           |
+//! | `to_cabinet_label`       | `keywords["to_cabinet_label=<label>"]`                             |
+//! | `worker_id`              | `keywords["worker_id=<uuid>"]`                                     |
+//! | `moved_by`               | `keywords["moved_by=<name>"]`                                      |
+//! | `worker_role_snapshot`   | `keywords["worker_role=<role>"]`                                   |
 //!
 //! Keywords are an unfortunate dumping ground but they're the only
 //! string-bag field on `Event` that round-trips through the upstream

@@ -39,6 +39,14 @@ pub const CLAIM_MAP_FILE_ENV: &str = "AUTH_OIDC_CLAIM_MAP_FILE";
 /// controls account creation. A deployment opts into the more
 /// convenient behaviour explicitly rather than inheriting it silently.
 pub const JIT_PROVISIONING_ENV: &str = "AUTH_OIDC_JIT_PROVISIONING";
+/// Comma-separated list of accepted `amr` (Authentication Methods References)
+/// claim values proving MFA occurred at the `IdP` (e.g. `mfa,hwk,otp`,
+/// matched case-insensitively). Unset/empty disables the `amr` check (NW-2).
+pub const REQUIRED_AMR_ENV: &str = "AUTH_OIDC_REQUIRED_AMR";
+/// Comma-separated list of accepted `acr` (Authentication Context Class
+/// Reference) claim values proving MFA occurred at the `IdP` (exact match).
+/// Unset/empty disables the `acr` check (NW-2).
+pub const REQUIRED_ACR_ENV: &str = "AUTH_OIDC_REQUIRED_ACR";
 
 /// Resolved OIDC federation configuration for one deployment. Built
 /// once per request from the environment (cheap: a handful of env
@@ -60,6 +68,10 @@ pub struct OidcConfig {
     pub claim_map: BTreeMap<String, String>,
     /// Whether an unknown email auto-provisions on first sign-in.
     pub jit_provisioning: bool,
+    /// Required `amr` claim values (any one matches, case-insensitive).
+    pub required_amr: Vec<String>,
+    /// Required `acr` claim values (any one matches, exact).
+    pub required_acr: Vec<String>,
 }
 
 impl OidcConfig {
@@ -84,6 +96,10 @@ impl OidcConfig {
         let claim_map = claim_map_from_env().unwrap_or_default();
         let jit_provisioning = std::env::var(JIT_PROVISIONING_ENV)
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let auth_methods =
+            std::env::var(REQUIRED_AMR_ENV).map_or_default(|raw| parse_csv_tokens(&raw));
+        let context_classes =
+            std::env::var(REQUIRED_ACR_ENV).map_or_default(|raw| parse_csv_tokens(&raw));
         Some(Self {
             issuer_url,
             client_id,
@@ -91,8 +107,63 @@ impl OidcConfig {
             redirect_url,
             claim_map,
             jit_provisioning,
+            required_amr: auth_methods,
+            required_acr: context_classes,
         })
     }
+}
+
+/// Split a comma-separated configuration string into trimmed, non-empty tokens.
+fn parse_csv_tokens(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Enforce configured MFA evidence on verified ID-token claims (NW-2).
+///
+/// - When `auth_methods` (`amr`) is non-empty, `claims.amr` must be a JSON
+///   array of strings containing at least one entry matching any configured
+///   token (case-insensitive).
+/// - When `context_classes` (`acr`) is non-empty, `claims.acr` must be a
+///   JSON string matching any configured token (exact match).
+/// - When both are configured, both must hold.
+/// - When neither is configured, returns `Ok(())`.
+///
+/// # Errors
+///
+/// Returns `Err("mfa_required")` when an enabled `amr`/`acr` policy is not
+/// satisfied by `claims`.
+pub fn check_mfa(
+    claims: &serde_json::Value,
+    auth_methods: &[String],
+    context_classes: &[String],
+) -> std::result::Result<(), &'static str> {
+    if !auth_methods.is_empty() {
+        let amr_ok = claims
+            .get("amr")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|arr| {
+                arr.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .any(|v| auth_methods.iter().any(|want| v.eq_ignore_ascii_case(want)))
+            });
+        if !amr_ok {
+            return Err("mfa_required");
+        }
+    }
+    if !context_classes.is_empty() {
+        let acr_ok = claims
+            .get("acr")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|v| context_classes.iter().any(|want| v == want));
+        if !acr_ok {
+            return Err("mfa_required");
+        }
+    }
+    Ok(())
 }
 
 fn client_secret_from_env() -> Option<String> {
@@ -244,5 +315,89 @@ mod tests {
         let (attrs, skipped) = map_claims(&claims, &map);
         assert!(attrs.is_empty());
         assert_eq!(skipped.len(), 1);
+    }
+
+    #[test]
+    fn parse_csv_tokens_trims_and_skips_empty() {
+        assert_eq!(
+            parse_csv_tokens(" mfa , hwk ,, otp "),
+            vec!["mfa", "hwk", "otp"]
+        );
+        assert_eq!(parse_csv_tokens(" , , "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn check_mfa_disabled_when_neither_amr_nor_acr_configured() {
+        let claims = serde_json::json!({ "sub": "u1" });
+        assert!(check_mfa(&claims, &[], &[]).is_ok());
+    }
+
+    #[test]
+    fn check_mfa_enforces_required_amr_case_insensitively() {
+        let allowed = vec!["mfa".to_string(), "hwk".to_string()];
+        assert_eq!(
+            check_mfa(&serde_json::json!({}), &allowed, &[]),
+            Err("mfa_required")
+        );
+        assert_eq!(
+            check_mfa(&serde_json::json!({ "amr": "mfa" }), &allowed, &[]),
+            Err("mfa_required")
+        );
+        assert_eq!(
+            check_mfa(&serde_json::json!({ "amr": ["pwd"] }), &allowed, &[]),
+            Err("mfa_required")
+        );
+        assert!(check_mfa(&serde_json::json!({ "amr": ["pwd", "MFA"] }), &allowed, &[]).is_ok());
+    }
+
+    #[test]
+    fn check_mfa_enforces_required_acr_exact_and_combines_with_amr() {
+        let context_classes =
+            vec!["urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken".to_string()];
+        assert_eq!(
+            check_mfa(&serde_json::json!({}), &[], &context_classes),
+            Err("mfa_required")
+        );
+        assert_eq!(
+            check_mfa(&serde_json::json!({ "acr": 123 }), &[], &context_classes),
+            Err("mfa_required")
+        );
+        assert_eq!(
+            check_mfa(
+                &serde_json::json!({ "acr": "wrong" }),
+                &[],
+                &context_classes
+            ),
+            Err("mfa_required")
+        );
+        assert!(
+            check_mfa(
+                &serde_json::json!({ "acr": "urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken" }),
+                &[],
+                &context_classes
+            )
+            .is_ok()
+        );
+
+        let auth_methods = vec!["mfa".to_string()];
+        assert_eq!(
+            check_mfa(
+                &serde_json::json!({ "amr": ["mfa"], "acr": "wrong" }),
+                &auth_methods,
+                &context_classes
+            ),
+            Err("mfa_required")
+        );
+        assert!(
+            check_mfa(
+                &serde_json::json!({
+                    "amr": ["pwd", "mfa"],
+                    "acr": "urn:oasis:names:tc:SAML:2.0:ac:classes:TimeSyncToken"
+                }),
+                &auth_methods,
+                &context_classes
+            )
+            .is_ok()
+        );
     }
 }

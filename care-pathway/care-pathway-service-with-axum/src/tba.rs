@@ -977,6 +977,16 @@ pub struct Standard {
     /// The anchor the threshold is measured *to*. `None` for
     /// whole-clock. Present iff `from_anchor` is.
     pub to_anchor: Option<&'static str>,
+    /// Optional lower bound in milliseconds (spec T-15f): an observation
+    /// faster than `not_before_ms` breaches just as one past
+    /// `threshold_ms` does (e.g. a 2–3-month follow-up review taken at
+    /// one week). `None` for every standard without a lower bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before_ms: Option<i64>,
+    /// Explicit cohort-eligibility caveat when eligibility criteria sit
+    /// outside the pathway registry (spec T-15f, OQ-11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eligibility_note: Option<&'static str>,
 }
 
 /// The catalogue of named standards (spec §7.3). Reference data with a
@@ -994,6 +1004,8 @@ pub const STANDARDS: &[Standard] = &[
                a diagnostic or an outpatient appointment.",
         from_anchor: None,
         to_anchor: None,
+        not_before_ms: None,
+        eligibility_note: None,
     },
     Standard {
         id: "cancer_fds_28_days",
@@ -1009,6 +1021,8 @@ pub const STANDARDS: &[Standard] = &[
         // one catalogue entry that declares a real anchor pair.
         from_anchor: Some("referral"),
         to_anchor: Some("diagnostics"),
+        not_before_ms: None,
+        eligibility_note: None,
     },
     Standard {
         id: "cancer_31_days",
@@ -1020,6 +1034,8 @@ pub const STANDARDS: &[Standard] = &[
         note: "Measured from the decision to treat, not from referral.",
         from_anchor: None,
         to_anchor: None,
+        not_before_ms: None,
+        eligibility_note: None,
     },
     Standard {
         id: "cancer_62_days",
@@ -1032,6 +1048,8 @@ pub const STANDARDS: &[Standard] = &[
                guidance while recovery continues.",
         from_anchor: None,
         to_anchor: None,
+        not_before_ms: None,
+        eligibility_note: None,
     },
     Standard {
         id: "diagnostics_6_weeks",
@@ -1044,6 +1062,8 @@ pub const STANDARDS: &[Standard] = &[
                (1% by 2028/29); inverted here for comparability.",
         from_anchor: None,
         to_anchor: None,
+        not_before_ms: None,
+        eligibility_note: None,
     },
     Standard {
         id: "ae_4_hours",
@@ -1056,6 +1076,27 @@ pub const STANDARDS: &[Standard] = &[
                is why every duration here is reported in milliseconds.",
         from_anchor: None,
         to_anchor: None,
+        not_before_ms: None,
+        eligibility_note: None,
+    },
+    Standard {
+        id: "nice_qs158_s4",
+        label: "NICE QS158 statement 4: post-critical-care follow-up review (2\u{2013}3 months)",
+        threshold_ms: 90 * DAY_MS,
+        target_ratio: 1.0,
+        authority: "NICE",
+        as_of: "2026-12",
+        note: "Rehabilitation review 2\u{2013}3 months (60\u{2013}90 days) after discharge from \
+               critical care (NICE QS158 statement 4). Eligibility (>4 days in \
+               critical care and at risk of morbidity) is NOT checked by this \
+               service \u{2014} filter the cohort first (see OQ-11). A review before \
+               day 60 or after day 90 breaches.",
+        from_anchor: Some("discharge"),
+        to_anchor: Some("follow_up"),
+        not_before_ms: Some(60 * DAY_MS),
+        eligibility_note: Some(
+            "Eligibility (>4 days in critical care and at risk of morbidity) is not checked by this service \u{2014} filter the cohort first (OQ-11).",
+        ),
     },
 ];
 
@@ -1096,6 +1137,69 @@ pub struct Compliance {
     /// express: the score fell back to whole-clock rather than
     /// approximating, and this says why.
     pub anchor_note: Option<String>,
+    /// Lower bound in milliseconds when the standard enforces a window
+    /// (spec T-15f); omitted when absent so existing standards serialize
+    /// identically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before_ms: Option<i64>,
+    /// Lower bound in days when `not_before_ms` is present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_before_days: Option<f64>,
+    /// Caveat disclosing when cohort eligibility is not checked by this
+    /// service (spec T-15f, OQ-11); omitted when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eligibility_note: Option<&'static str>,
+}
+
+/// Parameters for [`compliance_for`] and [`anchored_compliance_for`],
+/// carrying optional window bounds and eligibility notes alongside a
+/// standard's threshold.
+#[derive(Clone, Copy, Debug)]
+pub struct ComplianceSpec<'a> {
+    /// Standard identifier or `"custom"`.
+    pub label: &'a str,
+    /// Upper bound in milliseconds.
+    pub threshold_ms: i64,
+    /// Optional inclusive lower bound in milliseconds.
+    pub not_before_ms: Option<i64>,
+    /// Operational target ratio in `[0, 1]`.
+    pub target_ratio: Option<f64>,
+    /// Authority citation date.
+    pub as_of: Option<&'static str>,
+    /// Optional eligibility caveat.
+    pub eligibility_note: Option<&'static str>,
+}
+
+/// Score a set of lead times against a [`ComplianceSpec`] (supporting
+/// optional `not_before_ms` lower bounds per spec T-15f).
+#[must_use]
+pub fn compliance_for(lead_times_ms: &[i64], spec: &ComplianceSpec<'_>) -> Compliance {
+    let within = lead_times_ms
+        .iter()
+        .filter(|lt| **lt <= spec.threshold_ms && spec.not_before_ms.is_none_or(|lo| **lt >= lo))
+        .count();
+    let breached = lead_times_ms.len().saturating_sub(within);
+    #[allow(clippy::cast_precision_loss)] // display ratio
+    let achieved = (!lead_times_ms.is_empty()).then(|| within as f64 / lead_times_ms.len() as f64);
+    Compliance {
+        standard: spec.label.to_string(),
+        threshold_ms: spec.threshold_ms,
+        threshold_days: as_days(spec.threshold_ms),
+        within,
+        breached,
+        achieved_ratio: achieved,
+        target_ratio: spec.target_ratio,
+        target_met: match (achieved, spec.target_ratio) {
+            (Some(a), Some(t)) => Some(a >= t),
+            _ => None,
+        },
+        as_of: spec.as_of,
+        unreached: 0,
+        anchor_note: None,
+        not_before_ms: spec.not_before_ms,
+        not_before_days: spec.not_before_ms.map(as_days),
+        eligibility_note: spec.eligibility_note,
+    }
 }
 
 /// Score a set of lead times against a threshold.
@@ -1107,29 +1211,34 @@ pub fn compliance(
     target_ratio: Option<f64>,
     as_of: Option<&'static str>,
 ) -> Compliance {
-    let within = lead_times_ms
-        .iter()
-        .filter(|lt| **lt <= threshold_ms)
-        .count();
-    let breached = lead_times_ms.len().saturating_sub(within);
-    #[allow(clippy::cast_precision_loss)] // display ratio
-    let achieved = (!lead_times_ms.is_empty()).then(|| within as f64 / lead_times_ms.len() as f64);
-    Compliance {
-        standard: label.to_string(),
-        threshold_ms,
-        threshold_days: as_days(threshold_ms),
-        within,
-        breached,
-        achieved_ratio: achieved,
-        target_ratio,
-        target_met: match (achieved, target_ratio) {
-            (Some(a), Some(t)) => Some(a >= t),
-            _ => None,
+    compliance_for(
+        lead_times_ms,
+        &ComplianceSpec {
+            label,
+            threshold_ms,
+            not_before_ms: None,
+            target_ratio,
+            as_of,
+            eligibility_note: None,
         },
-        as_of,
-        unreached: 0,
-        anchor_note: None,
-    }
+    )
+}
+
+/// Score a cohort against a [`ComplianceSpec`] over **anchored** intervals
+/// (spec T-14d, T-15f).
+#[must_use]
+pub fn anchored_compliance_for(
+    intervals_ms: &[Option<i64>],
+    spec: &ComplianceSpec<'_>,
+) -> Compliance {
+    let reached: Vec<i64> = intervals_ms
+        .iter()
+        .filter_map(|interval| *interval)
+        .collect();
+    let unreached = intervals_ms.len() - reached.len();
+    let mut result = compliance_for(&reached, spec);
+    result.unreached = unreached;
+    result
 }
 
 /// Score a cohort against a threshold over **anchored** intervals
@@ -1150,14 +1259,17 @@ pub fn anchored_compliance(
     target_ratio: Option<f64>,
     as_of: Option<&'static str>,
 ) -> Compliance {
-    let reached: Vec<i64> = intervals_ms
-        .iter()
-        .filter_map(|interval| *interval)
-        .collect();
-    let unreached = intervals_ms.len() - reached.len();
-    let mut result = compliance(&reached, label, threshold_ms, target_ratio, as_of);
-    result.unreached = unreached;
-    result
+    anchored_compliance_for(
+        intervals_ms,
+        &ComplianceSpec {
+            label,
+            threshold_ms,
+            not_before_ms: None,
+            target_ratio,
+            as_of,
+            eligibility_note: None,
+        },
+    )
 }
 
 // -- T-14e: censoring-aware cohort statistics --------------------------
@@ -2564,12 +2676,19 @@ mod tests {
                     s.id
                 );
             }
+            if let Some(lo) = s.not_before_ms {
+                assert!(
+                    lo > 0 && lo < s.threshold_ms,
+                    "{}: not_before_ms must lie strictly within (0, threshold_ms)",
+                    s.id
+                );
+            }
         }
-        // T-14d regression pin: adding the anchor mechanism changes
-        // scoring only for the one standard that opts into it — every
+        // T-14d / T-15f regression pin: adding the anchor / window mechanism
+        // changes scoring only for the standards that opt into it — every
         // other catalogue entry stays whole-clock, exactly as before.
         for s in STANDARDS {
-            let expect_anchored = s.id == "cancer_fds_28_days";
+            let expect_anchored = matches!(s.id, "cancer_fds_28_days" | "nice_qs158_s4");
             assert_eq!(
                 s.from_anchor.is_some(),
                 expect_anchored,
@@ -2585,6 +2704,12 @@ mod tests {
             standard("cancer_fds_28_days").unwrap().to_anchor,
             Some("diagnostics")
         );
+        let qs158 = standard("nice_qs158_s4").expect("nice_qs158_s4");
+        assert_eq!(qs158.from_anchor, Some("discharge"));
+        assert_eq!(qs158.to_anchor, Some("follow_up"));
+        assert_eq!(qs158.not_before_ms, Some(60 * DAY_MS));
+        assert_eq!(qs158.threshold_ms, 90 * DAY_MS);
+        assert!(qs158.eligibility_note.is_some());
         let rtt = standard("rtt_18_weeks").expect("rtt");
         assert_eq!(rtt.threshold_ms, 126 * DAY_MS, "18 weeks");
         let ae = standard("ae_4_hours").expect("ae");
@@ -2801,6 +2926,65 @@ mod tests {
             whole_clock.unreached, 0,
             "the whole-clock path never reports unreached"
         );
+    }
+
+    #[test]
+    fn existing_standard_compliance_is_byte_identical() {
+        let rtt = standard("rtt_18_weeks").expect("rtt");
+        let via_old = compliance(
+            &[10 * DAY_MS, 200 * DAY_MS],
+            rtt.id,
+            rtt.threshold_ms,
+            Some(rtt.target_ratio),
+            Some(rtt.as_of),
+        );
+        let via_new = compliance_for(
+            &[10 * DAY_MS, 200 * DAY_MS],
+            &ComplianceSpec {
+                label: rtt.id,
+                threshold_ms: rtt.threshold_ms,
+                not_before_ms: rtt.not_before_ms,
+                target_ratio: Some(rtt.target_ratio),
+                as_of: Some(rtt.as_of),
+                eligibility_note: rtt.eligibility_note,
+            },
+        );
+        let old_json = serde_json::to_string(&via_old).unwrap();
+        let new_json = serde_json::to_string(&via_new).unwrap();
+        assert_eq!(old_json, new_json);
+        assert!(!new_json.contains("not_before_ms"));
+        assert!(!new_json.contains("not_before_days"));
+        assert!(!new_json.contains("eligibility_note"));
+    }
+
+    #[test]
+    fn nice_qs158_s4_window_breaches_early_and_late_and_meets_in_window() {
+        let qs = standard("nice_qs158_s4").expect("qs158");
+        let intervals = [
+            Some(30 * DAY_MS),  // too early: breaches
+            Some(60 * DAY_MS),  // inclusive lower bound: meets
+            Some(75 * DAY_MS),  // mid-window: meets
+            Some(90 * DAY_MS),  // inclusive upper bound: meets
+            Some(120 * DAY_MS), // too late: breaches
+            None,               // follow_up never reached: unreached
+        ];
+        let c = anchored_compliance_for(
+            &intervals,
+            &ComplianceSpec {
+                label: qs.id,
+                threshold_ms: qs.threshold_ms,
+                not_before_ms: qs.not_before_ms,
+                target_ratio: Some(qs.target_ratio),
+                as_of: Some(qs.as_of),
+                eligibility_note: qs.eligibility_note,
+            },
+        );
+        assert_eq!(c.within, 3);
+        assert_eq!(c.breached, 2);
+        assert_eq!(c.unreached, 1);
+        assert_eq!(c.not_before_ms, Some(60 * DAY_MS));
+        assert_eq!(c.not_before_days, Some(60.0));
+        assert!(c.eligibility_note.is_some());
     }
 
     // -- T-14e: censoring-aware cohort statistics -------------------------

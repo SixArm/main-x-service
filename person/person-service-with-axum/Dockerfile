@@ -50,6 +50,8 @@ COPY authentication/authentication-verifier-rust-crate authentication/authentica
 # embeds `compliance/soup.tsv` via a relative `include_str!`), then
 # sources.
 COPY person/person-service-with-axum/Cargo.toml person/person-service-with-axum/Cargo.lock person/person-service-with-axum/
+COPY person/person-service-with-axum/build.rs person/person-service-with-axum/build.rs
+COPY person/person-service-with-axum/proto person/person-service-with-axum/proto
 COPY person/person-service-with-axum/migrations person/person-service-with-axum/migrations
 COPY person/person-service-with-axum/.sqlx person/person-service-with-axum/.sqlx
 COPY person/person-service-with-axum/benches person/person-service-with-axum/benches
@@ -62,7 +64,7 @@ WORKDIR /app/person/person-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin person-service
+RUN cargo build --release --locked --bin person-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

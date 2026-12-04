@@ -21,35 +21,55 @@
 
     let query = $state("");
     let persons = $state<Person[]>([]);
-    let total = $state(0);
+    let next = $state<string | null>(null);
     let loading = $state(false);
+    let loadingMore = $state(false);
     let error = $state<string | null>(null);
     let fuzzy = $state(true);
     let phonetic = $state(false);
 
     const repo = PersonRepository.withFetch();
 
-    // Run a search and fold the result into the grid state. On error, clear
-    // the grid so stale results aren't shown alongside the error banner.
+    // Run a search (or list all when empty) and fold the result into the grid
+    // state. On error, clear the grid so stale results aren't shown alongside
+    // the error banner.
     async function runSearch(q: string) {
         loading = true;
         error = null;
+        next = null;
         try {
-            // Empty query becomes "*" so the initial load lists everything.
-            const res = await repo.search({
-                q: q || "*",
-                limit: 50,
-                fuzzy,
-                phonetic,
-            });
+            const trimmed = q.trim();
+            const res = trimmed
+                ? await repo.search({
+                      q: trimmed,
+                      limit: 50,
+                      fuzzy,
+                      phonetic,
+                  })
+                : await repo.list({ limit: 50 });
             persons = res.items;
-            total = res.total;
+            next = res.next;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
             persons = [];
-            total = 0;
+            next = null;
         } finally {
             loading = false;
+        }
+    }
+
+    async function loadMore() {
+        if (!next || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const res = await repo.nextPage(next);
+            persons = [...persons, ...res.items];
+            next = res.next;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -93,11 +113,22 @@
         <span class="muted" style="margin-left: auto">
             {loading
                 ? t("persons.loading")
-                : `${total} ${total === 1 ? t("persons.recordCount.one") : t("persons.recordCount.other")}`}
+                : `${persons.length}${next ? "+" : ""} ${persons.length === 1 && !next ? t("persons.recordCount.one") : t("persons.recordCount.other")}`}
         </span>
     </div>
     {#if error}
         <div class="banner error">{error}</div>
     {/if}
     <PersonGrid {persons} onselect={openPerson} />
+    {#if next}
+        <div class="row">
+            <button
+                type="button"
+                onclick={() => void loadMore()}
+                disabled={loadingMore}
+            >
+                {loadingMore ? t("persons.loading") : t("list.more")}
+            </button>
+        </div>
+    {/if}
 </section>

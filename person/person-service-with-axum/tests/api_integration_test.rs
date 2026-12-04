@@ -434,42 +434,41 @@ async fn test_list_persons_paginates_every_created_record_exactly_once() {
     }
     assert_eq!(created_ids.len(), created_count, "each POST made a new id");
 
-    // Page through the WHOLE collection (not just our own rows — other
-    // tests' persons may coexist in this database) with a limit smaller
-    // than what we created, exactly mirroring how link-graph's suggestion
-    // job (T-31) pages `GET /api/persons?limit=&offset=`.
+    // Page through the WHOLE collection by following signed cursors in
+    // `Link: rel="next"` (agents/share/restful.md).
     let page_limit = 3usize;
-    let mut offset = 0usize;
     let mut seen_ids: Vec<uuid::Uuid> = Vec::new();
-    loop {
+    let mut pages = 0usize;
+    let mut next = Some(format!("/api/persons?limit={page_limit}"));
+    while let Some(uri) = next.take() {
         let response = app
             .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/persons?limit={page_limit}&offset={offset}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        next = response
+            .headers()
+            .get(axum::http::header::LINK)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|link| link.strip_prefix('<').and_then(|l| l.split_once('>')))
+            .map(|(target, _)| target.to_owned());
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
         let page: person_service::api::rest::handlers::ListResponse =
             serde_json::from_slice(&body).unwrap();
-        let data = page;
-        let page_len = data.persons.len();
-        for p in data.persons {
+        assert!(page.persons.len() <= page_limit);
+        for p in page.persons {
             seen_ids.push(p.id);
         }
-        if page_len < page_limit {
-            break;
-        }
-        offset += page_limit;
-        // Belt-and-braces against an infinite loop if this regresses.
-        assert!(offset < 100_000, "paginated far past any plausible total");
+        pages += 1;
+        assert!(pages < 10_000, "paginated far past any plausible total");
     }
+    assert!(
+        pages >= 2,
+        "created {created_count} persons at limit {page_limit}"
+    );
 
     // No duplicate across pages (dedup would hide a would-be duplicate).
     let seen_unique: std::collections::HashSet<_> = seen_ids.iter().copied().collect();
@@ -488,61 +487,54 @@ async fn test_list_persons_paginates_every_created_record_exactly_once() {
     }
 }
 
-/// SEC-G7: `GET /api/persons` with an out-of-bound pagination `offset` is
-/// rejected with `400`, mirroring `/persons/search`'s own bound.
+/// CUR-1: `GET /api/persons` refuses `limit=0`, `limit > 500`, and an unsigned
+/// or forged cursor with `422 invalid_page`.
 #[tokio::test]
 #[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test api_integration_test -- --ignored`"]
-async fn test_list_persons_rejects_out_of_bound_offset() {
+async fn test_list_persons_rejects_invalid_limit_or_forged_cursor() {
     let app = common::create_test_router().await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/persons?offset=1000000000")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        response.status(),
-        StatusCode::BAD_REQUEST,
-        "an offset past the SEC-G7 cap must be rejected"
-    );
+    for uri in [
+        "/api/persons?limit=0",
+        "/api/persons?limit=501",
+        "/api/persons?cursor=AAAA",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+    }
 }
 
-/// SEC-G7: `GET /api/persons/search` with an out-of-bound pagination
-/// `offset` is rejected with `400` — the search engine is never asked to
-/// materialise `offset + limit` hits for an unbounded offset.
+/// CUR-1: `GET /api/persons/search` refuses `limit=0`, `limit > 500`, and an
+/// unsigned or forged cursor with `422 invalid_page` before querying the index.
 #[tokio::test]
 #[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test api_integration_test -- --ignored`"]
-async fn test_search_rejects_out_of_bound_offset() {
+async fn test_search_rejects_invalid_limit_or_forged_cursor() {
     let app = common::create_test_router().await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/persons/search?q=anything&offset=1000000000")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        response.status(),
-        StatusCode::BAD_REQUEST,
-        "an offset past the SEC-G7 cap must be rejected before searching"
-    );
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        problem["code"], "offset_too_large",
-        "expected the offset_too_large problem, got: {problem}"
-    );
+    for uri in [
+        "/api/persons/search?q=anything&limit=0",
+        "/api/persons/search?q=anything&limit=501",
+        "/api/persons/search?q=anything&cursor=AAAA",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            problem["code"], "invalid_page",
+            "expected the invalid_page problem for {uri}, got: {problem}"
+        );
+    }
 }
 
 /// A body that does not fit is a problem that says what was wrong, through

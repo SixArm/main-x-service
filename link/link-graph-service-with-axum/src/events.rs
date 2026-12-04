@@ -11,10 +11,13 @@
 //! under at-least-once delivery (event-bus.md §6). Lazy verify-on-read
 //! remains a separate, still-live path (spec §13 T-10).
 
+use std::fmt;
+
 use axa::postgres_sqlx::Db;
 use axa::prelude::*;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 use entity_ref::{EdgeKind, EntityRef, EntityType};
@@ -23,12 +26,14 @@ use crate::models::{consumer_offsets, edges, entity_presence, processed_events};
 
 /// The bus event envelope (event-bus.md §4), decoded for the aggregator.
 /// Only the fields this service reads are modelled; unknown fields are
-/// ignored. `entity` + `pid` name the **from** side of the event.
+/// ignored. `entity` + `pid` name the **from** side of the event (or the
+/// surviving record on `kind = "merged"`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
     /// The owning entity type token (`person`, `organization`, …).
     pub entity: String,
-    /// The record's public UUID (the `from` side for link events).
+    /// The record's public UUID (the `from` side for link events, or the
+    /// survivor for `merged` events).
     pub pid: Uuid,
     /// The event kind: `created` | `deleted` | `merged` | `linked` |
     /// `unlinked` | `updated` | …
@@ -42,6 +47,13 @@ pub struct Envelope {
     /// When the event occurred at the source (freshness watermark).
     #[serde(default)]
     pub occurred_at: Option<DateTime<FixedOffset>>,
+    /// The canonical top-level `merged_from` UUID on `kind = "merged"`
+    /// events (event-bus.md §4; emitted by person-service and
+    /// worker-service). Backwards-compatible nested `data.merged_from` is
+    /// also accepted; conflicting values between the two are rejected
+    /// (GRAPH-1).
+    #[serde(default)]
+    pub merged_from: Option<Uuid>,
     /// The kind-specific payload (e.g. the §4.2 `linked` detail).
     #[serde(default)]
     pub data: serde_json::Value,
@@ -125,18 +137,190 @@ pub fn entity_from_topic(topic: &str) -> &str {
         .unwrap_or(topic)
 }
 
+/// Permanent payload decode / validation failure on an [`Envelope`].
+/// Separated from database errors so the bus consumer can give malformed
+/// records an explicit, observable disposition instead of retrying them
+/// forever or conflating them with transient DB outages (GRAPH-2).
+#[derive(Debug)]
+pub enum EnvelopeDecodeError {
+    /// `kind = "linked"` payload could not be decoded into [`LinkedEvent`].
+    InvalidLinked(serde_json::Error),
+    /// `kind = "unlinked"` payload could not be decoded into [`UnlinkedEvent`].
+    InvalidUnlinked(serde_json::Error),
+    /// `kind = "merged"` carried a non-UUID `data.merged_from`.
+    InvalidMerged(serde_json::Error),
+    /// `kind = "merged"` omitted `merged_from` at both top-level and `data`.
+    MissingMergedFrom,
+    /// `kind = "merged"` supplied different UUIDs at top-level `merged_from`
+    /// and nested `data.merged_from` (GRAPH-1).
+    ConflictingMergedFrom {
+        /// Top-level `envelope.merged_from`.
+        top_level: Uuid,
+        /// Nested `envelope.data.merged_from`.
+        nested: Uuid,
+    },
+}
+
+impl EnvelopeDecodeError {
+    /// Low-cardinality Prometheus label identifying the failure class.
+    #[must_use]
+    pub const fn reason_label(&self) -> &'static str {
+        match self {
+            Self::InvalidLinked(_) => "invalid_linked_payload",
+            Self::InvalidUnlinked(_) => "invalid_unlinked_payload",
+            Self::InvalidMerged(_) => "invalid_merged_payload",
+            Self::MissingMergedFrom => "missing_merged_from",
+            Self::ConflictingMergedFrom { .. } => "conflicting_merged_from",
+        }
+    }
+}
+
+impl fmt::Display for EnvelopeDecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLinked(err) => write!(f, "invalid linked payload: {err}"),
+            Self::InvalidUnlinked(err) => write!(f, "invalid unlinked payload: {err}"),
+            Self::InvalidMerged(err) => write!(f, "invalid merged payload: {err}"),
+            Self::MissingMergedFrom => {
+                write!(f, "merged envelope missing merged_from (top-level or data)")
+            }
+            Self::ConflictingMergedFrom { top_level, nested } => write!(
+                f,
+                "merged envelope has conflicting merged_from: top-level {top_level} != data {nested}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EnvelopeDecodeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidLinked(err) | Self::InvalidUnlinked(err) | Self::InvalidMerged(err) => {
+                Some(err)
+            }
+            Self::MissingMergedFrom | Self::ConflictingMergedFrom { .. } => None,
+        }
+    }
+}
+
+/// The parsed kind-specific payload of an [`Envelope`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecodedPayload {
+    /// `created` / `deleted` presence flip.
+    Presence {
+        /// `true` for `created`, `false` for `deleted`.
+        alive: bool,
+    },
+    /// `linked` edge upsert.
+    Linked(Box<LinkedEvent>),
+    /// `unlinked` edge deletion.
+    Unlinked(UnlinkedEvent),
+    /// `merged` central repointing from `merged_from` onto the survivor.
+    Merged {
+        /// The retired duplicate's UUID.
+        merged_from: Uuid,
+    },
+    /// Unknown or ignored kind (only advances the freshness watermark).
+    Ignored,
+}
+
+/// An [`Envelope`] whose kind-specific payload has already been decoded and
+/// validated (before opening a DB transaction).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedEnvelope {
+    /// Original envelope metadata (`entity`, `pid`, `kind`, `event_id`,
+    /// `seq`, `occurred_at`).
+    pub envelope: Envelope,
+    /// Decoded kind-specific payload.
+    pub payload: DecodedPayload,
+}
+
+/// Resolve `merged_from` for a `merged` envelope (GRAPH-1):
+///
+/// - Canonical top-level `envelope.merged_from` (event-bus.md §4; person
+///   and worker producers) is accepted.
+/// - Legacy nested `envelope.data.merged_from` is accepted for backwards
+///   compatibility.
+/// - When both are present and equal, that UUID is accepted.
+/// - When both are present and differ, returns
+///   [`EnvelopeDecodeError::ConflictingMergedFrom`].
+/// - When neither is present, returns
+///   [`EnvelopeDecodeError::MissingMergedFrom`].
+fn resolve_merged_from(envelope: &Envelope) -> std::result::Result<Uuid, EnvelopeDecodeError> {
+    let nested = match envelope.data.as_object().and_then(|m| m.get("merged_from")) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            serde_json::from_value::<Uuid>(value.clone())
+                .map_err(EnvelopeDecodeError::InvalidMerged)?,
+        ),
+    };
+    match (envelope.merged_from, nested) {
+        (Some(top), None) => Ok(top),
+        (None, Some(n)) => Ok(n),
+        (Some(top), Some(n)) if top == n => Ok(top),
+        (Some(top), Some(n)) => Err(EnvelopeDecodeError::ConflictingMergedFrom {
+            top_level: top,
+            nested: n,
+        }),
+        (None, None) => Err(EnvelopeDecodeError::MissingMergedFrom),
+    }
+}
+
+impl DecodedEnvelope {
+    /// Validate and decode the kind-specific payload of `envelope`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EnvelopeDecodeError`] on malformed `linked`/`unlinked`/
+    /// `merged` payloads or missing/conflicting `merged_from`.
+    pub fn parse(envelope: Envelope) -> std::result::Result<Self, EnvelopeDecodeError> {
+        let payload = match envelope.kind.as_str() {
+            "created" => DecodedPayload::Presence { alive: true },
+            "deleted" => DecodedPayload::Presence { alive: false },
+            "linked" => {
+                let ev: LinkedEvent = serde_json::from_value(envelope.data.clone())
+                    .map_err(EnvelopeDecodeError::InvalidLinked)?;
+                DecodedPayload::Linked(Box::new(ev))
+            }
+            "unlinked" => {
+                let ev: UnlinkedEvent = serde_json::from_value(envelope.data.clone())
+                    .map_err(EnvelopeDecodeError::InvalidUnlinked)?;
+                DecodedPayload::Unlinked(ev)
+            }
+            "merged" => {
+                if presence_ref(&envelope).is_some() {
+                    let merged_from = resolve_merged_from(&envelope)?;
+                    DecodedPayload::Merged { merged_from }
+                } else {
+                    DecodedPayload::Ignored
+                }
+            }
+            _ => DecodedPayload::Ignored,
+        };
+        Ok(Self { envelope, payload })
+    }
+}
+
 /// Fold one event envelope into the read-model — the internal apply seam
 /// (spec §2.1). Dispatches by `kind`; every consumed event advances the
-/// per-topic freshness watermark (spec §6 FR-1). Unknown / ignored kinds
-/// (`updated`) and unknown entity tokens only advance the watermark.
+/// per-topic freshness watermark (spec §6 FR-1). Runs inside a single
+/// transaction so every write for one event commits or rolls back together.
 ///
 /// # Errors
 ///
-/// Propagates decode errors (malformed `linked`/`unlinked` payloads,
-/// unknown `edge_kind`) and any database error.
+/// Propagates decode errors (malformed `linked`/`unlinked`/`merged`
+/// payloads, unknown `edge_kind`, conflicting `merged_from`) and any
+/// database error.
 pub async fn apply_event(db: impl Into<Db<'_>>, envelope: Envelope) -> Result<()> {
+    let decoded =
+        DecodedEnvelope::parse(envelope).map_err(|err| Error::Message(err.to_string()))?;
+    let kind = decoded.envelope.kind.clone();
     let mut conn = db.into().acquire().await?;
-    apply_event_on(&mut conn, envelope).await
+    let mut txn = conn.begin().await?;
+    apply_decoded_on(&mut txn, decoded).await?;
+    txn.commit().await?;
+    crate::metrics::Metrics::event_processed(&kind);
+    Ok(())
 }
 
 /// An envelope's chrono instant as a jiff `Timestamp`, until the envelope
@@ -146,19 +330,19 @@ fn to_jiff(t: DateTime<FixedOffset>) -> jiff::Timestamp {
     jiff::Timestamp::new(t.timestamp(), nanos).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
-/// [`apply_event`] on a connection the caller holds, so every statement
-/// of one event runs on one connection.
-async fn apply_event_on(conn: &mut sqlx::PgConnection, envelope: Envelope) -> Result<()> {
+/// Fold a pre-validated [`DecodedEnvelope`] inside the caller's open
+/// transaction so presence, edges, governed audit rows, and freshness
+/// watermarks commit atomically together (GRAPH-2).
+async fn apply_decoded_on(conn: &mut sqlx::PgConnection, decoded: DecodedEnvelope) -> Result<()> {
+    let DecodedEnvelope { envelope, payload } = decoded;
     let occurred_at = envelope
         .occurred_at
         .unwrap_or_else(|| Utc::now().fixed_offset());
     let seq = envelope.seq.unwrap_or(0);
-    crate::metrics::Metrics::event_processed(&envelope.kind);
 
-    match envelope.kind.as_str() {
-        "created" | "deleted" => {
+    match payload {
+        DecodedPayload::Presence { alive } => {
             if let Some(r) = presence_ref(&envelope) {
-                let alive = envelope.kind == "created";
                 entity_presence::Model::mark(&mut *conn, &r, alive, seq).await?;
                 // FR-10: a presence flip may change incident edge status.
                 edges::Model::recompute_status_for(&mut *conn, &r).await?;
@@ -166,8 +350,7 @@ async fn apply_event_on(conn: &mut sqlx::PgConnection, envelope: Envelope) -> Re
                 tracing::warn!(entity = %envelope.entity, "unknown entity token; presence skipped");
             }
         }
-        "linked" => {
-            let ev: LinkedEvent = serde_json::from_value(envelope.data.clone())?;
+        DecodedPayload::Linked(ev) => {
             let source_event_id = envelope.event_id.unwrap_or(ev.edge_id);
             edges::Model::apply_linked(&mut *conn, &ev, source_event_id, occurred_at).await?;
             // Governed (case↔person) links are audited on write too, with
@@ -184,17 +367,16 @@ async fn apply_event_on(conn: &mut sqlx::PgConnection, envelope: Envelope) -> Re
                 .await?;
             }
         }
-        "unlinked" => {
-            let ev: UnlinkedEvent = serde_json::from_value(envelope.data.clone())?;
+        DecodedPayload::Unlinked(ev) => {
             edges::Model::apply_unlinked(&mut *conn, ev.edge_id).await?;
         }
-        "merged" => {
-            // Merge-repointing (spec §13 T-9 / design §5.3): the survivor
-            // is this envelope's ref; rewrite every edge referencing the
-            // merged-away duplicate onto the survivor, centrally.
+        DecodedPayload::Merged { merged_from } => {
+            // Merge-repointing (spec §13 T-9 / design §5.3 / GRAPH-1): the
+            // survivor is this envelope's ref; rewrite every edge
+            // referencing the merged-away duplicate onto the survivor,
+            // centrally.
             if let Some(survivor) = presence_ref(&envelope) {
-                let ev: MergedEvent = serde_json::from_value(envelope.data.clone())?;
-                let merged_from = EntityRef::new(survivor.entity_type, ev.merged_from);
+                let merged_from = EntityRef::new(survivor.entity_type, merged_from);
                 // The duplicate is retired; record it and move its edges.
                 entity_presence::Model::mark(&mut *conn, &merged_from, false, seq).await?;
                 let repointed =
@@ -207,8 +389,8 @@ async fn apply_event_on(conn: &mut sqlx::PgConnection, envelope: Envelope) -> Re
                 tracing::warn!(entity = %envelope.entity, "merged: unknown entity token; skipped");
             }
         }
-        other => {
-            tracing::trace!(kind = other, "event kind ignored for graph state");
+        DecodedPayload::Ignored => {
+            tracing::trace!(kind = %envelope.kind, "event kind ignored for graph state");
         }
     }
 
@@ -217,40 +399,57 @@ async fn apply_event_on(conn: &mut sqlx::PgConnection, envelope: Envelope) -> Re
     Ok(())
 }
 
-/// [`apply_event`], made safe under **at-least-once** bus delivery
-/// (event-bus.md §6): the real Fluvio consumer ([`crate::consumer`])
-/// calls this, not `apply_event` directly.
+/// Apply a pre-validated [`DecodedEnvelope`] atomically and idempotently
+/// inside ONE PostgreSQL transaction (GRAPH-2):
 ///
-/// An envelope carrying an `event_id` already present in
-/// `processed_events` is a **redelivery** — a no-op, since `apply_event`
-/// already ran for it. A fresh `event_id` is applied, then recorded.
-/// Recording happens **after** a successful apply (not before), so a
-/// crash between the two leaves the event un-recorded rather than
-/// falsely marked done; every write `apply_event` performs is itself an
-/// upsert keyed on a stable id (`edges.edge_id`, `entity_presence.ref`,
-/// …), so a redelivery that slips through this narrow crash window
-/// re-applies safely rather than corrupting state.
-///
-/// An envelope with **no** `event_id` (the field is optional in v1 —
-/// event-bus.md §4) cannot be deduped and is applied unconditionally,
-/// exactly as [`apply_event`] alone would.
+/// 1. Atomically claims `event_id` in `processed_events` (`INSERT … ON
+///    CONFLICT DO NOTHING`). If already claimed, returns `Ok(())` without
+///    applying any writes or audit rows.
+/// 2. Applies all projection writes (edges, presence, governed audit row,
+///    freshness watermark) on the same transaction.
+/// 3. Commits the transaction. Any failure rolls back the claim and all
+///    writes together, so a retry after recovery converges cleanly with no
+///    partial state and no duplicate audit entries.
 ///
 /// # Errors
 ///
-/// Propagates [`apply_event`]'s errors, plus any `processed_events`
-/// query/insert failure.
-pub async fn apply_event_idempotent(db: impl Into<Db<'_>>, envelope: Envelope) -> Result<()> {
+/// Propagates any database error; transaction is rolled back on error.
+pub async fn apply_decoded_idempotent(
+    db: impl Into<Db<'_>>,
+    decoded: DecodedEnvelope,
+) -> Result<()> {
+    let kind = decoded.envelope.kind.clone();
+    let event_id = decoded.envelope.event_id;
     let mut conn = db.into().acquire().await?;
-    let Some(event_id) = envelope.event_id else {
-        return apply_event_on(&mut conn, envelope).await;
-    };
-    if processed_events::Model::is_processed(&mut *conn, event_id).await? {
+    let mut txn = conn.begin().await?;
+    if let Some(event_id) = event_id
+        && !processed_events::Model::try_claim(&mut *txn, event_id).await?
+    {
         tracing::trace!(%event_id, "duplicate event skipped (already processed)");
         return Ok(());
     }
-    apply_event_on(&mut conn, envelope).await?;
-    processed_events::Model::mark_processed(&mut *conn, event_id).await?;
+    apply_decoded_on(&mut txn, decoded).await?;
+    txn.commit().await?;
+    crate::metrics::Metrics::event_processed(&kind);
     Ok(())
+}
+
+/// [`apply_event`], made safe under **at-least-once** bus delivery
+/// (event-bus.md §6; GRAPH-2): decodes the envelope, then atomically claims
+/// `event_id`, applies all read-model/audit/freshness writes, and commits
+/// in one transaction.
+///
+/// An envelope with **no** `event_id` (the field is optional in v1 —
+/// event-bus.md §4) cannot be deduped and is applied atomically in one
+/// transaction without a `processed_events` claim.
+///
+/// # Errors
+///
+/// Propagates decode errors and any database error.
+pub async fn apply_event_idempotent(db: impl Into<Db<'_>>, envelope: Envelope) -> Result<()> {
+    let decoded =
+        DecodedEnvelope::parse(envelope).map_err(|err| Error::Message(err.to_string()))?;
+    apply_decoded_idempotent(db, decoded).await
 }
 
 /// The presence `EntityRef` for a `created`/`deleted` envelope, or `None`
@@ -407,5 +606,95 @@ mod tests {
             entity_ref::EntityType::PatientFlowStay
         );
         assert_eq!(ev.provenance, "operator");
+    }
+
+    #[test]
+    fn merged_envelope_accepts_canonical_top_level_person_and_worker_shape() {
+        let survivor = Uuid::from_u128(10);
+        let duplicate = Uuid::from_u128(11);
+        for entity in ["person", "worker"] {
+            // Exact shape emitted by person-service / worker-service Envelope::for_merge:
+            // top-level `merged_from`, no `data` field.
+            let raw = json!({
+                "event_id": Uuid::from_u128(12).to_string(),
+                "schema_version": 1,
+                "entity": entity,
+                "kind": "merged",
+                "pid": survivor.to_string(),
+                "seq": 3,
+                "name": "Example Record",
+                "merged_from": duplicate.to_string(),
+            });
+            let env: Envelope = serde_json::from_value(raw).expect("envelope decodes");
+            let decoded = DecodedEnvelope::parse(env).expect("merged decodes");
+            assert_eq!(
+                decoded.payload,
+                DecodedPayload::Merged {
+                    merged_from: duplicate
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn merged_envelope_accepts_legacy_nested_and_matching_both() {
+        let survivor = Uuid::from_u128(20);
+        let duplicate = Uuid::from_u128(21);
+
+        let nested: Envelope = serde_json::from_value(json!({
+            "entity": "person",
+            "pid": survivor.to_string(),
+            "kind": "merged",
+            "data": { "merged_from": duplicate.to_string() },
+        }))
+        .unwrap();
+        assert_eq!(
+            DecodedEnvelope::parse(nested).unwrap().payload,
+            DecodedPayload::Merged {
+                merged_from: duplicate
+            }
+        );
+
+        let matching: Envelope = serde_json::from_value(json!({
+            "entity": "person",
+            "pid": survivor.to_string(),
+            "kind": "merged",
+            "merged_from": duplicate.to_string(),
+            "data": { "merged_from": duplicate.to_string() },
+        }))
+        .unwrap();
+        assert_eq!(
+            DecodedEnvelope::parse(matching).unwrap().payload,
+            DecodedPayload::Merged {
+                merged_from: duplicate
+            }
+        );
+    }
+
+    #[test]
+    fn merged_envelope_rejects_conflicting_or_missing_merged_from() {
+        let survivor = Uuid::from_u128(30);
+        let dup_a = Uuid::from_u128(31);
+        let dup_b = Uuid::from_u128(32);
+
+        let conflicting: Envelope = serde_json::from_value(json!({
+            "entity": "person",
+            "pid": survivor.to_string(),
+            "kind": "merged",
+            "merged_from": dup_a.to_string(),
+            "data": { "merged_from": dup_b.to_string() },
+        }))
+        .unwrap();
+        let err = DecodedEnvelope::parse(conflicting).unwrap_err();
+        assert_eq!(err.reason_label(), "conflicting_merged_from");
+
+        let missing: Envelope = serde_json::from_value(json!({
+            "entity": "person",
+            "pid": survivor.to_string(),
+            "kind": "merged",
+        }))
+        .unwrap();
+        let err = DecodedEnvelope::parse(missing).unwrap_err();
+        assert_eq!(err.reason_label(), "missing_merged_from");
     }
 }

@@ -172,6 +172,47 @@ describe("TbaRepository paths", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.case_id).toBe("a");
   });
+
+  it("maps instruments(), recordMeasure(), screeningReach(), and screeningRunChart() (TI-5)", async () => {
+    const { tba, calls } = recording();
+    await tba.instruments();
+    await tba.recordMeasure("i1", { instrument: "ipat", value_numeric: 9 });
+    await tba.screeningReach("p1", { instrument: "ipat" });
+    await tba.screeningReach("p1", {
+      instrument: "ipat",
+      withinDays: 14,
+      status: "open",
+    });
+    await tba.screeningRunChart("p1", {
+      instrument: "ipat",
+      period: "quarter",
+      timepoint: "Follow-up",
+      splitOn: "2026-06-01",
+    });
+    await tba.screeningRunChart("p1", {
+      instrument: "pcl5",
+      contains: "urgency:urgent",
+      excludes: "outcome:deceased",
+    });
+
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["GET", "http://svc/api/instances/instruments"],
+      ["POST", "http://svc/api/instances/i1/measures"],
+      ["GET", "http://svc/api/care-pathways/p1/screening?instrument=ipat"],
+      [
+        "GET",
+        "http://svc/api/care-pathways/p1/screening?instrument=ipat&within_days=14&status=open",
+      ],
+      [
+        "GET",
+        "http://svc/api/care-pathways/p1/screening/run-chart?instrument=ipat&period=quarter&timepoint=Follow-up&split_on=2026-06-01",
+      ],
+      [
+        "GET",
+        "http://svc/api/care-pathways/p1/screening/run-chart?instrument=pcl5&contains=urgency%3Aurgent&excludes=outcome%3Adeceased",
+      ],
+    ]);
+  });
 });
 
 describe("presentation helpers", () => {

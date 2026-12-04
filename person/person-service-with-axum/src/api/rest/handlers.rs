@@ -9,7 +9,9 @@
 
 use crate::api::{ApiProblem, ok};
 use axa::client::ClientAddr;
+use axa::cursor_pagination::{CursorLimits, CursorPage, PageError};
 use axa::extract::{Json, Path, Query};
+use axum::extract::OriginalUri;
 use axum::response::Response;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
 use chrono::{Datelike, Utc};
@@ -17,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use authentication_verifier::Action;
+use authentication_verifier::{Action, MaskPlan};
 
 use super::auth::{
     AuthUser, MaybeAuthUser, audit_context_of, authorize_record, person_resource_attrs,
@@ -153,6 +155,9 @@ pub async fn create_person(
         Ok(person) => {
             // Index in search engine
             if let Err(e) = state.search_engine.index_person(&person) {
+                crate::metrics::METRICS
+                    .person_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to index person in search engine: {}", e);
             }
 
@@ -170,16 +175,52 @@ pub async fn create_person(
     }
 }
 
+/// Default page size for `GET /api/persons` and `GET /api/persons/search`.
+pub const LIST_DEFAULT_LIMIT: u64 = 10;
+/// Default page size for `GET /api/persons/search`.
+pub const SEARCH_DEFAULT_LIMIT: u64 = 10;
+/// Default page size for `GET /api/persons/review-queue`.
+pub const REVIEW_QUEUE_DEFAULT_LIMIT: u64 = 100;
+/// Maximum page size allowed on any cursor-paged collection endpoint.
+pub const MAX_LIMIT: u64 = 500;
+
+const fn limits(default_limit: u64, max_limit: u64) -> CursorLimits {
+    CursorLimits {
+        default_limit,
+        max_limit,
+    }
+}
+
+fn page_of(uri: &axum::http::Uri, page_limits: CursorLimits) -> Result<CursorPage, PageError> {
+    CursorPage::new(crate::cursor_key::key(), page_limits, uri)
+}
+
+fn invalid_page(error: &PageError) -> Response {
+    ApiProblem::new("invalid_page", error.to_string()).respond(error.status())
+}
+
+fn with_next(page: &CursorPage, more: bool, mut response: Response) -> Response {
+    if more && let Some(link) = page.next_link() {
+        response
+            .headers_mut()
+            .insert(axum::http::header::LINK, link);
+    }
+    response
+}
+
 /// Query parameters for `GET /api/persons` (the plain collection list).
 #[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
 pub struct ListQuery {
-    /// Maximum number of results (default: 10, max: 100)
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-
-    /// Offset for pagination (default: 0)
+    /// Page size (default: 10, max: 500; anything else is a `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for the `OpenAPI` document.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: usize,
+    pub limit: Option<String>,
+
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 
     /// Mask sensitive data in response
     #[serde(default)]
@@ -191,15 +232,12 @@ pub struct ListQuery {
 pub struct ListResponse {
     /// The persons on this page (possibly masked).
     pub persons: Vec<Person>,
-    /// Count of persons in this page (not the global total).
+    /// Count of persons in this page (not the global total — whether more
+    /// follow is answered by the `Link: rel="next"` header).
     pub total: usize,
-    /// Offset applied for pagination.
-    pub offset: usize,
-    /// Page size applied (capped at 100).
-    pub limit: usize,
 }
 
-/// List every active person, database-backed and paginated.
+/// List every active person, database-backed and paginated by signed cursor.
 ///
 /// This is the genuine "enumerate the collection" endpoint —
 /// deliberately **not** built on the Tantivy search index the way
@@ -214,10 +252,9 @@ pub struct ListResponse {
 /// stale as the database itself, never as stale as a second, independently
 /// lifecycled copy of the data.
 ///
-/// SEC-G7 offset bound and SEC-G3 record-level read authz/masking apply
-/// exactly as on `/persons/search` (`search_result_disposition`) — an
-/// aggregate read must never reveal more than the equivalent single
-/// `GET`.
+/// Returns `200` with a `Link: rel="next"` header while more rows follow
+/// (`agents/share/restful.md`), and SEC-G3 record-level read authz/masking
+/// applies to every returned row.
 #[utoipa::path(
     get,
     path = "/api/persons",
@@ -225,26 +262,21 @@ pub struct ListResponse {
     params(ListQuery),
     responses(
         (status = 200, description = "Page of active persons", body = ListResponse),
-        (status = 400, description = "Offset too large"),
+        (status = 422, description = "Invalid limit or cursor"),
         (status = 500, description = "Internal server error")
     )
 )]
 pub async fn list_persons(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<ListQuery>,
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
-    let limit = params.limit.min(100);
-
-    // SEC-G7, same bound and reasoning as `search_persons`.
-    if !search_offset_within_bound(params.offset) {
-        let error = ApiProblem::new(
-            "offset_too_large",
-            format!("offset must not exceed {MAX_SEARCH_OFFSET}; narrow the query instead"),
-        );
-        return error.respond(StatusCode::BAD_REQUEST);
-    }
+    let page = match page_of(&uri, limits(LIST_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
 
     // A list is a collection read, same disclosure posture as search
     // (recorded against the nil id — it discloses many records, not one).
@@ -262,35 +294,33 @@ pub async fn list_persons(
         return audit_unavailable();
     }
 
-    let limit_u64 = u64::try_from(limit).unwrap_or(100);
-    let offset_u64 = u64::try_from(params.offset).unwrap_or(u64::MAX);
     match state
         .person_repository
-        .list_active(limit_u64, offset_u64)
+        .list_active(page.limit().saturating_add(1), page.offset())
         .await
     {
         Ok(rows) => {
+            // Decide `more_follow` before record-level visibility concealment
+            // so a hidden row never prematurely terminates the cursor walk.
+            let (rows, more_follow) = page.split(rows);
             // SEC-G3: the same per-record read authz/masking as search
             // results — an aggregate read must never reveal more than the
             // equivalent single `GET`.
-            let mut persons = Vec::new();
-            for person in rows {
-                let visibility = read_visibility(&caller, &person);
-                match search_result_disposition(visibility.as_deref(), params.mask_sensitive) {
-                    ResultDisposition::Omit => {}
-                    ResultDisposition::Masked => {
-                        persons.push(crate::privacy::mask_person(&person));
-                    }
-                    ResultDisposition::Full => persons.push(person),
-                }
-            }
+            let persons: Vec<Person> = rows
+                .into_iter()
+                .filter_map(|person| {
+                    shown(
+                        &person,
+                        read_visibility(&caller, &person).as_deref(),
+                        params.mask_sensitive,
+                    )
+                })
+                .collect();
             let response = ListResponse {
                 total: persons.len(),
                 persons,
-                offset: params.offset,
-                limit,
             };
-            ok(StatusCode::OK, response)
+            with_next(&page, more_follow, ok(StatusCode::OK, response))
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to list persons: {e}"));
@@ -342,11 +372,8 @@ pub async fn get_person(
                     {
                         return audit_unavailable();
                     }
-                    let body = if obligations.iter().any(|o| o == "mask") {
-                        crate::privacy::mask_person(&person)
-                    } else {
-                        person
-                    };
+                    let body =
+                        crate::privacy::mask_person_with_obligations(&person, &obligations, false);
                     ok(StatusCode::OK, body)
                 }
                 Err((status, reason)) => ApiProblem::new("forbidden", reason).respond(status),
@@ -432,6 +459,9 @@ pub async fn update_person(
         Ok(person) => {
             // Update search index
             if let Err(e) = state.search_engine.index_person(&person) {
+                crate::metrics::METRICS
+                    .person_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to update person in search engine: {}", e);
             }
 
@@ -491,6 +521,9 @@ pub async fn delete_person(
         Ok(()) => {
             // Remove from search index
             if let Err(e) = state.search_engine.delete_person(&id.to_string()) {
+                crate::metrics::METRICS
+                    .person_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to delete person from search engine: {}", e);
             }
 
@@ -509,13 +542,16 @@ pub struct SearchQuery {
     /// Search query string
     pub q: String,
 
-    /// Maximum number of results (default: 10, max: 100)
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-
-    /// Offset for pagination (default: 0)
+    /// Page size (default: 10, max: 500; anything else is a `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for the `OpenAPI` document.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: usize,
+    pub limit: Option<String>,
+
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 
     /// Use fuzzy search
     #[serde(default)]
@@ -528,26 +564,6 @@ pub struct SearchQuery {
     /// Mask sensitive data in response
     #[serde(default)]
     pub mask_sensitive: bool,
-}
-
-/// Default search result limit (serde default for [`SearchQuery::limit`]).
-fn default_limit() -> usize {
-    10
-}
-
-/// SEC-G7 — the maximum accepted pagination `offset` for
-/// [`search_persons`]. The search engine is asked for `offset + limit`
-/// hits, so an unbounded `offset` would force the index to collect
-/// arbitrarily many results (a CPU/memory `DoS`). Deep pagination beyond
-/// this is unsupported — a caller that needs it should narrow the query
-/// (cursor pagination is the correct tool). 10 000 is far past any real UI
-/// page depth.
-const MAX_SEARCH_OFFSET: usize = 10_000;
-
-/// SEC-G7 — is a pagination `offset` within the accepted bound? Pure, so
-/// the handler and its tests share one definition.
-fn search_offset_within_bound(offset: usize) -> bool {
-    offset <= MAX_SEARCH_OFFSET
 }
 
 /// SEC-G3 — how a single search hit should appear in the page, given the
@@ -584,12 +600,29 @@ pub(crate) fn search_result_disposition(
     match visibility {
         None => ResultDisposition::Omit,
         Some(obligations) => {
-            if mask_sensitive || obligations.iter().any(|o| o == "mask") {
+            if mask_sensitive || !MaskPlan::from_obligations(obligations).is_empty() {
                 ResultDisposition::Masked
             } else {
                 ResultDisposition::Full
             }
         }
+    }
+}
+
+/// Project `person` for list/search responses, or return `None` when omitted.
+pub(crate) fn shown(
+    person: &Person,
+    visibility: Option<&[String]>,
+    mask_sensitive: bool,
+) -> Option<Person> {
+    match search_result_disposition(visibility, mask_sensitive) {
+        ResultDisposition::Omit => None,
+        ResultDisposition::Masked => Some(crate::privacy::mask_person_with_obligations(
+            person,
+            visibility.unwrap_or(&[]),
+            mask_sensitive,
+        )),
+        ResultDisposition::Full => Some(person.clone()),
     }
 }
 
@@ -599,38 +632,36 @@ pub(crate) fn search_result_disposition(
 /// is dropped **before** it is scored, so it never reaches a match list,
 /// a count, or the decision to answer `409`, and a caller cannot learn it
 /// exists by probing for duplicates. Returns the readable candidates and
-/// the ids of those to show masked. `visibility_of` is
-/// [`read_visibility`] in production, so with `PERSON_REQUIRE_AUTH` off
-/// every candidate is kept whole, as before.
+/// the per-id [`MaskPlan`] for candidates to show masked.
 pub(crate) fn readable_candidates(
     candidates: Vec<Person>,
     visibility_of: impl Fn(&Person) -> Option<Vec<String>>,
-) -> (Vec<Person>, std::collections::HashSet<Uuid>) {
+) -> (Vec<Person>, std::collections::HashMap<Uuid, MaskPlan>) {
     let mut kept = Vec::with_capacity(candidates.len());
-    let mut masked = std::collections::HashSet::new();
+    let mut masked = std::collections::HashMap::new();
     for person in candidates {
-        match search_result_disposition(visibility_of(&person).as_deref(), false) {
-            ResultDisposition::Omit => {}
-            ResultDisposition::Masked => {
-                masked.insert(person.id);
-                kept.push(person);
-            }
-            ResultDisposition::Full => kept.push(person),
+        let Some(obligations) = visibility_of(&person) else {
+            continue;
+        };
+        let plan = MaskPlan::from_obligations(&obligations);
+        if !plan.is_empty() {
+            masked.insert(person.id, plan);
         }
+        kept.push(person);
     }
     (kept, masked)
 }
 
-/// One scored candidate as the caller may see it: masked, with only the
-/// evidence aggregate, when `masked` holds its id (SEC-G3).
+/// One scored candidate as the caller may see it: masked according to its
+/// [`MaskPlan`], with only the evidence aggregate, when `masked` holds its id (SEC-G3).
 fn candidate_view(
     person: &Person,
     evidence: crate::matching::evidence::MatchEvidence,
-    masked: &std::collections::HashSet<Uuid>,
+    masked: &std::collections::HashMap<Uuid, MaskPlan>,
 ) -> (Person, crate::matching::evidence::MatchEvidence) {
-    if masked.contains(&person.id) {
+    if let Some(plan) = masked.get(&person.id) {
         (
-            crate::privacy::mask_person(person),
+            crate::privacy::mask_person_with_plan(person, plan),
             evidence.aggregate_only(),
         )
     } else {
@@ -643,17 +674,14 @@ fn candidate_view(
 pub struct SearchResponse {
     /// The matched persons for this page (possibly masked).
     pub persons: Vec<Person>,
-    /// Count of persons in this page (not the global total).
+    /// Count of persons in this page (not the global total — whether more
+    /// follow is answered by the `Link: rel="next"` header).
     pub total: usize,
     /// Echo of the query string searched.
     pub query: String,
-    /// Offset applied for pagination.
-    pub offset: usize,
-    /// Page size applied (capped at 100).
-    pub limit: usize,
 }
 
-/// Search for persons
+/// Search for persons by signed cursor.
 #[utoipa::path(
     get,
     path = "/api/persons/search",
@@ -661,29 +689,21 @@ pub struct SearchResponse {
     params(SearchQuery),
     responses(
         (status = 200, description = "Search results", body = SearchResponse),
+        (status = 422, description = "Invalid limit or cursor"),
         (status = 500, description = "Search error")
     )
 )]
 pub async fn search_persons(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<SearchQuery>,
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
-    // Limit to max 100 results
-    let limit = params.limit.min(100);
-
-    // SEC-G7: reject an out-of-bound pagination offset before asking the
-    // search engine for `offset + limit` hits — an unbounded offset would
-    // force the index to materialise arbitrarily many results (CPU/memory
-    // DoS), and the addition below could also overflow.
-    if !search_offset_within_bound(params.offset) {
-        let error = ApiProblem::new(
-            "offset_too_large",
-            format!("offset must not exceed {MAX_SEARCH_OFFSET}; narrow the query instead"),
-        );
-        return error.respond(StatusCode::BAD_REQUEST);
-    }
+    let page = match page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
 
     // A search is a collection read: recorded against the nil id, because
     // it disclosed many records rather than one, and attributing it to any
@@ -702,10 +722,9 @@ pub async fn search_persons(
         return audit_unavailable();
     }
 
-    // Perform search using search engine
-    // Request more results to handle pagination offset. `saturating_add`
-    // belts-and-braces the (already bounded) offset against overflow.
-    let total_needed = params.offset.saturating_add(limit);
+    let page_offset = usize::try_from(page.offset()).unwrap_or(usize::MAX);
+    let page_limit = usize::try_from(page.limit()).unwrap_or(usize::MAX);
+    let total_needed = page_offset.saturating_add(page_limit).saturating_add(1);
     let person_ids = if params.fuzzy {
         state.search_engine.fuzzy_search(&params.q, total_needed)
     } else {
@@ -714,8 +733,14 @@ pub async fn search_persons(
 
     match person_ids {
         Ok(ids) => {
-            // Apply offset and limit
-            let paginated_ids: Vec<_> = ids.into_iter().skip(params.offset).take(limit).collect();
+            // Decide `more_follow` from the index hits before hydration/ABAC
+            // so a deleted or hidden hit does not end the cursor walk early.
+            let window: Vec<_> = ids
+                .into_iter()
+                .skip(page_offset)
+                .take(page_limit.saturating_add(1))
+                .collect();
+            let (paginated_ids, more_follow) = page.split(window);
 
             // Fetch full person records from database
             let mut persons = Vec::new();
@@ -732,23 +757,13 @@ pub async fn search_persons(
                     Ok(Some(person)) => {
                         // SEC-G3: record-level read authz on every result, so
                         // an aggregate read never reveals more than the
-                        // equivalent single `GET`. A denied record is
-                        // **omitted** (concealed) — an unauthorised caller
-                        // never learns it exists; a `mask` obligation (or the
-                        // client's `mask_sensitive` param) returns the masked
-                        // view. No-op when `PERSON_REQUIRE_AUTH` is off, so
-                        // this preserves today's behaviour until enforcement
-                        // is switched on.
-                        let visibility = read_visibility(&caller, &person);
-                        match search_result_disposition(
-                            visibility.as_deref(),
+                        // equivalent single `GET`.
+                        if let Some(shown) = shown(
+                            &person,
+                            read_visibility(&caller, &person).as_deref(),
                             params.mask_sensitive,
                         ) {
-                            ResultDisposition::Omit => {} // concealed
-                            ResultDisposition::Masked => {
-                                persons.push(crate::privacy::mask_person(&person));
-                            }
-                            ResultDisposition::Full => persons.push(person),
+                            persons.push(shown);
                         }
                     }
                     Ok(None) => {
@@ -767,10 +782,8 @@ pub async fn search_persons(
                 total: persons.len(),
                 persons,
                 query: params.q,
-                offset: params.offset,
-                limit,
             };
-            ok(StatusCode::OK, response)
+            with_next(&page, more_follow, ok(StatusCode::OK, response))
         }
         Err(e) => {
             let error = ApiProblem::new("search_error", format!("Search failed: {e}"));
@@ -1245,11 +1258,17 @@ pub async fn merge_persons(
 
     // Remove duplicate from search index
     if let Err(e) = state.search_engine.delete_person(&duplicate.id.to_string()) {
+        crate::metrics::METRICS
+            .person_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to remove duplicate from search index: {}", e);
     }
 
     // Update search index for main
     if let Err(e) = state.search_engine.index_person(&merged) {
+        crate::metrics::METRICS
+            .person_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to update search index for merged person: {}", e);
     }
 
@@ -1489,29 +1508,41 @@ fn review_row_to_item(
     }
 }
 
-/// Query parameters for the review-queue list endpoint.
-#[derive(Debug, serde::Deserialize)]
+/// Query parameters for the review-queue list endpoint. The page,
+/// `limit` and `cursor`, is read from the URI by [`CursorPage::new`].
+#[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 pub struct ReviewQueueListQuery {
     /// Optional status-token filter (`pending` / `confirmed` /
     /// `rejected` / `automerged`).
     pub status: Option<String>,
-    /// Maximum items to return (default 100, capped at 500).
-    pub limit: Option<u64>,
+    /// Maximum items per page (default 100, max 500; anything else is `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
+    #[serde(default)]
+    pub limit: Option<String>,
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
-/// List the stored deduplication review queue (newest first).
+/// List the stored deduplication review queue (newest first), one signed
+/// cursor page at a time with a `Link: rel="next"` header while more rows
+/// follow.
 #[utoipa::path(
     get,
     path = "/api/persons/review-queue",
     tag = "deduplication",
+    params(ReviewQueueListQuery),
     responses(
         (status = 200, description = "Stored review-queue items", body = crate::models::ReviewQueueListResponse),
-        (status = 422, description = "Unknown status token"),
+        (status = 422, description = "Unknown status token, invalid limit, or bad cursor"),
         (status = 500, description = "Internal server error")
     )
 )]
 pub async fn get_review_queue(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(query): Query<ReviewQueueListQuery>,
 ) -> axum::response::Response {
     if let Some(status) = query.status.as_deref()
@@ -1524,22 +1555,32 @@ pub async fn get_review_queue(
         .respond(StatusCode::UNPROCESSABLE_ENTITY)
         .into_response();
     }
+    let page = match page_of(&uri, limits(REVIEW_QUEUE_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
     match crate::db::review_queue::list(
         &state.db,
         query.status.as_deref(),
-        query.limit.unwrap_or(100),
+        page.offset(),
+        page.limit().saturating_add(1),
     )
     .await
     {
         Ok(rows) => {
+            let (rows, more_follow) = page.split(rows);
             let items: Vec<crate::models::ReviewQueueItem> =
                 rows.iter().map(review_row_to_item).collect();
             let total = items.len();
-            ok(
-                StatusCode::OK,
-                crate::models::ReviewQueueListResponse { items, total },
+            with_next(
+                &page,
+                more_follow,
+                ok(
+                    StatusCode::OK,
+                    crate::models::ReviewQueueListResponse { items, total },
+                )
+                .into_response(),
             )
-            .into_response()
         }
         Err(e) => ApiProblem::new(
             "database_error",
@@ -1913,6 +1954,9 @@ pub async fn erase_person(
     // already gone and the transaction has committed, so refusing the
     // response would misreport a completed erasure as a failure.
     if let Err(e) = state.search_engine.delete_person(&id.to_string()) {
+        crate::metrics::METRICS
+            .person_search_index_failures_total
+            .inc();
         tracing::error!(%e, person_id = %id, "erased the record but failed to drop it from the search index");
     }
 
@@ -2374,6 +2418,8 @@ pub struct ComplianceIdentification {
     /// basis (Art. 6) and special-category condition (Art. 9), each
     /// `undeclared` until the deployment sets it.
     pub data_protection: crate::compliance::DataProtection,
+    /// Controller-configured automated record and audit retention windows (`NW-13`).
+    pub retention: crate::compliance::retention::RetentionPosture,
     /// What this service does **not** claim, stated so an assessment does
     /// not have to infer it from silence.
     pub not_claimed: Vec<&'static str>,
@@ -2389,6 +2435,7 @@ impl ComplianceIdentification {
             build,
             reproducible_release: build.is_reproducible_release(),
             data_protection: crate::compliance::DataProtection::get().clone(),
+            retention: crate::compliance::retention::posture(),
             not_claimed: vec![
                 "Enforcement of a cross-border block: the residency declaration \
                  records an export leaving the region as a transfer, it does not \
@@ -2428,8 +2475,10 @@ pub async fn compliance_sbom(_caller: AuthUser) -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::{
-        ComplianceIdentification, MAX_SEARCH_OFFSET, Person, ResultDisposition, Uuid,
-        readable_candidates, search_offset_within_bound, search_result_disposition,
+        ComplianceIdentification, CursorLimits, CursorPage, LIST_DEFAULT_LIMIT, MAX_LIMIT,
+        PageError, Person, REVIEW_QUEUE_DEFAULT_LIMIT, ResultDisposition, SEARCH_DEFAULT_LIMIT,
+        StatusCode, Uuid, invalid_page, limits, page_of, readable_candidates,
+        search_result_disposition, with_next,
     };
 
     /// The identification names the service and carries build provenance.
@@ -2455,15 +2504,63 @@ mod tests {
         assert!(id.not_claimed.iter().any(|c| c.contains("R4 + US Core")));
     }
 
-    /// SEC-G7: a pagination offset at or under the cap is accepted; anything
-    /// past it (up to `usize::MAX`) is rejected, so the search engine is
-    /// never asked to materialise an unbounded number of hits.
+    fn parse_page(query: &str, page_limits: CursorLimits) -> Result<CursorPage, PageError> {
+        let uri = format!("/api/persons{query}").parse().unwrap();
+        page_of(&uri, page_limits)
+    }
+
     #[test]
-    fn search_offset_bound_accepts_only_up_to_the_cap() {
-        assert!(search_offset_within_bound(0));
-        assert!(search_offset_within_bound(MAX_SEARCH_OFFSET));
-        assert!(!search_offset_within_bound(MAX_SEARCH_OFFSET + 1));
-        assert!(!search_offset_within_bound(usize::MAX));
+    fn a_page_takes_its_limit_or_refuses_it() {
+        let list = limits(LIST_DEFAULT_LIMIT, MAX_LIMIT);
+        assert_eq!(parse_page("", list).unwrap().limit(), LIST_DEFAULT_LIMIT);
+        assert_eq!(
+            parse_page(&format!("?limit={MAX_LIMIT}"), list)
+                .unwrap()
+                .limit(),
+            MAX_LIMIT
+        );
+        let review = limits(REVIEW_QUEUE_DEFAULT_LIMIT, MAX_LIMIT);
+        assert_eq!(
+            parse_page("", review).unwrap().limit(),
+            REVIEW_QUEUE_DEFAULT_LIMIT
+        );
+        for refused in [
+            "?limit=0",
+            "?limit=lots",
+            &format!("?limit={}", MAX_LIMIT + 1),
+        ] {
+            let error = parse_page(refused, list).expect_err(refused);
+            assert_eq!(
+                invalid_page(&error).status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsigned_cursor_is_refused() {
+        let list = limits(LIST_DEFAULT_LIMIT, MAX_LIMIT);
+        assert!(parse_page("?cursor=AQAAAAAAAAAK", list).is_err());
+    }
+
+    #[test]
+    fn the_next_link_follows_more() {
+        let uri = "/api/persons/search?q=ada&limit=2".parse().unwrap();
+        let page = page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)).unwrap();
+        let body = || axum::response::IntoResponse::into_response(StatusCode::OK);
+        let more = with_next(&page, true, body());
+        let link = more.headers()["link"].to_str().unwrap();
+        assert!(
+            link.starts_with("</api/persons/search?q=ada&limit=2&cursor="),
+            "{link}"
+        );
+        assert!(
+            with_next(&page, false, body())
+                .headers()
+                .get("link")
+                .is_none()
+        );
     }
 
     /// SEC-G3: the per-result concealment/masking decision.
@@ -2482,29 +2579,43 @@ mod tests {
                 Gender::Female,
             )
         };
-        let (denied, masked, full) = (person("Denied"), person("Masked"), person("Full"));
-        let (denied_id, masked_id, full_id) = (denied.id, masked.id, full.id);
-        let (kept, masked_ids) = readable_candidates(vec![denied, masked, full], |p| {
-            match p.name.family.as_str() {
-                "Denied" => None,
-                "Masked" => Some(vec!["mask".to_string()]),
-                _ => Some(vec![]),
-            }
-        });
+        let (denied, masked, field_masked, full) = (
+            person("Denied"),
+            person("Masked"),
+            person("FieldMasked"),
+            person("Full"),
+        );
+        let (denied_id, masked_id, field_masked_id, full_id) =
+            (denied.id, masked.id, field_masked.id, full.id);
+        let (kept, masked_plans) =
+            readable_candidates(vec![denied, masked, field_masked, full], |p| {
+                match p.name.family.as_str() {
+                    "Denied" => None,
+                    "Masked" => Some(vec!["mask".to_string()]),
+                    "FieldMasked" => Some(vec!["mask:identifiers".to_string()]),
+                    _ => Some(vec![]),
+                }
+            });
         let kept_ids: Vec<Uuid> = kept.iter().map(|p| p.id).collect();
         assert_eq!(
             kept_ids,
-            vec![masked_id, full_id],
+            vec![masked_id, field_masked_id, full_id],
             "the denied candidate is dropped"
         );
         assert!(!kept_ids.contains(&denied_id));
-        assert!(masked_ids.contains(&masked_id) && !masked_ids.contains(&full_id));
+        assert!(masked_plans.get(&masked_id).is_some_and(|p| p.mask_all));
+        assert!(
+            masked_plans
+                .get(&field_masked_id)
+                .is_some_and(|p| !p.mask_all && p.masks_group("identifiers"))
+        );
+        assert!(!masked_plans.contains_key(&full_id));
 
         // With enforcement off every candidate reads as `Some(vec![])`.
-        let (kept, masked_ids) =
+        let (kept, masked_plans) =
             readable_candidates(vec![person("A"), person("B")], |_| Some(vec![]));
         assert_eq!(kept.len(), 2);
-        assert!(masked_ids.is_empty());
+        assert!(masked_plans.is_empty());
     }
 
     #[test]
@@ -2537,12 +2648,17 @@ mod tests {
         // SEC-G3 bypass being closed (a mask-only policy can no longer be
         // defeated by omitting `mask_sensitive`).
         let mask = ["mask".to_string()];
+        let field_mask = ["mask:identifiers".to_string()];
         assert_eq!(
             search_result_disposition(Some(&mask), false),
             ResultDisposition::Masked
         );
         assert_eq!(
             search_result_disposition(Some(&mask), true),
+            ResultDisposition::Masked
+        );
+        assert_eq!(
+            search_result_disposition(Some(&field_mask), false),
             ResultDisposition::Masked
         );
 

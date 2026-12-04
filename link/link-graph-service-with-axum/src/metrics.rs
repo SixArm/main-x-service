@@ -11,6 +11,7 @@
 //! | Name | Type | Labels |
 //! |---|---|---|
 //! | `link_graph_events_processed_total` | counter vec | `kind` |
+//! | `link_graph_events_malformed_total` | counter vec | `topic`, `reason` |
 //! | `link_graph_edges` | gauge vec | `status` |
 //! | `link_graph_consumer_lag_seconds` | gauge vec | `entity` |
 //! | `link_graph_reconciliation_divergence` | gauge vec | `entity` (T-34) |
@@ -31,6 +32,10 @@ pub struct Metrics {
     /// Events folded into the read-model, by `kind`
     /// (`created`/`deleted`/`linked`/`unlinked`/`merged`).
     pub events_processed_total: IntCounterVec,
+    /// Permanently malformed bus records acknowledged and dropped by the
+    /// consumer so a poison pill does not stall the topic, labeled by
+    /// `topic` and `reason` (GRAPH-2).
+    pub events_malformed_total: IntCounterVec,
     /// Current edge count by `status` (`unverified`/`verified`/`dangling`);
     /// refreshed at scrape time.
     pub edges: IntGaugeVec,
@@ -72,6 +77,14 @@ impl Metrics {
                 "Total events folded into the read-model, by kind.",
             ),
             &["kind"],
+        )
+        .expect("static counter-vec opts are always valid");
+        let events_malformed_total = IntCounterVec::new(
+            Opts::new(
+                "link_graph_events_malformed_total",
+                "Total permanently malformed bus records skipped with explicit disposition, by topic and reason.",
+            ),
+            &["topic", "reason"],
         )
         .expect("static counter-vec opts are always valid");
         let edges = IntGaugeVec::new(
@@ -119,6 +132,9 @@ impl Metrics {
             .register(Box::new(events_processed_total.clone()))
             .expect("registering a fresh collector cannot fail");
         registry
+            .register(Box::new(events_malformed_total.clone()))
+            .expect("registering a fresh collector cannot fail");
+        registry
             .register(Box::new(edges.clone()))
             .expect("registering a fresh collector cannot fail");
         registry
@@ -137,6 +153,7 @@ impl Metrics {
         Self {
             registry,
             events_processed_total,
+            events_malformed_total,
             edges,
             consumer_lag_seconds,
             reconciliation_divergence,
@@ -157,6 +174,15 @@ impl Metrics {
         Self::global()
             .events_processed_total
             .with_label_values(&[kind])
+            .inc();
+    }
+
+    /// Increment the malformed-events counter for a permanently invalid bus
+    /// record on `topic` with disposition `reason` (GRAPH-2).
+    pub fn event_malformed(topic: &str, reason: &str) {
+        Self::global()
+            .events_malformed_total
+            .with_label_values(&[topic, reason])
             .inc();
     }
 

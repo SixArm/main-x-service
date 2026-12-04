@@ -353,7 +353,9 @@ async fn delete_children(conn: &mut PgConnection, id: Uuid) -> Result<()> {
 /// from the domain model. Runs on the caller's transaction so it shares
 /// that commit boundary.
 ///
-/// An id that matches no row is an error.
+/// An id that matches no live row is an error: a soft-deleted or erased
+/// record takes no further writes, so an update or merge that was in flight
+/// cannot put personal data back onto a tombstone (`tasks.md` AUD-C2).
 async fn apply_update_rows(
     conn: &mut PgConnection,
     person: &Person,
@@ -364,7 +366,7 @@ async fn apply_update_rows(
          SET active = $2, gender = $3, birth_date = $4, tax_id = $5, deceased = $6,
              deceased_datetime = $7, marital_status = $8, multiple_birth = $9,
              managing_organization_id = $10, updated_at = $11, updated_by = $12
-         WHERE id = $1",
+         WHERE id = $1 AND deleted_at IS NULL",
         person.id,
         person.active,
         gender_tag(person),
@@ -1551,6 +1553,103 @@ pub async fn person_ids_with_identifier(
     .fetch_all(&mut *conn)
     .await?;
     Ok(ids)
+}
+
+/// Minimal projection of a `persons` row used by [`search_changes_since`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Person identifier.
+    pub id: Uuid,
+    /// Last database modification timestamp.
+    pub updated_at: DateTime<Utc>,
+    /// Whether the person record is active.
+    pub active: bool,
+    /// Soft-delete / Art. 17 erasure timestamp, if any.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Return up to `limit` `persons` rows at or strictly after
+/// `(since_updated_at, since_id)`, ordered deterministically by
+/// `(updated_at ASC, id ASC)` for per-replica search catch-up.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_since(
+    db: &PgPool,
+    since_updated_at: Option<DateTime<Utc>>,
+    since_id: Uuid,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = match since_updated_at {
+        Some(ts) => {
+            sqlx::query_as!(
+                SearchChangeRow,
+                "SELECT id, updated_at, active, deleted_at
+                 FROM persons
+                 WHERE (updated_at, id) > ($1, $2)
+                 ORDER BY updated_at ASC, id ASC
+                 LIMIT $3",
+                ts,
+                since_id,
+                to_i64(limit),
+            )
+            .fetch_all(db)
+            .await?
+        }
+        None => {
+            sqlx::query_as!(
+                SearchChangeRow,
+                "SELECT id, updated_at, active, deleted_at
+                 FROM persons
+                 ORDER BY updated_at ASC, id ASC
+                 LIMIT $1",
+                to_i64(limit),
+            )
+            .fetch_all(db)
+            .await?
+        }
+    };
+    Ok(rows)
+}
+
+/// Snapshot of database search freshness relative to a replica's
+/// committed `(watermark_updated_at, watermark_id)` cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchLagSnapshot {
+    /// Most recent `updated_at` across `persons` (`None` when the table is empty).
+    pub latest_updated_at: Option<DateTime<Utc>>,
+    /// Number of rows strictly newer than the replica's watermark.
+    pub pending_records: i64,
+}
+
+/// Measure how many `persons` rows are newer than the given watermark and
+/// capture the newest `updated_at` in PostgreSQL.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot(
+    db: &PgPool,
+    watermark_updated_at: Option<DateTime<Utc>>,
+    watermark_id: Uuid,
+) -> Result<SearchLagSnapshot> {
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT MAX(updated_at) AS latest_updated_at,
+                  COUNT(*) FILTER (
+                      WHERE $1::timestamptz IS NULL
+                         OR (updated_at, id) > ($1::timestamptz, $2::uuid)
+                  ) AS "pending_records!"
+           FROM persons"#,
+        watermark_updated_at,
+        watermark_id,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
 }
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path.

@@ -1,22 +1,26 @@
-//! Client for the Main Thing Service.
+//! Client for the Main Thing Service (`thing-service-with-axum`).
 //!
-//! The Main Thing Service is an external Rust service that owns the
-//! registry of generic "thing" records. Case Tracking uses it
-//! to store **folders** — each folder is a `Thing` with
-//! `thing_type = Other("CaseFile")`.
+//! The Main Thing Service owns the registry of generic `schema.org/Thing`
+//! records. Case Tracking stores **folders** and **volumes** as `Thing`
+//! records conforming directly to `thing-service`'s REST wire model
+//! (`additional_type` URL, `alternate_names` tag strings, `identifiers`, and
+//! `GET`/`PUT` updates, per CF-X1):
 //!
-//! ## Folder ↔ Thing mapping
+//! ## Folder / Volume ↔ Thing mapping
 //!
-//! | Tracker field          | Thing field                                                   |
-//! | ---------------------- | ------------------------------------------------------------- |
-//! | `id`                   | `id`                                                          |
-//! | `title`                | `name`                                                        |
-//! | `patient_id`           | `keywords["patient_id=<uuid>"]`                               |
-//! | `nhs_number_snapshot`  | `identifiers[{ property_id: Custom("nhs-number"), value }]`   |
-//! | `patient_name_snapshot`| `keywords["patient_name=<name>"]`                             |
-//! | `cabinet_id`           | `contained_in_thing` (cross-service ref to a Place UUID)      |
-//! | `cabinet_path_snapshot`| `keywords["cabinet_path=<path>"]`                             |
-//! | `notes`                | `description`                                                 |
+//! | Tracker field           | Thing field                                                   |
+//! | ----------------------- | ------------------------------------------------------------- |
+//! | `id`                    | `id`                                                          |
+//! | `title`                 | `name`                                                        |
+//! | subtype (`Folder`/`Vol`)| `additional_type` (`https://main-x-service.nhs.uk/types/...`) |
+//! | `patient_id`            | `alternate_names["patient_id=<uuid>"]`                        |
+//! | `nhs_number_snapshot`   | `identifiers[{ property_id: { "Custom": "nhs-number" }, … }]` |
+//! | `patient_name_snapshot` | `alternate_names["patient_name=<name>"]`                      |
+//! | `cabinet_id`            | `alternate_names["cabinet_id=<uuid>"]`                        |
+//! | `cabinet_path_snapshot` | `alternate_names["cabinet_path=<path>"]`                      |
+//! | `volume_id`             | `alternate_names["volume_id=<uuid>"]`                         |
+//! | `volume_title_snapshot` | `alternate_names["volume_title=<title>"]`                     |
+//! | `notes`                 | `description`                                                 |
 //!
 //! `status` and `last_moved_at` are *not* on the Thing — they're
 //! derived from the move history that lives in the Main Event Service.

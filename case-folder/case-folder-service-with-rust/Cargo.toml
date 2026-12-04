@@ -31,7 +31,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "que
 # `rustls-no-provider` brings no crypto backend; `ring` is the family's (aws-lc-rs
 # is deliberately absent). With one provider feature enabled, rustls selects it
 # without an explicit install.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 # No crypto-backend feature: jsonwebtoken 10+ ships neither by
 # default, and its only two built-in options are `rust_crypto` (which
 # unconditionally bundles the `rsa` crate — RUSTSEC-2023-0071, the

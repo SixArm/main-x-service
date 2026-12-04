@@ -314,12 +314,11 @@ shape per crate — no shared `mxi-events` crate exists, §4.6),
   deduping via a `processed_events` table. It already consumes all ten
   entity topics, ahead of the search re-indexer this section originally
   listed first. See [cross-service-linking.md](../../agents/share/cross-service-linking.md) §4.3.
-- **Search re-indexer** — PLANNED. Would keep Tantivy in step with DB
-  writes via the stream instead of inline indexing; replayable for full
-  index rebuilds (see [`spec/search`](../search/index.md) for the
-  search target — note that inline indexing already keeps Tantivy in
-  sync today on all ten registries, so this consumer is an alternative
-  indexing path, not the only route to a working search index).
+- **Search re-indexer** — PLANNED (stream consumer). Would keep Tantivy in
+  step with DB writes via the Fluvio stream instead of inline indexing or
+  polling (`person-service` now carries a Postgres-backed per-replica
+  `search_sync` catch-up loop + lag metrics for multi-replica convergence,
+  `SEARCH-1`; stream-driven replay across all ten registries remains planned).
 - **Cross-entity cache invalidation** — PLANNED. E.g. a place address
   change notifies workers referencing it.
 - **Analytics / audit aggregation** — PLANNED. A durable sink for the

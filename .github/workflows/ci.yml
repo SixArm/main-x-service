@@ -132,6 +132,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: ${{ matrix.front-end }}/pnpm-lock.yaml
       - run: cd '${{ matrix.front-end }}' && pnpm install --frozen-lockfile
+      - name: license check
+        run: python3 scripts/check-front-end-licenses.py '${{ matrix.front-end }}'
       - name: check (svelte-check)
         run: cd '${{ matrix.front-end }}' && pnpm run check
       - name: unit tests (vitest)

@@ -419,41 +419,40 @@ async fn test_list_workers_paginates_every_created_record_exactly_once() {
     }
     assert_eq!(created_ids.len(), created_count, "each POST made a new id");
 
-    // Page through the WHOLE collection (other tests' workers may
-    // coexist) with a limit smaller than what we created, exactly
-    // mirroring how link-graph's suggestion job (T-31) pages
-    // `GET /api/workers?limit=&offset=`.
+    // Page through the WHOLE collection via signed cursors in `Link: rel="next"`.
     let page_limit = 3usize;
-    let mut offset = 0usize;
     let mut seen_ids: Vec<uuid::Uuid> = Vec::new();
-    loop {
+    let mut pages = 0usize;
+    let mut next = Some(format!("/api/workers?limit={page_limit}"));
+    while let Some(uri) = next.take() {
         let response = app
             .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/workers?limit={page_limit}&offset={offset}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        next = response
+            .headers()
+            .get(axum::http::header::LINK)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|link| link.strip_prefix('<').and_then(|l| l.split_once('>')))
+            .map(|(target, _)| target.to_owned());
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
         let page: worker_service::api::rest::handlers::ListResponse =
             serde_json::from_slice(&body).unwrap();
-        let data = page;
-        let page_len = data.workers.len();
-        for w in data.workers {
+        assert!(page.workers.len() <= page_limit);
+        for w in page.workers {
             seen_ids.push(w.id);
         }
-        if page_len < page_limit {
-            break;
-        }
-        offset += page_limit;
-        assert!(offset < 100_000, "paginated far past any plausible total");
+        pages += 1;
+        assert!(pages < 10_000, "paginated far past any plausible total");
     }
+    assert!(
+        pages >= 2,
+        "created {created_count} workers at limit {page_limit}"
+    );
 
     let seen_unique: std::collections::HashSet<_> = seen_ids.iter().copied().collect();
     assert_eq!(
@@ -469,28 +468,28 @@ async fn test_list_workers_paginates_every_created_record_exactly_once() {
     }
 }
 
-/// SEC-G7-style bound: `GET /api/workers` with an out-of-bound pagination
-/// `offset` is rejected with `400`.
+/// CUR-1: `GET /api/workers` and `/api/workers/search` refuse invalid
+/// `limit` values and forged cursors with `422 invalid_page`.
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL database"]
-async fn test_list_workers_rejects_out_of_bound_offset() {
+async fn test_list_workers_rejects_invalid_limit_or_forged_cursor() {
     let app = common::create_test_router().await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/workers?offset=1000000000")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        response.status(),
-        StatusCode::BAD_REQUEST,
-        "an offset past the bound must be rejected"
-    );
+    for uri in [
+        "/api/workers?limit=0",
+        "/api/workers?limit=501",
+        "/api/workers?cursor=AAAA",
+        "/api/workers/search?q=anything&limit=0",
+        "/api/workers/search?q=anything&limit=501",
+        "/api/workers/search?q=anything&cursor=AAAA",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+    }
 }
 
 /// `GET /workers/{id}` for an unknown id returns 404.

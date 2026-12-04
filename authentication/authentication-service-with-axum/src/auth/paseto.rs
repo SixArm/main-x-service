@@ -365,16 +365,24 @@ pub fn build_keys(seed: &[u8; 32], additional: &[[u8; 32]]) -> Result<AuthKeys, 
 /// # Errors
 ///
 /// Returns [`AuthError::Sign`] when signing fails.
-pub fn sign_access_token(
+/// Mint an access token for `user_pid`, capping its `exp` at `max_exp` (epoch
+/// seconds) when supplied so tokens never outlive a time-bound attribute grant
+/// or capped session ceiling.
+///
+/// # Errors
+///
+/// When token signing fails.
+pub fn sign_access_token_with_max_exp(
     user_pid: &str,
     email: &str,
     name: &str,
     sid: &str,
     attrs: BTreeMap<String, Vec<String>>,
+    max_exp: Option<i64>,
 ) -> Result<(String, String, i64), AuthError> {
     let k = keys();
     let now = chrono::Utc::now().timestamp();
-    let exp = now + k.expiration;
+    let exp = capped_expiration(now + k.expiration, max_exp);
     let claims = Claims {
         sub: user_pid.to_string(),
         email: email.to_string(),
@@ -391,6 +399,30 @@ pub fn sign_access_token(
     };
     let token = mint(&k.signing_keypair, &k.kid, &claims)?;
     Ok((token, sid.to_string(), exp))
+}
+
+/// Return `default_exp`, capped to `max_exp` when present.
+#[must_use]
+pub fn capped_expiration(default_exp: i64, max_exp: Option<i64>) -> i64 {
+    match max_exp {
+        Some(cap) if cap < default_exp => cap,
+        _ => default_exp,
+    }
+}
+
+/// Mint an access token for `user_pid` using the default token expiration.
+///
+/// # Errors
+///
+/// When token signing fails.
+pub fn sign_access_token(
+    user_pid: &str,
+    email: &str,
+    name: &str,
+    sid: &str,
+    attrs: BTreeMap<String, Vec<String>>,
+) -> Result<(String, String, i64), AuthError> {
+    sign_access_token_with_max_exp(user_pid, email, name, sid, attrs, None)
 }
 
 /// Sign `claims` into a `v4.public` token with `kid` in the footer, using

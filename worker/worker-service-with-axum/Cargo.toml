@@ -25,6 +25,7 @@ tower = { version = "0.5", features = ["full"] }
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip", "arbitrary_precision"] }
+csv = "1"
 
 # Database: sqlx directly, no ORM. Every statement is a `query!` /
 # `query_as!` / `query_scalar!` literal in `src/db/`, checked at compile
@@ -35,7 +36,7 @@ serde_json = { version = "1.0", features = ["float_roundtrip", "arbitrary_precis
 # warn on every timestamp column.
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate", "uuid", "chrono", "json"] }
 
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
+axa = { version = "0.20", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 
 # Search Engine
 tantivy = "0.27"
@@ -109,6 +110,14 @@ sha3 = "0.12"
 # Keyed integrity MACs with production-grade key handling — one audited
 # implementation shared by every service, rather than a copy per crate.
 integrity-mac = { path = "../../integrity/integrity-mac-rust-crate" }
+# Column-level AEAD encryption for special-category fields (`NW-5`, NWS-A5/A9):
+# AES-256-GCM (`ring`), HKDF-SHA256 subkey derivation (`hkdf`), memory wiping
+# (`zeroize`), OS CSPRNG nonces (`getrandom`), and base64url envelopes (`base64`).
+ring = "0.17"
+hkdf = "0.13"
+zeroize = "1"
+getrandom = "0.4"
+base64 = "0.23"
 # HKDF-SHA256 (RFC 5869) derives a per-(service, domain) subkey from the
 # configured MAC root key, so a tag cannot transfer between purposes, or
 # between two services sharing one cluster-wide key. See
@@ -122,15 +131,14 @@ integrity-mac = { path = "../../integrity/integrity-mac-rust-crate" }
 # sink. Optional and behind the `fluvio` feature below so the default
 # dependency tree (and every existing deployment's build) is unchanged —
 # the relay's `LoggingSink` covers dev/CI with no broker at all.
-# fluvio's default `rustls-aws` feature selects aws-lc-rs; `rustls-ring` keeps
-# its TLS on the family's one crypto backend. (fluvio-future still enables
-# futures-rustls' own default aws-lc-rs feature unconditionally, so the
-# crate remains in a `--features fluvio` build; see `src/bin/main.rs`.)
-fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-ring"] }
-# The process-wide rustls provider, installed explicitly in `main` because a
-# `fluvio` build has both ring and aws-lc-rs compiled in and rustls will not
-# guess between them.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+# `rustls-aws` is fluvio's aws-lc-rs backend with `prefer-post-quantum`
+# (spec/post-quantum-cryptography/main-x-service.md).
+fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-aws"] }
+# The process-wide TLS provider, installed explicitly in `main`: `aws-lc-rs`,
+# which offers the post-quantum hybrid `X25519MLKEM768` first. `sqlx` brings
+# `ring` as well, so rustls cannot guess between them.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 
 [features]
 # PASETO bearer verification (the family default): `Verifier`, the boot key
@@ -144,13 +152,11 @@ keycloak = ["authentication-verifier/keycloak"]
 # Off by default. The relay's `EventSink` seam (src/relay.rs) needs no
 # feature to build or test; only `FluvioSink` — the real-broker producer
 # — lives behind this.
-fluvio = ["dep:fluvio", "dep:rustls"]
+fluvio = ["dep:fluvio"]
 
 [dev-dependencies]
-# reqwest's `rustls-no-provider` needs a process-default provider in tests.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 axa-test = "0.11"
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
+axa = { version = "0.20", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }
@@ -169,7 +175,6 @@ tempfile = "3.27"
 # any network dependency.
 ed25519-dalek = { version = "3.0" }
 rusty_paseto = { version = "0.10", default-features = false, features = ["v4_public", "serde_json"] }
-base64 = { version = "0.23" }
 
 # An in-process OTLP/gRPC collector for `tests/otlp_export.rs`: the
 # generated `TraceServiceServer` / `MetricsServiceServer` plus tonic's
@@ -188,14 +193,6 @@ opentelemetry-proto = { version = "0.33", default-features = false, features = [
 # only ever needed while the main gRPC stub sat on tonic 0.12 and this
 # dev-dependency on 0.14 at once.
 tokio-stream = { version = "0.1", features = ["net"] }
-# `tests/otlp_export.rs` makes a real HTTP request against a served
-# router; this crate has no other direct
-# `reqwest` dependency (only a transitive one via
-# `authentication-verifier`'s `fetch` feature).
-reqwest = { version = "0.13", default-features = false, features = [
-  "rustls-no-provider",
-  "json",
-] }
 
 # Benchmarking
 criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }

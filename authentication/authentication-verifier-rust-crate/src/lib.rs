@@ -122,7 +122,10 @@ pub mod test_idp;
 // Re-export the ABAC engine types at the crate root so callers can use
 // `authentication_verifier::{Policy, Action, ...}` alongside `Verifier`
 // and `Claims` without spelling the module path.
-pub use abac::{Action, ActionPattern, Decision, Effect, Policy, ReloadablePolicy, Rule};
+pub use abac::{
+    Action, ActionPattern, Decision, Effect, MaskPlan, Policy, ReloadablePolicy, Rule,
+    mask_json_object_fields,
+};
 
 /// Verified token claims. Mirrors the auth-service `Claims` exactly so a
 /// token signed there round-trips here. `sub` carries the user `pid`.

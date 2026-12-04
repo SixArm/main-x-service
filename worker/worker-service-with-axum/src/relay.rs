@@ -124,7 +124,12 @@ impl EventSink for FluvioSink {
         // connected to (one FluvioSink per topic, per `spawn` below); the
         // partition key is the record `pid`, per §7.
         let bytes = serde_json::to_vec(payload)?;
-        self.producer.send(key.to_string(), bytes).await?;
+        let output = self.producer.send(key.to_string(), bytes).await?;
+        // Flush and await broker delivery acknowledgement before returning
+        // `Ok(())` so `drain_once` never marks an unacknowledged row
+        // published (EVENT-1).
+        self.producer.flush().await?;
+        let _metadata = output.wait().await?;
         Ok(())
     }
 }

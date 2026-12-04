@@ -26,7 +26,8 @@
 //! assert_eq!(masked.name.family, "Smith");
 //! ```
 
-use crate::models::Worker;
+use crate::models::{Gender, HumanName, Worker};
+use authentication_verifier::MaskPlan;
 
 /// Returns a clone of `worker` with sensitive fields redacted: the tax ID,
 /// SSN/TAX/passport/driver's-license identifiers, all document numbers, and
@@ -69,6 +70,130 @@ pub fn mask_worker(worker: &Worker) -> Worker {
     }
 
     masked
+}
+
+/// Map a serialized [`Worker`] field name to its ABAC field group (`NW-3`).
+///
+/// Every serialized field belongs to one canonical group; any unknown/unassigned
+/// field name returns `None` and is hidden fail-closed under any active mask or
+/// field-group obligation.
+#[must_use]
+pub fn worker_field_group(field_name: &str) -> Option<&'static str> {
+    match field_name {
+        "name" | "additional_names" | "worker_type" => Some("identity"),
+        "tax_id" | "identifiers" => Some("identifiers"),
+        "documents" => Some("documents"),
+        "telecom" => Some("contacts"),
+        "emergency_contacts" => Some("emergency_contacts"),
+        "addresses" => Some("addresses"),
+        "gender" | "birth_date" | "deceased" | "deceased_datetime" | "marital_status"
+        | "multiple_birth" => Some("demographics"),
+        "photo" => Some("photos"),
+        "links" => Some("links"),
+        "id" | "active" | "managing_organization" | "created_at" | "updated_at" => Some("metadata"),
+        _ => None,
+    }
+}
+
+/// Project `worker` according to an ABAC [`MaskPlan`] (`NW-3`).
+///
+/// - Empty plan → returns `worker` untouched.
+/// - `plan.mask_all` (`"mask"`, `"mask:"`, or client `mask_sensitive`) →
+///   applies the legacy [`mask_worker`] partial redaction (`***-**-6789`), preserving
+///   compatibility with all existing masked-view callers.
+/// - Targeted `"mask:<group>"` entries → hides the full fields in each named group.
+#[must_use]
+pub fn mask_worker_with_plan(worker: &Worker, plan: &MaskPlan) -> Worker {
+    // Exhaustive field binding ensures any field added to `Worker` must be
+    // reviewed and assigned to a canonical field group above (`NWS-A4`).
+    let Worker {
+        id: _,
+        active: _,
+        name: _,
+        additional_names: _,
+        worker_type: _,
+        tax_id: _,
+        identifiers: _,
+        documents: _,
+        telecom: _,
+        emergency_contacts: _,
+        addresses: _,
+        gender: _,
+        birth_date: _,
+        deceased: _,
+        deceased_datetime: _,
+        marital_status: _,
+        multiple_birth: _,
+        photo: _,
+        managing_organization: _,
+        links: _,
+        created_at: _,
+        updated_at: _,
+    } = worker;
+
+    if plan.is_empty() {
+        return worker.clone();
+    }
+
+    let mut masked = if plan.mask_all {
+        mask_worker(worker)
+    } else {
+        worker.clone()
+    };
+
+    for group in &plan.groups {
+        match group.as_str() {
+            "identity" => {
+                masked.name = HumanName {
+                    use_type: None,
+                    family: "***".to_string(),
+                    given: Vec::new(),
+                    prefix: Vec::new(),
+                    suffix: Vec::new(),
+                };
+                masked.additional_names.clear();
+                masked.worker_type = None;
+            }
+            "identifiers" => {
+                masked.tax_id = None;
+                masked.identifiers.clear();
+            }
+            "documents" => masked.documents.clear(),
+            "contacts" => masked.telecom.clear(),
+            "emergency_contacts" => masked.emergency_contacts.clear(),
+            "addresses" => masked.addresses.clear(),
+            "demographics" => {
+                masked.gender = Gender::Unknown;
+                masked.birth_date = None;
+                masked.deceased = false;
+                masked.deceased_datetime = None;
+                masked.marital_status = None;
+                masked.multiple_birth = None;
+            }
+            "photos" => masked.photo.clear(),
+            "links" => masked.links.clear(),
+            "metadata" => masked.managing_organization = None,
+            // Unknown group names (e.g. `"assessments"` enforced on assessment routes)
+            // require no additional top-level `Worker` field clearing.
+            _ => {}
+        }
+    }
+
+    masked
+}
+
+/// Apply ABAC `obligations` and client `mask_sensitive` parameter to `worker`.
+#[must_use]
+pub fn mask_worker_with_obligations(
+    worker: &Worker,
+    obligations: &[String],
+    mask_sensitive: bool,
+) -> Worker {
+    let mut plan = MaskPlan::from_obligations(obligations);
+    if mask_sensitive {
+        plan = plan.with_mask_all();
+    }
+    mask_worker_with_plan(worker, &plan)
 }
 
 /// Mask phone, SMS and fax values to their last four characters, leaving
@@ -338,5 +463,82 @@ mod tests {
         assert_eq!(telecom[0].value, "+** **** **0123");
         assert_eq!(telecom[1].value, "jane@example.org");
         assert_eq!(masked.emergency_contacts[0].name, "Jane Smith");
+    }
+
+    #[test]
+    fn every_serialized_worker_field_has_a_group() {
+        use crate::models::*;
+
+        let worker = Worker::new(
+            HumanName {
+                use_type: Some(NameUse::Official),
+                family: "Evans".into(),
+                given: vec!["Gareth".into()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            Gender::Male,
+        );
+        let serde_json::Value::Object(mut obj) = serde_json::to_value(&worker).unwrap() else {
+            panic!("worker must serialize to object");
+        };
+        for key in obj.keys() {
+            assert!(
+                worker_field_group(key).is_some(),
+                "Worker field `{key}` must belong to an ABAC field group"
+            );
+        }
+
+        // Unassigned fields fail closed under any active field-group obligation.
+        obj.insert(
+            "sickness_notes".to_string(),
+            serde_json::Value::String("classified".into()),
+        );
+        let plan = MaskPlan::from_obligations(&["mask:assessments".into()]);
+        authentication_verifier::mask_json_object_fields(&mut obj, &plan, worker_field_group);
+        assert!(obj.contains_key("name"));
+        assert!(!obj.contains_key("sickness_notes"));
+    }
+
+    #[test]
+    fn mask_worker_with_field_groups_hides_only_targeted_groups() {
+        use crate::models::*;
+
+        let mut w = Worker::new(
+            HumanName {
+                use_type: None,
+                family: "Davies".into(),
+                given: vec!["Nia".into()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            Gender::Female,
+        );
+        w.tax_id = Some("123-45-6789".into());
+        w.identifiers.push(Identifier::ssn("123-45-6789".into()));
+        w.telecom.push(ContactPoint {
+            system: ContactPointSystem::Phone,
+            value: "+447700900111".into(),
+            use_type: None,
+        });
+
+        let id_masked = mask_worker_with_obligations(&w, &["mask:identifiers".into()], false);
+        assert_eq!(id_masked.name.family, "Davies");
+        assert!(id_masked.tax_id.is_none());
+        assert!(id_masked.identifiers.is_empty());
+        assert_eq!(id_masked.telecom.len(), 1);
+
+        let contact_masked = mask_worker_with_obligations(&w, &["mask:contacts".into()], false);
+        assert_eq!(contact_masked.tax_id.as_deref(), Some("123-45-6789"));
+        assert!(contact_masked.telecom.is_empty());
+
+        // Legacy bare `"mask"` preserves partial redaction (`***-**-6789`).
+        let legacy_masked = mask_worker_with_obligations(&w, &["mask".into()], false);
+        assert_eq!(legacy_masked.tax_id.as_deref(), Some("***-**-6789"));
+        assert_eq!(legacy_masked.name.family, "Davies");
+
+        // Malformed `"mask:"` escalates fail-closed to legacy whole-record masking.
+        let malformed_masked = mask_worker_with_obligations(&w, &["mask:".into()], false);
+        assert_eq!(malformed_masked.tax_id.as_deref(), Some("***-**-6789"));
     }
 }

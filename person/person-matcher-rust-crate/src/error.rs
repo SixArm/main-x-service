@@ -5,7 +5,8 @@
 //!
 //! The matching engine itself is **infallible**: scoring two persons always
 //! produces a [`crate::MatchResult`]. Errors arise from explicit validation
-//! steps such as [`crate::Person::validate`].
+//! steps such as [`crate::Person::validate`], [`crate::MatchConfig::validate`],
+//! or [`crate::MatchingEngine::try_new`].
 //!
 //! ## Example
 //!
@@ -36,14 +37,13 @@ pub type Result<T> = std::result::Result<T, MatchingError>;
 
 /// Errors that may be returned by person-matcher operations.
 ///
-/// The matching engine itself is infallible — scoring two persons always
-/// produces a [`crate::MatchResult`]. The only fallible operation in the
-/// public surface today is [`crate::Person::validate`], which returns
-/// [`MatchingError::MissingField`] when neither a name nor an identifier
-/// is populated. Identifier parsers in [`crate::identifiers`] return
-/// `Option<String>` (the parser is the source of truth on validity), so
-/// they never surface as errors. Configuration builders
-/// ([`crate::MatchConfig::default`], `strict`, `lenient`) are infallible.
+/// The matching engine's scoring methods are infallible — scoring two persons
+/// always produces a [`crate::MatchResult`]. Fallible validation helpers
+/// include [`crate::Person::validate`] ([`MatchingError::MissingField`]) and
+/// [`crate::MatchConfig::validate`] / [`crate::MatchingEngine::try_new`]
+/// ([`MatchingError::InvalidConfig`]). Identifier parsers in
+/// [`crate::identifiers`] return `Option<String>` (the parser is the source of
+/// truth on validity), so they never surface as errors.
 ///
 /// The enum is `#[non_exhaustive]` so future fallible code paths can add
 /// variants without breaking `SemVer` for downstream pattern-matches.
@@ -61,6 +61,12 @@ pub enum MatchingError {
     /// A required field was absent. Returned by [`crate::Person::validate`].
     #[error("Missing required field: {0}")]
     MissingField(String),
+
+    /// A configuration field failed validation (for example, non-finite or
+    /// non-positive `proof_bits`). Returned by [`crate::MatchConfig::validate`]
+    /// and [`crate::MatchingEngine::try_new`].
+    #[error("Invalid configuration: {0}")]
+    InvalidConfig(String),
 }
 
 #[cfg(test)]
@@ -104,5 +110,14 @@ mod tests {
     fn errors_are_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<MatchingError>();
+    }
+
+    #[test]
+    fn invalid_config_display() {
+        let e = MatchingError::InvalidConfig("proof_bits must be finite and positive".into());
+        assert_eq!(
+            e.to_string(),
+            "Invalid configuration: proof_bits must be finite and positive"
+        );
     }
 }

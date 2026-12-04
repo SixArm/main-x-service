@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Check and test the tree on Rust N-2 and N-1.
 #
 # N-2 is the declared MSRV in ci/msrv.txt (spec/rust-msrv-n-minus-2). N-1 is
@@ -13,20 +13,33 @@
 #
 # DB-gated suites stay skipped, as in the `test` stage. Each toolchain must
 # be installed already: rustup toolchain install <version> --profile minimal
-set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${ROOT}"
+set -eu
 
-n2="$(grep -v '^[[:space:]]*#' ci/msrv.txt | grep -v '^[[:space:]]*$' | head -1 | tr -d '[:space:]')"
-if [[ ! "${n2}" =~ ^1\.([0-9]+)$ ]]; then
-  echo "ci/msrv.txt must hold a bare 1.<minor> version, got '${n2}'" >&2
-  exit 2
-fi
-n1="1.$(( BASH_REMATCH[1] + 1 ))"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}" || exit 1
+
+n2="$(grep -v '^[[:space:]]*#' ci/msrv.txt | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '[:space:]')"
+case "${n2}" in
+  1.*)
+    minor="${n2#1.}"
+    case "${minor}" in
+      "" | *[!0-9]*)
+        echo "ci/msrv.txt must hold a bare 1.<minor> version, got '${n2}'" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  *)
+    echo "ci/msrv.txt must hold a bare 1.<minor> version, got '${n2}'" >&2
+    exit 2
+    ;;
+esac
+n1="1.$((minor + 1))"
 
 failed=0
 for toolchain in "${n2}" "${n1}"; do
-  label="N-2"; [[ "${toolchain}" == "${n1}" ]] && label="N-1"
+  label="N-2"
+  [ "${toolchain}" = "${n1}" ] && label="N-1"
   if ! rustup toolchain list | grep -q "^${toolchain}"; then
     echo "Rust ${toolchain} (${label}) is not installed:" >&2
     echo "  rustup toolchain install ${toolchain} --profile minimal" >&2
