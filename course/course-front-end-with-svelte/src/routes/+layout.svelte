@@ -122,8 +122,9 @@
             aria-controls="primary-nav"
             aria-label={t("nav.toggle")}
             onclick={() => (menuOpen = !menuOpen)}
-            ><span class="hamburger-box" aria-hidden="true"></span></button
         >
+            <span class="hamburger-box" aria-hidden="true"></span>
+        </button>
 
         <a href="/" class="brand">
             {t("brand.name")}
@@ -140,8 +141,9 @@
                                 ? "page"
                                 : null}
                             onclick={() => (menuOpen = false)}
-                            >{t(item.labelKey)}</a
                         >
+                            {t(item.labelKey)}
+                        </a>
                     </li>
                 {/each}
             </ul>
@@ -151,15 +153,15 @@
                 <!-- Sign-out posts to the root page's `signout` action
                      (BFF: revokes server-side + clears the cookie). -->
                 <form method="POST" action="/?/signout" use:enhance>
-                    <button type="submit" class="session-button"
-                        >{t("auth.signout")}</button
-                    >
+                    <button type="submit" class="session-button">
+                        {t("auth.signout")}
+                    </button>
                 </form>
             {:else}
                 <!-- Per-app magic-link login on this app's own origin. -->
-                <a class="session-button signin" href="/signin"
-                    >{t("auth.signin")}</a
-                >
+                <a class="session-button signin" href="/signin">
+                    {t("auth.signin")}
+                </a>
             {/if}
             <PickerBar
                 labels={{

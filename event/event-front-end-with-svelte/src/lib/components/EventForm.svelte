@@ -168,8 +168,9 @@
         <LabeledField label={t("form.attendanceMode")} for="mode">
             <select id="mode" bind:value={form.value.event_attendance_mode}>
                 <option value={null}>{t("detail.empty")}</option>
-                {#each ATTENDANCE_MODES as m}<option value={m}>{m}</option
-                    >{/each}
+                {#each ATTENDANCE_MODES as m}<option value={m}>
+                        {m}
+                    </option>{/each}
             </select>
         </LabeledField>
         <LabeledField
@@ -271,7 +272,9 @@
             type="button"
             class="button"
             onclick={() => form.reset()}
-            disabled={form.submitting}>{t("form.reset")}</button
+            disabled={form.submitting}
         >
+            {t("form.reset")}
+        </button>
     </div>
 </form>

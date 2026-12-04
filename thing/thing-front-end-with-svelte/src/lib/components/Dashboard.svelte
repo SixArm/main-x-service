@@ -48,9 +48,9 @@
     });
 </script>
 
-<svelte:head
-    ><title>{t("dashboard.title")} · {t("brand.name")}</title></svelte:head
->
+<svelte:head>
+    <title>{t("dashboard.title")} · {t("brand.name")}</title>
+</svelte:head>
 
 <header class="row" style="justify-content: space-between">
     <h1>{t("dashboard.title")}</h1>
@@ -75,12 +75,12 @@
             {#each recent as entry}
                 <li>
                     <code>{entry.action}</code>
-                    <a href={`/things/${entry.entity_id}`}
-                        >{entry.entity_id.slice(0, 8)}…</a
-                    >
-                    <span class="muted small"
-                        >{new Date(entry.created_at).toLocaleString()}</span
-                    >
+                    <a href={`/things/${entry.entity_id}`}>
+                        {entry.entity_id.slice(0, 8)}…
+                    </a>
+                    <span class="muted small">
+                        {new Date(entry.created_at).toLocaleString()}
+                    </span>
                 </li>
             {/each}
         </ul>

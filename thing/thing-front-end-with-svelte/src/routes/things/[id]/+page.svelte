@@ -125,9 +125,9 @@
                 {masked ? t("detail.showFull") : t("detail.showMasked")}
             </button>
             <a href={`/things/${id}/edit`} class="button">{t("detail.edit")}</a>
-            <a href={`/things/${id}/audit`} class="button"
-                >{t("detail.audit")}</a
-            >
+            <a href={`/things/${id}/audit`} class="button">
+                {t("detail.audit")}
+            </a>
             <button
                 class="button"
                 onclick={handleExportGdpr}
@@ -135,9 +135,9 @@
             >
                 {exporting ? t("detail.exportingGdpr") : t("detail.exportGdpr")}
             </button>
-            <button class="button danger" onclick={handleDelete}
-                >{t("detail.delete")}</button
-            >
+            <button class="button danger" onclick={handleDelete}>
+                {t("detail.delete")}
+            </button>
         </div>
     </header>
 
@@ -155,8 +155,10 @@
                 {#if thing.additional_type}<a
                         href={thing.additional_type}
                         target="_blank"
-                        rel="noopener">{thing.additional_type}</a
-                    >{:else}—{/if}
+                        rel="noopener"
+                    >
+                        {thing.additional_type}
+                    </a>{:else}—{/if}
             </dd>
             <dt>{t("detail.description")}</dt>
             <dd>{thing.description ?? "—"}</dd>
@@ -167,8 +169,10 @@
                 {#if thing.url}<a
                         href={thing.url}
                         target="_blank"
-                        rel="noopener">{thing.url}</a
-                    >{:else}—{/if}
+                        rel="noopener"
+                    >
+                        {thing.url}
+                    </a>{:else}—{/if}
             </dd>
             <dt>{t("detail.owner")}</dt>
             <dd>{thing.owner ?? "—"}</dd>
@@ -177,8 +181,10 @@
                 {#if thing.main_entity_of_page}<a
                         href={thing.main_entity_of_page}
                         target="_blank"
-                        rel="noopener">{thing.main_entity_of_page}</a
-                    >{:else}—{/if}
+                        rel="noopener"
+                    >
+                        {thing.main_entity_of_page}
+                    </a>{:else}—{/if}
             </dd>
         </dl>
     </section>
@@ -195,8 +201,10 @@
                                 href={identifier.url}
                                 target="_blank"
                                 rel="noopener"
-                                class="small">↗</a
-                            >{/if}
+                                class="small"
+                            >
+                                ↗
+                            </a>{/if}
                     </li>
                 {/each}
             </ul>

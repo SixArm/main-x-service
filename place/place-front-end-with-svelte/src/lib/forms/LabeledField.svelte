@@ -38,8 +38,9 @@
 <div class="field" class:has-error={Boolean(error)}>
     <label for={htmlFor}>
         <!-- Required marker is decorative; `*` is hidden from assistive tech. -->
-        {label}{#if required}<span class="required" aria-hidden="true">*</span
-            >{/if}
+        {label}{#if required}<span class="required" aria-hidden="true">
+                *
+            </span>{/if}
     </label>
     {@render children()}
     <!-- Hint and error are mutually exclusive: error wins when both exist. -->

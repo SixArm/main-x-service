@@ -46,9 +46,9 @@
                     <header>
                         <strong>{r.place.name}</strong>
                         <!-- data-quality drives the colour of the confidence pill (see <style>). -->
-                        <span class="quality" data-quality={r.confidence}
-                            >{r.confidence}</span
-                        >
+                        <span class="quality" data-quality={r.confidence}>
+                            {r.confidence}
+                        </span>
                         <!-- Scores are 0–1; render as a whole-number percentage. -->
                         <span class="score">{(r.score * 100).toFixed(0)}%</span>
                     </header>
@@ -60,16 +60,16 @@
                             · {r.place.address.address_locality}{/if}
                         <!-- Link to the candidate's detail page, showing a short id prefix. -->
                         {#if r.place.id}
-                            · <a href={`/places/${r.place.id}`}
-                                >{r.place.id.slice(0, 8)}…</a
-                            >{/if}
+                            · <a href={`/places/${r.place.id}`}>
+                                {r.place.id.slice(0, 8)}…
+                            </a>{/if}
                     </div>
                     <!-- Optional per-component breakdown, collapsed by default. -->
                     {#if r.breakdown}
                         <details>
-                            <summary class="small"
-                                >{t("matchResults.scoreBreakdown")}</summary
-                            >
+                            <summary class="small">
+                                {t("matchResults.scoreBreakdown")}
+                            </summary>
                             <ul class="breakdown small">
                                 {#if r.breakdown.name_score != null}<li>
                                         {t("matchResults.nameScore")}: {(

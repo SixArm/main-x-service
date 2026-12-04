@@ -460,9 +460,9 @@
                         <td>{item.match_score.toFixed(2)}</td>
                         <td>{item.match_quality}</td>
                         <td>
-                            <span class="badge"
-                                >{provenanceLabel(item.provenance)}</span
-                            >
+                            <span class="badge">
+                                {provenanceLabel(item.provenance)}
+                            </span>
                         </td>
                         <td>{statusLabel(item.status)}</td>
                         <td>

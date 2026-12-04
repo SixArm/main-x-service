@@ -89,9 +89,9 @@
                         {#each IDENTIFIER_TYPE_OPTIONS as t}
                             <option value={t}>{t}</option>
                         {/each}
-                        <option value="Custom"
-                            >{t("identifier.customOption")}</option
-                        >
+                        <option value="Custom">
+                            {t("identifier.customOption")}
+                        </option>
                     </select>
                 </LabeledField>
                 <!-- Extra free-text label field, only for Custom schemes. -->
@@ -129,13 +129,15 @@
             <button
                 type="button"
                 class="button danger small"
-                onclick={() => remove(idx)}>{t("identifier.remove")}</button
+                onclick={() => remove(idx)}
             >
+                {t("identifier.remove")}
+            </button>
         </div>
     {/each}
-    <button type="button" class="button" onclick={add}
-        >{t("identifier.add")}</button
-    >
+    <button type="button" class="button" onclick={add}>
+        {t("identifier.add")}
+    </button>
 </section>
 
 <style>

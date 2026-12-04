@@ -127,9 +127,9 @@
         />
     </LabeledField>
     <div class="row">
-        <button type="button" class="button" onclick={loadPreview}
-            >{t("merge.loadPreview")}</button
-        >
+        <button type="button" class="button" onclick={loadPreview}>
+            {t("merge.loadPreview")}
+        </button>
         <button
             type="button"
             class="button primary"

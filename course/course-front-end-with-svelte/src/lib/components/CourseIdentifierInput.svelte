@@ -82,9 +82,9 @@
                         {#each IDENTIFIER_TYPE_OPTIONS as opt}
                             <option value={opt}>{opt}</option>
                         {/each}
-                        <option value="Custom"
-                            >{t("identifier.customOption")}</option
-                        >
+                        <option value="Custom">
+                            {t("identifier.customOption")}
+                        </option>
                     </select>
                 </LabeledField>
                 {#if isCustom(identifier.property_id)}
@@ -121,13 +121,15 @@
             <button
                 type="button"
                 class="button danger small"
-                onclick={() => remove(idx)}>{t("identifier.remove")}</button
+                onclick={() => remove(idx)}
             >
+                {t("identifier.remove")}
+            </button>
         </div>
     {/each}
-    <button type="button" class="button" onclick={add}
-        >{t("identifier.add")}</button
-    >
+    <button type="button" class="button" onclick={add}>
+        {t("identifier.add")}
+    </button>
 </section>
 
 <style>

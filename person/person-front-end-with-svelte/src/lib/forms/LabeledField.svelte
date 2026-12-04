@@ -35,8 +35,9 @@
 
 <div class="field" class:has-error={Boolean(error)}>
     <label for={htmlFor}>
-        {label}{#if required}<span class="required" aria-hidden="true">*</span
-            >{/if}
+        {label}{#if required}<span class="required" aria-hidden="true">
+                *
+            </span>{/if}
     </label>
     {@render children()}
     {#if hint && !error}<small class="hint">{hint}</small>{/if}

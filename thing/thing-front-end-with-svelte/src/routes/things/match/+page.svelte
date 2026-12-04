@@ -75,9 +75,9 @@
 <section class="surface stack">
     <form onsubmit={runMatch} class="stack">
         <FieldRow>
-            <LabeledField label={t("match.name")} for="m-name" required
-                ><input id="m-name" bind:value={name} required /></LabeledField
-            >
+            <LabeledField label={t("match.name")} for="m-name" required>
+                <input id="m-name" bind:value={name} required />
+            </LabeledField>
             <LabeledField
                 label={t("match.threshold")}
                 for="m-threshold"

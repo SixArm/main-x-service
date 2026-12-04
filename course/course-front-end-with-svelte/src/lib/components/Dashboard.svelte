@@ -78,12 +78,12 @@
             {#each recent as entry}
                 <li>
                     <code>{entry.action}</code>
-                    <a href={`/courses/${entry.entity_id}`}
-                        >{entry.entity_id.slice(0, 8)}…</a
-                    >
-                    <span class="muted small"
-                        >{new Date(entry.created_at).toLocaleString()}</span
-                    >
+                    <a href={`/courses/${entry.entity_id}`}>
+                        {entry.entity_id.slice(0, 8)}…
+                    </a>
+                    <span class="muted small">
+                        {new Date(entry.created_at).toLocaleString()}
+                    </span>
                 </li>
             {/each}
         </ul>

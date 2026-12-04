@@ -102,14 +102,14 @@
         onsearch={runSearch}
     />
     <div class="row small">
-        <label
-            ><input type="checkbox" bind:checked={fuzzy} />
-            {t("persons.fuzzy")}</label
-        >
-        <label
-            ><input type="checkbox" bind:checked={phonetic} />
-            {t("persons.phonetic")}</label
-        >
+        <label>
+            <input type="checkbox" bind:checked={fuzzy} />
+            {t("persons.fuzzy")}
+        </label>
+        <label>
+            <input type="checkbox" bind:checked={phonetic} />
+            {t("persons.phonetic")}
+        </label>
         <span class="muted" style="margin-left: auto">
             {loading
                 ? t("persons.loading")

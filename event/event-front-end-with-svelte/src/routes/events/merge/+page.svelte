@@ -136,9 +136,9 @@
         />
     </LabeledField>
     <div class="row">
-        <button type="button" class="button" onclick={loadPreview}
-            >{t("merge.loadPreview")}</button
-        >
+        <button type="button" class="button" onclick={loadPreview}>
+            {t("merge.loadPreview")}
+        </button>
         <button
             type="button"
             class="button primary"
@@ -167,8 +167,9 @@
     <section class="surface stack">
         <h2>{t("merge.completedTitle")}</h2>
         <p>
-            {completedParts().before}<code>{result.merge_record.id}</code
-            >{completedParts().after.replace(
+            {completedParts().before}<code>
+                {result.merge_record.id}
+            </code>{completedParts().after.replace(
                 "{at}",
                 new Date(result.merge_record.merged_at).toLocaleString(),
             )}

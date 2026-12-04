@@ -127,9 +127,9 @@
                 {masked ? t("detail.showFull") : t("detail.showMasked")}
             </button>
             <a href={`/events/${id}/edit`} class="button">{t("detail.edit")}</a>
-            <a href={`/events/${id}/audit`} class="button"
-                >{t("detail.audit")}</a
-            >
+            <a href={`/events/${id}/audit`} class="button">
+                {t("detail.audit")}
+            </a>
             <button
                 class="button"
                 onclick={handleExportGdpr}
@@ -137,9 +137,9 @@
             >
                 {exporting ? t("detail.exportingGdpr") : t("detail.exportGdpr")}
             </button>
-            <button class="button danger" onclick={handleDelete}
-                >{t("detail.delete")}</button
-            >
+            <button class="button danger" onclick={handleDelete}>
+                {t("detail.delete")}
+            </button>
         </div>
     </header>
 
@@ -227,9 +227,9 @@
                     <li>
                         {o.name ?? t("detail.ticket")}: {o.price}
                         {o.price_currency}
-                        <span class="muted small"
-                            >({o.availability ?? t("detail.empty")})</span
-                        >
+                        <span class="muted small">
+                            ({o.availability ?? t("detail.empty")})
+                        </span>
                     </li>
                 {/each}
             </ul>
