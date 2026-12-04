@@ -16,6 +16,7 @@
 //! see the module test suite for end-to-end usage.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use tantivy::{
     collector::TopDocs,
     doc,
@@ -36,10 +37,15 @@ pub use index::{IndexStats, PersonIndex, PersonIndexSchema};
 /// Full-text search engine over indexed [`Person`] records.
 ///
 /// Owns a [`PersonIndex`] and exposes index/search/delete operations.
-/// All search methods return person IDs as strings.
+/// All search methods return person IDs as strings. Writes are serialized by
+/// `write_lock` because Tantivy allows only one active `IndexWriter` per
+/// index directory at a time, allowing inline handlers and the background
+/// catch-up synchronizer to share the same `SearchEngine` safely.
 pub struct SearchEngine {
     /// The underlying Tantivy index wrapper.
     index: PersonIndex,
+    /// Mutex serializing writer acquisition across concurrent tasks.
+    write_lock: Mutex<()>,
 }
 
 impl SearchEngine {
@@ -50,30 +56,19 @@ impl SearchEngine {
     /// Returns [`crate::Error::Search`] if the index cannot be opened or created at `index_path`.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
         let index = PersonIndex::create_or_open(index_path)?;
-        Ok(Self { index })
+        Ok(Self {
+            index,
+            write_lock: Mutex::new(()),
+        })
     }
 
-    /// Index a single person, committing and reloading so the new
-    /// document is immediately searchable.
-    ///
-    /// Flattens the structured [`Person`] into the flat Tantivy document
-    /// shape declared by [`PersonIndexSchema`]: name parts are
-    /// space-joined into tokenizable text, the first address supplies the
-    /// geographic fields, and each identifier becomes a `type:value`
-    /// token. Commits the single document and reloads the reader so the
-    /// write is visible to a search issued on the next line.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::Search`] if the writer cannot be created,
-    /// the document cannot be added, the commit fails, or the reader
-    /// reload fails.
-    pub fn index_person(&self, person: &Person) -> Result<()> {
-        // 50 MiB write buffer for a single-document write; small but
-        // far larger than one document needs.
-        let mut writer = self.index.writer(50)?;
-        let schema = self.index.schema();
+    fn lock_writer(&self) -> Result<MutexGuard<'_, ()>> {
+        self.write_lock
+            .lock()
+            .map_err(|_| crate::Error::Search("Search writer lock poisoned".to_string()))
+    }
 
+    fn build_document(schema: &PersonIndexSchema, person: &Person) -> tantivy::TantivyDocument {
         // Build full name ("Given Family") for the tokenized full_name field.
         let full_name = person.full_name();
 
@@ -101,8 +96,7 @@ impl SearchEngine {
             (String::new(), String::new(), String::new())
         };
 
-        // Create document
-        let doc = doc!(
+        doc!(
             schema.id => person.id.to_string(),
             schema.family_name => person.name.family.clone(),
             schema.given_names => given_names,
@@ -114,8 +108,36 @@ impl SearchEngine {
             schema.state => state,
             schema.identifiers => identifiers_str,
             schema.active => if person.active { "true" } else { "false" },
-        );
+        )
+    }
 
+    /// Upsert a single person, committing and reloading so the new
+    /// document is immediately searchable and replaces any prior version.
+    ///
+    /// Flattens the structured [`Person`] into the flat Tantivy document
+    /// shape declared by [`PersonIndexSchema`]: name parts are
+    /// space-joined into tokenizable text, the first address supplies the
+    /// geographic fields, and each identifier becomes a `type:value`
+    /// token. Deletes any existing document with the same `id`, adds the
+    /// fresh document, commits, and reloads the reader so the write is
+    /// visible to a search issued on the next line.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Search`] if the writer cannot be locked or
+    /// created, the document cannot be added, the commit fails, or the
+    /// reader reload fails.
+    pub fn index_person(&self, person: &Person) -> Result<()> {
+        let _guard = self.lock_writer()?;
+        // 50 MiB write buffer for a single-document write; small but
+        // far larger than one document needs.
+        let mut writer = self.index.writer(50)?;
+        let schema = self.index.schema();
+
+        let term = Term::from_field_text(schema.id, &person.id.to_string());
+        writer.delete_term(term);
+
+        let doc = Self::build_document(schema, person);
         writer
             .add_document(doc)
             .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
@@ -133,50 +155,62 @@ impl SearchEngine {
         Ok(())
     }
 
-    /// Index many persons in one writer batch (single commit), then
+    /// Upsert many persons in one writer batch (single commit), then
     /// reload the reader.
     ///
     /// # Errors
     ///
-    /// Returns [`crate::Error::Search`] if the writer cannot be created, a document fails to index, or the commit/reload fails.
+    /// Returns [`crate::Error::Search`] if the writer cannot be locked or
+    /// created, a document fails to index, or the commit/reload fails.
     pub fn index_persons(&self, persons: &[Person]) -> Result<()> {
+        if persons.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock_writer()?;
         let mut writer = self.index.writer(100)?;
         let schema = self.index.schema();
 
         for person in persons {
-            let full_name = person.full_name();
-            let given_names = person.name.given.join(" ");
-            let identifiers: Vec<String> = person
-                .identifiers
-                .iter()
-                .map(|id| format!("{}:{}", id.identifier_type, id.value))
-                .collect();
-            let identifiers_str = identifiers.join(" ");
+            let term = Term::from_field_text(schema.id, &person.id.to_string());
+            writer.delete_term(term);
+            let doc = Self::build_document(schema, person);
+            writer
+                .add_document(doc)
+                .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
+        }
 
-            let (postal_code, city, state) = if let Some(addr) = person.addresses.first() {
-                (
-                    addr.postal_code.clone().unwrap_or_default(),
-                    addr.city.clone().unwrap_or_default(),
-                    addr.state.clone().unwrap_or_default(),
-                )
-            } else {
-                (String::new(), String::new(), String::new())
-            };
+        writer
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("Failed to commit: {e}")))?;
 
-            let doc = doc!(
-                schema.id => person.id.to_string(),
-                schema.family_name => person.name.family.clone(),
-                schema.given_names => given_names,
-                schema.full_name => full_name,
-                schema.birth_date => person.birth_date.map_or_default(|d| d.to_string()),
-                schema.gender => format!("{:?}", person.gender).to_lowercase(),
-                schema.postal_code => postal_code,
-                schema.city => city,
-                schema.state => state,
-                schema.identifiers => identifiers_str,
-                schema.active => if person.active { "true" } else { "false" },
-            );
+        self.index.reload()?;
+        Ok(())
+    }
 
+    /// Atomically apply a batch of upserts and deletions in one writer
+    /// commit, then reload the reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Search`] if the writer cannot be locked or
+    /// created, adding a document fails, or committing/reloading fails.
+    pub fn apply_changes(&self, upserts: &[Person], deletes: &[String]) -> Result<()> {
+        if upserts.is_empty() && deletes.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock_writer()?;
+        let mut writer = self.index.writer(50)?;
+        let schema = self.index.schema();
+
+        for person_id in deletes {
+            let term = Term::from_field_text(schema.id, person_id);
+            writer.delete_term(term);
+        }
+
+        for person in upserts {
+            let term = Term::from_field_text(schema.id, &person.id.to_string());
+            writer.delete_term(term);
+            let doc = Self::build_document(schema, person);
             writer
                 .add_document(doc)
                 .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
@@ -399,6 +433,7 @@ impl SearchEngine {
     ///
     /// Returns [`crate::Error::Search`] if the writer cannot be created or the delete commit/reload fails.
     pub fn delete_person(&self, person_id: &str) -> Result<()> {
+        let _guard = self.lock_writer()?;
         let mut writer = self.index.writer(50)?;
         let schema = self.index.schema();
 
@@ -426,8 +461,9 @@ impl SearchEngine {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::Error::Search`] if segment merging fails.
+    /// Returns [`crate::Error::Search`] if the writer cannot be locked or segment merging fails.
     pub fn optimize(&self) -> Result<()> {
+        let _guard = self.lock_writer()?;
         self.index.optimize()
     }
 
@@ -571,5 +607,49 @@ mod tests {
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0], person.id.to_string());
+    }
+
+    /// Re-indexing the same person UUID replaces the stale document rather than duplicating it.
+    #[test]
+    fn test_update_person_replaces_stale_document() {
+        let temp_dir = TempDir::new().unwrap();
+        let engine = SearchEngine::new(temp_dir.path()).unwrap();
+
+        let mut person = create_test_person("Smith", "John", None);
+        engine.index_person(&person).unwrap();
+        assert_eq!(engine.search("Smith", 10).unwrap().len(), 1);
+
+        person.name.family = "Jones".to_string();
+        engine.index_person(&person).unwrap();
+
+        assert!(engine.search("Smith", 10).unwrap().is_empty());
+        assert_eq!(
+            engine.search("Jones", 10).unwrap(),
+            vec![person.id.to_string()]
+        );
+        assert_eq!(engine.stats().unwrap().num_docs, 1);
+    }
+
+    /// Mixed batch upserts and deletes commit atomically in a single writer pass.
+    #[test]
+    fn test_apply_changes_upserts_and_deletes_atomically() {
+        let temp_dir = TempDir::new().unwrap();
+        let engine = SearchEngine::new(temp_dir.path()).unwrap();
+
+        let mut p1 = create_test_person("Alpha", "One", None);
+        let p2 = create_test_person("Beta", "Two", None);
+        engine.index_persons(&[p1.clone(), p2.clone()]).unwrap();
+
+        p1.name.family = "Gamma".to_string();
+        let p3 = create_test_person("Delta", "Three", None);
+        engine
+            .apply_changes(&[p1.clone(), p3.clone()], &[p2.id.to_string()])
+            .unwrap();
+
+        assert!(engine.search("Alpha", 10).unwrap().is_empty());
+        assert!(engine.search("Beta", 10).unwrap().is_empty());
+        assert_eq!(engine.search("Gamma", 10).unwrap(), vec![p1.id.to_string()]);
+        assert_eq!(engine.search("Delta", 10).unwrap(), vec![p3.id.to_string()]);
+        assert_eq!(engine.stats().unwrap().num_docs, 2);
     }
 }

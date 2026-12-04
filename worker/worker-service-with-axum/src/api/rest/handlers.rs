@@ -15,7 +15,9 @@
 
 use crate::api::{ApiProblem, ok};
 use axa::client::ClientAddr;
+use axa::cursor_pagination::{CursorLimits, CursorPage, PageError};
 use axa::extract::{Json, Path, Query};
+use axum::extract::OriginalUri;
 use axum::response::Response;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
 use chrono::Datelike;
@@ -23,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use authentication_verifier::Action;
+use authentication_verifier::{Action, MaskPlan};
 
 use super::auth::{
     AuthUser, MaybeAuthUser, audit_context_of, authorize_record, read_visibility,
@@ -196,43 +198,69 @@ pub async fn create_worker(
     }
 }
 
+/// Default page size for `GET /api/workers`.
+pub const LIST_DEFAULT_LIMIT: u64 = 10;
+/// Default page size for `GET /api/workers/search`.
+pub const SEARCH_DEFAULT_LIMIT: u64 = 10;
+/// Default page size for `GET /api/workers/review-queue`.
+pub const REVIEW_QUEUE_DEFAULT_LIMIT: u64 = 100;
+/// Maximum page size allowed on any cursor-paged collection endpoint.
+pub const MAX_LIMIT: u64 = 500;
+
+const fn limits(default_limit: u64, max_limit: u64) -> CursorLimits {
+    CursorLimits {
+        default_limit,
+        max_limit,
+    }
+}
+
+fn page_of(uri: &axum::http::Uri, page_limits: CursorLimits) -> Result<CursorPage, PageError> {
+    CursorPage::new(crate::cursor_key::key(), page_limits, uri)
+}
+
+fn invalid_page(error: &PageError) -> Response {
+    ApiProblem::new("invalid_page", error.to_string()).respond(error.status())
+}
+
+fn with_next(page: &CursorPage, more: bool, mut response: Response) -> Response {
+    if more && let Some(link) = page.next_link() {
+        response
+            .headers_mut()
+            .insert(axum::http::header::LINK, link);
+    }
+    response
+}
+
 /// Query parameters for `GET /api/workers` (the plain collection list).
 #[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
 pub struct ListQuery {
-    /// Maximum number of results (default: 10, max: 100)
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-
-    /// Offset for pagination (default: 0)
+    /// Page size (default: 10, max: 500; anything else is a `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for the `OpenAPI` document.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: usize,
+    pub limit: Option<String>,
+
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 
     /// Mask sensitive data in response
     #[serde(default)]
     pub mask_sensitive: bool,
 }
 
-/// The maximum accepted pagination `offset` for [`list_workers`] — an
-/// unbounded offset would force the database to materialise and discard
-/// arbitrarily many rows (SEC-G7, `agents/share/security.md` invariant 3).
-/// `search_workers` predates this hardening pass and does not yet share
-/// the bound; not touched here since fixing that is a separate change.
-const MAX_LIST_OFFSET: usize = 10_000;
-
 /// Body of a successful `GET /api/workers` response.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ListResponse {
     /// The workers on this page (masked if `mask_sensitive` was set).
     pub workers: Vec<Worker>,
-    /// Count of workers in this page (not the global total).
+    /// Count of workers in this page (not the global total — whether more
+    /// follow is answered by the `Link: rel="next"` header).
     pub total: usize,
-    /// Offset applied for pagination.
-    pub offset: usize,
-    /// Page size applied (capped at 100).
-    pub limit: usize,
 }
 
-/// List every active worker, database-backed and paginated.
+/// List every active worker, database-backed and paginated by signed cursor.
 ///
 /// This is the genuine "enumerate the collection" endpoint — deliberately
 /// **not** built on the Tantivy search index the way `/workers/search` is.
@@ -241,9 +269,9 @@ pub struct ListResponse {
 /// database reset, …), so `list_workers` instead pages the repository
 /// directly ([`crate::db::repositories::WorkerRepository::list_active`],
 /// ordered by `id` for stable pagination) — its answer is only ever as
-/// stale as the database itself. Mirrors person-service's identical
-/// `list_persons` (see that crate's `CHANGELOG.md` for the investigation
-/// that motivated it) and worker's own `search_workers` for masking.
+/// stale as the database itself. Returns `200` with a `Link: rel="next"`
+/// header while more rows follow (`agents/share/restful.md`), and SEC-G3
+/// per-record masking/concealment applies to every returned row.
 #[utoipa::path(
     get,
     path = "/api/workers",
@@ -251,25 +279,21 @@ pub struct ListResponse {
     params(ListQuery),
     responses(
         (status = 200, description = "Page of active workers", body = ListResponse),
-        (status = 400, description = "Offset too large"),
+        (status = 422, description = "Invalid limit or cursor"),
         (status = 500, description = "Internal server error")
     )
 )]
 pub async fn list_workers(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<ListQuery>,
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
-    let limit = params.limit.min(100);
-
-    if params.offset > MAX_LIST_OFFSET {
-        let error = ApiProblem::new(
-            "offset_too_large",
-            format!("offset must not exceed {MAX_LIST_OFFSET}; narrow the query instead"),
-        );
-        return error.respond(StatusCode::BAD_REQUEST);
-    }
+    let page = match page_of(&uri, limits(LIST_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
 
     // A list is a collection read, same disclosure posture as search
     // (recorded against the nil id — it discloses many records, not one).
@@ -287,14 +311,15 @@ pub async fn list_workers(
         return audit_unavailable();
     }
 
-    let limit_u64 = u64::try_from(limit).unwrap_or(100);
-    let offset_u64 = u64::try_from(params.offset).unwrap_or(u64::MAX);
     match state
         .worker_repository
-        .list_active(limit_u64, offset_u64)
+        .list_active(page.limit().saturating_add(1), page.offset())
         .await
     {
         Ok(rows) => {
+            // Decide `more_follow` before record-level visibility concealment
+            // so a hidden row never prematurely terminates the cursor walk.
+            let (rows, more_follow) = page.split(rows);
             // SEC-G3: each row through the caller's read visibility, as
             // `GET /api/workers/{id}` decides it.
             let workers: Vec<Worker> = rows
@@ -310,10 +335,8 @@ pub async fn list_workers(
             let response = ListResponse {
                 total: workers.len(),
                 workers,
-                offset: params.offset,
-                limit,
             };
-            ok(StatusCode::OK, response)
+            with_next(&page, more_follow, ok(StatusCode::OK, response))
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to list workers: {e}"));
@@ -366,11 +389,8 @@ pub async fn get_worker(
                     {
                         return audit_unavailable();
                     }
-                    let body = if obligations.iter().any(|o| o == "mask") {
-                        crate::privacy::mask_worker(&worker)
-                    } else {
-                        worker
-                    };
+                    let body =
+                        crate::privacy::mask_worker_with_obligations(&worker, &obligations, false);
                     ok(StatusCode::OK, body)
                 }
                 Err((status, reason)) => ApiProblem::new("forbidden", reason).respond(status),
@@ -542,19 +562,22 @@ pub async fn delete_worker(
     }
 }
 
-/// Query parameters for `/workers/search` (full-text + pagination + masking).
+/// Query parameters for `/workers/search` (full-text + cursor pagination + masking).
 #[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
 pub struct SearchQuery {
     /// Search query string
     pub q: String,
 
-    /// Maximum number of results (default: 10, max: 100)
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-
-    /// Offset for pagination (default: 0)
+    /// Page size (default: 10, max: 500; anything else is a `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: usize,
+    pub limit: Option<String>,
+
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 
     /// Use fuzzy search
     #[serde(default)]
@@ -569,13 +592,7 @@ pub struct SearchQuery {
     pub mask_sensitive: bool,
 }
 
-/// Serde default for [`SearchQuery::limit`] when the client omits it.
-fn default_limit() -> usize {
-    10
-}
-
-/// Body of a successful `/workers/search` response: the page of hits plus the
-/// echoed-back pagination parameters.
+/// Body of a successful `/workers/search` response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SearchResponse {
     /// The workers on this page (already masked if `mask_sensitive` was set).
@@ -584,18 +601,9 @@ pub struct SearchResponse {
     pub total: usize,
     /// The query string that was searched, echoed back.
     pub query: String,
-    /// The pagination offset that was applied.
-    pub offset: usize,
-    /// The effective page size (capped at 100).
-    pub limit: usize,
 }
 
-/// Full-text worker search with pagination and optional masking.
-///
-/// Caps `limit` at 100, asks the search engine for `offset + limit` ids
-/// (fuzzy or exact per the query), then skips/takes for the requested page
-/// and hydrates each id from the repository, optionally masking sensitive
-/// fields. Ids present in the index but missing from the DB are skipped.
+/// Full-text worker search with signed cursor pagination and optional masking.
 #[utoipa::path(
     get,
     path = "/api/workers/search",
@@ -603,17 +611,21 @@ pub struct SearchResponse {
     params(SearchQuery),
     responses(
         (status = 200, description = "Search results", body = SearchResponse),
+        (status = 422, description = "Invalid limit or cursor"),
         (status = 500, description = "Search error")
     )
 )]
 pub async fn search_workers(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<SearchQuery>,
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
-    // Cap the page size so a client cannot request an unbounded result set.
-    let limit = params.limit.min(100);
+    let page = match page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
 
     // A search is a collection read: recorded against the nil id, because
     // it disclosed many records rather than one, and attributing it to any
@@ -632,9 +644,9 @@ pub async fn search_workers(
         return audit_unavailable();
     }
 
-    // Ask the index for `offset + limit` ids: the engine returns ranked ids
-    // from the top, and we apply the offset ourselves below by skip/take.
-    let total_needed = params.offset + limit;
+    let page_offset = usize::try_from(page.offset()).unwrap_or(usize::MAX);
+    let page_limit = usize::try_from(page.limit()).unwrap_or(usize::MAX);
+    let total_needed = page_offset.saturating_add(page_limit).saturating_add(1);
     let worker_ids = if params.fuzzy {
         state.search_engine.fuzzy_search(&params.q, total_needed)
     } else {
@@ -643,12 +655,16 @@ pub async fn search_workers(
 
     match worker_ids {
         Ok(ids) => {
-            // Slice out the requested page from the ranked id list.
-            let paginated_ids: Vec<_> = ids.into_iter().skip(params.offset).take(limit).collect();
+            // Decide `more_follow` from the index hits before hydration/ABAC
+            // so a deleted or hidden hit does not end the cursor walk early.
+            let window: Vec<_> = ids
+                .into_iter()
+                .skip(page_offset)
+                .take(page_limit.saturating_add(1))
+                .collect();
+            let (paginated_ids, more_follow) = page.split(window);
 
             // Hydrate each id from the repository (the index holds only ids).
-            // Ids present in the index but missing from the DB are skipped
-            // (logged), so a stale index entry never breaks the page.
             let mut workers = Vec::new();
             for worker_id_str in paginated_ids {
                 let worker_id = match Uuid::parse_str(&worker_id_str) {
@@ -687,10 +703,8 @@ pub async fn search_workers(
                 total: workers.len(),
                 workers,
                 query: params.q,
-                offset: params.offset,
-                limit,
             };
-            ok(StatusCode::OK, response)
+            with_next(&page, more_follow, ok(StatusCode::OK, response))
         }
         Err(e) => {
             let error = ApiProblem::new("search_error", format!("Search failed: {e}"));
@@ -723,7 +737,7 @@ pub(crate) fn search_result_disposition(
     match visibility {
         None => ResultDisposition::Omit,
         Some(obligations) => {
-            if mask_sensitive || obligations.iter().any(|o| o == "mask") {
+            if mask_sensitive || !MaskPlan::from_obligations(obligations).is_empty() {
                 ResultDisposition::Masked
             } else {
                 ResultDisposition::Full
@@ -740,7 +754,11 @@ pub(crate) fn shown(
 ) -> Option<Worker> {
     match search_result_disposition(visibility, mask_sensitive) {
         ResultDisposition::Omit => None,
-        ResultDisposition::Masked => Some(crate::privacy::mask_worker(worker)),
+        ResultDisposition::Masked => Some(crate::privacy::mask_worker_with_obligations(
+            worker,
+            visibility.unwrap_or(&[]),
+            mask_sensitive,
+        )),
         ResultDisposition::Full => Some(worker.clone()),
     }
 }
@@ -749,34 +767,34 @@ pub(crate) fn shown(
 /// `match`, `check-duplicates` or create-time `409` answer. A record the
 /// policy denies is dropped **before** it is scored, so it never reaches a
 /// match list, a count, or the decision to answer `409`. Returns the
-/// readable candidates and the ids of those to show masked.
+/// readable candidates and the per-id [`MaskPlan`] for masked candidates.
 pub(crate) fn readable_candidates(
     candidates: Vec<Worker>,
     visibility_of: impl Fn(&Worker) -> Option<Vec<String>>,
-) -> (Vec<Worker>, std::collections::HashSet<Uuid>) {
+) -> (Vec<Worker>, std::collections::HashMap<Uuid, MaskPlan>) {
     let mut kept = Vec::with_capacity(candidates.len());
-    let mut masked = std::collections::HashSet::new();
+    let mut masked = std::collections::HashMap::new();
     for worker in candidates {
-        match search_result_disposition(visibility_of(&worker).as_deref(), false) {
-            ResultDisposition::Omit => {}
-            ResultDisposition::Masked => {
-                masked.insert(worker.id);
-                kept.push(worker);
-            }
-            ResultDisposition::Full => kept.push(worker),
+        let Some(obligations) = visibility_of(&worker) else {
+            continue;
+        };
+        let plan = MaskPlan::from_obligations(&obligations);
+        if !plan.is_empty() {
+            masked.insert(worker.id, plan);
         }
+        kept.push(worker);
     }
     (kept, masked)
 }
 
-/// One scored candidate as the caller may see it: masked, with only the
-/// evidence aggregate, when `masked` holds its id (SEC-G3).
+/// One scored candidate as the caller may see it: masked according to its
+/// [`MaskPlan`], with only the evidence aggregate, when `masked` holds its id (SEC-G3).
 fn candidate_view(
     mut response: MatchResponse,
-    masked: &std::collections::HashSet<Uuid>,
+    masked: &std::collections::HashMap<Uuid, MaskPlan>,
 ) -> MatchResponse {
-    if masked.contains(&response.worker.id) {
-        response.worker = crate::privacy::mask_worker(&response.worker);
+    if let Some(plan) = masked.get(&response.worker.id) {
+        response.worker = crate::privacy::mask_worker_with_plan(&response.worker, plan);
         response.evidence = response.evidence.aggregate_only();
     }
     response
@@ -1507,29 +1525,41 @@ fn review_row_to_item(
     }
 }
 
-/// Query parameters for the review-queue list endpoint.
-#[derive(Debug, serde::Deserialize)]
+/// Query parameters for the review-queue list endpoint. The page,
+/// `limit` and `cursor`, is read from the URI by [`CursorPage::new`].
+#[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 pub struct ReviewQueueListQuery {
     /// Optional status-token filter (`pending` / `confirmed` /
     /// `rejected` / `automerged`).
     pub status: Option<String>,
-    /// Maximum items to return (default 100, capped at 500).
-    pub limit: Option<u64>,
+    /// Maximum items per page (default 100, max 500; anything else is `422`).
+    /// Read from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
+    #[serde(default)]
+    pub limit: Option<String>,
+    /// Signed cursor from a previous page's `Link: rel="next"` header.
+    /// Read from the URI by [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
-/// List the stored deduplication review queue (newest first).
+/// List the stored deduplication review queue (newest first), one signed
+/// cursor page at a time with a `Link: rel="next"` header while more rows
+/// follow.
 #[utoipa::path(
     get,
     path = "/api/workers/review-queue",
     tag = "deduplication",
+    params(ReviewQueueListQuery),
     responses(
         (status = 200, description = "Stored review-queue items", body = crate::models::ReviewQueueListResponse),
-        (status = 422, description = "Unknown status token"),
+        (status = 422, description = "Unknown status token, invalid limit, or bad cursor"),
         (status = 500, description = "Internal server error")
     )
 )]
 pub async fn get_review_queue(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(query): Query<ReviewQueueListQuery>,
 ) -> axum::response::Response {
     if let Some(status) = query.status.as_deref()
@@ -1542,22 +1572,32 @@ pub async fn get_review_queue(
         .respond(StatusCode::UNPROCESSABLE_ENTITY)
         .into_response();
     }
+    let page = match page_of(&uri, limits(REVIEW_QUEUE_DEFAULT_LIMIT, MAX_LIMIT)) {
+        Ok(page) => page,
+        Err(refused) => return invalid_page(&refused),
+    };
     match crate::db::review_queue::list(
         &state.db,
         query.status.as_deref(),
-        query.limit.unwrap_or(100),
+        page.offset(),
+        page.limit().saturating_add(1),
     )
     .await
     {
         Ok(rows) => {
+            let (rows, more_follow) = page.split(rows);
             let items: Vec<crate::models::ReviewQueueItem> =
                 rows.iter().map(review_row_to_item).collect();
             let total = items.len();
-            ok(
-                StatusCode::OK,
-                crate::models::ReviewQueueListResponse { items, total },
+            with_next(
+                &page,
+                more_follow,
+                ok(
+                    StatusCode::OK,
+                    crate::models::ReviewQueueListResponse { items, total },
+                )
+                .into_response(),
             )
-            .into_response()
         }
         Err(e) => ApiProblem::new(
             "database_error",
@@ -2352,6 +2392,11 @@ pub struct ComplianceIdentification {
     /// basis (Art. 6) and special-category condition (Art. 9), each
     /// `undeclared` until the deployment sets it.
     pub data_protection: crate::compliance::DataProtection,
+    /// Column-level AEAD encryption posture for special-category assessment
+    /// fields (`NW-5`).
+    pub data_encryption: crate::compliance::data_encryption::EncryptionPosture,
+    /// Controller-configured automated record and audit retention windows (`NW-13`).
+    pub retention: crate::compliance::retention::RetentionPosture,
     /// What this service does **not** claim, stated so an assessment does
     /// not have to infer it from silence.
     pub not_claimed: Vec<&'static str>,
@@ -2367,6 +2412,8 @@ impl ComplianceIdentification {
             build,
             reproducible_release: build.is_reproducible_release(),
             data_protection: crate::compliance::DataProtection::get().clone(),
+            data_encryption: crate::compliance::data_encryption::posture(),
+            retention: crate::compliance::retention::posture(),
             not_claimed: vec![
                 "Enforcement of a cross-border block: the residency declaration \
                  records an export leaving the region as a transfer, it does not \
@@ -2454,6 +2501,7 @@ mod sec_g3_tests {
     #[test]
     fn search_result_disposition_conceals_masks_and_keeps_client_param() {
         let mask = ["mask".to_string()];
+        let field_mask = ["mask:identifiers".to_string()];
         assert_eq!(
             search_result_disposition(None, false),
             ResultDisposition::Omit
@@ -2474,28 +2522,46 @@ mod sec_g3_tests {
             search_result_disposition(Some(&mask), false),
             ResultDisposition::Masked
         );
+        assert_eq!(
+            search_result_disposition(Some(&field_mask), false),
+            ResultDisposition::Masked
+        );
     }
 
     #[test]
     fn readable_candidates_drops_denied_and_marks_masked() {
-        let (denied, masked, full) = (worker("Denied"), worker("Masked"), worker("Full"));
-        let (denied_id, masked_id, full_id) = (denied.id, masked.id, full.id);
-        let (kept, masked_ids) = readable_candidates(vec![denied, masked, full], |w| {
-            match w.name.family.as_str() {
-                "Denied" => None,
-                "Masked" => Some(vec!["mask".to_string()]),
-                _ => Some(vec![]),
-            }
-        });
+        let (denied, masked, field_masked, full) = (
+            worker("Denied"),
+            worker("Masked"),
+            worker("FieldMasked"),
+            worker("Full"),
+        );
+        let (denied_id, masked_id, field_masked_id, full_id) =
+            (denied.id, masked.id, field_masked.id, full.id);
+        let (kept, masked_plans) =
+            readable_candidates(vec![denied, masked, field_masked, full], |w| {
+                match w.name.family.as_str() {
+                    "Denied" => None,
+                    "Masked" => Some(vec!["mask".to_string()]),
+                    "FieldMasked" => Some(vec!["mask:identifiers".to_string()]),
+                    _ => Some(vec![]),
+                }
+            });
         let kept_ids: Vec<Uuid> = kept.iter().map(|w| w.id).collect();
-        assert_eq!(kept_ids, vec![masked_id, full_id]);
+        assert_eq!(kept_ids, vec![masked_id, field_masked_id, full_id]);
         assert!(!kept_ids.contains(&denied_id));
-        assert!(masked_ids.contains(&masked_id) && !masked_ids.contains(&full_id));
+        assert!(masked_plans.get(&masked_id).is_some_and(|p| p.mask_all));
+        assert!(
+            masked_plans
+                .get(&field_masked_id)
+                .is_some_and(|p| !p.mask_all && p.masks_group("identifiers"))
+        );
+        assert!(!masked_plans.contains_key(&full_id));
 
-        let (kept, masked_ids) =
+        let (kept, masked_plans) =
             readable_candidates(vec![worker("A"), worker("B")], |_| Some(vec![]));
         assert_eq!(kept.len(), 2);
-        assert!(masked_ids.is_empty());
+        assert!(masked_plans.is_empty());
     }
 }
 
@@ -2608,5 +2674,73 @@ mod transfer_tests {
         let (merged, transferred) = transfer_worker_data(&main, &dup);
         assert_eq!(merged.tax_id.as_deref(), Some("TAX-1"));
         assert!(!transferred.contains_key("tax_id"));
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::{
+        CursorLimits, CursorPage, LIST_DEFAULT_LIMIT, MAX_LIMIT, PageError,
+        REVIEW_QUEUE_DEFAULT_LIMIT, SEARCH_DEFAULT_LIMIT, StatusCode, invalid_page, limits,
+        page_of, with_next,
+    };
+
+    fn parse_page(query: &str, page_limits: CursorLimits) -> Result<CursorPage, PageError> {
+        let uri = format!("/api/workers{query}").parse().unwrap();
+        page_of(&uri, page_limits)
+    }
+
+    #[test]
+    fn a_page_takes_its_limit_or_refuses_it() {
+        let list = limits(LIST_DEFAULT_LIMIT, MAX_LIMIT);
+        assert_eq!(parse_page("", list).unwrap().limit(), LIST_DEFAULT_LIMIT);
+        assert_eq!(
+            parse_page(&format!("?limit={MAX_LIMIT}"), list)
+                .unwrap()
+                .limit(),
+            MAX_LIMIT
+        );
+        let review = limits(REVIEW_QUEUE_DEFAULT_LIMIT, MAX_LIMIT);
+        assert_eq!(
+            parse_page("", review).unwrap().limit(),
+            REVIEW_QUEUE_DEFAULT_LIMIT
+        );
+        for refused in [
+            "?limit=0",
+            "?limit=lots",
+            &format!("?limit={}", MAX_LIMIT + 1),
+        ] {
+            let error = parse_page(refused, list).expect_err(refused);
+            assert_eq!(
+                invalid_page(&error).status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsigned_cursor_is_refused() {
+        let list = limits(LIST_DEFAULT_LIMIT, MAX_LIMIT);
+        assert!(parse_page("?cursor=AQAAAAAAAAAK", list).is_err());
+    }
+
+    #[test]
+    fn the_next_link_follows_more() {
+        let uri = "/api/workers/search?q=ada&limit=2".parse().unwrap();
+        let page = page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)).unwrap();
+        let body = || axum::response::IntoResponse::into_response(StatusCode::OK);
+        let more = with_next(&page, true, body());
+        let link = more.headers()["link"].to_str().unwrap();
+        assert!(
+            link.starts_with("</api/workers/search?q=ada&limit=2&cursor="),
+            "{link}"
+        );
+        assert!(
+            with_next(&page, false, body())
+                .headers()
+                .get("link")
+                .is_none()
+        );
     }
 }

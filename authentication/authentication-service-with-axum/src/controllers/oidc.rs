@@ -109,7 +109,7 @@ fn http_client() -> &'static openidconnect::reqwest::Client {
     CLIENT.get_or_init(|| {
         // Building a client panics with no process-default provider; an `Err`
         // only means one is already installed.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         openidconnect::reqwest::ClientBuilder::new()
             .redirect(openidconnect::reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
@@ -416,6 +416,22 @@ async fn callback(
 
     let frontend = flow.frontend.clone();
     let (email, raw_claims) = exchange_and_verify(&config, flow, code).await?;
+    if let Err(reason) =
+        crate::oidc::check_mfa(&raw_claims, &config.required_amr, &config.required_acr)
+    {
+        AuthEvent::record_best_effort(
+            &ctx.db,
+            "oidc_sign_in",
+            Some(&email),
+            None,
+            Some(reason),
+            source_ip.as_deref(),
+        )
+        .await;
+        return Err(forbidden_oidc(
+            "multi-factor authentication is required by this deployment",
+        ));
+    }
     let (attrs, skipped_claims) = crate::oidc::map_claims(&raw_claims, &config.claim_map);
     if !skipped_claims.is_empty() {
         tracing::warn!(

@@ -10,8 +10,8 @@ use axa::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ensure_valid, unprocessable};
-use crate::auth::MaybeAuthUser;
+use super::{ensure_valid, record_rejection, unprocessable};
+use crate::auth::{self, MaybeAuthUser};
 use crate::flow::bed_state::{self, BedContext, BedState, Transition};
 use crate::flow::tokens;
 use crate::metrics::Metrics;
@@ -497,6 +497,12 @@ async fn bed_state(
     let bed = beds::Model::lock_active(&mut *txn, records::parse_pid(&pid)?)
         .await?
         .ok_or_else(|| Error::NotFound)?;
+    if auth::require_auth() {
+        let bay = records::find_bay(&mut *txn, bed.bay_pid).await?;
+        let ward = records::find_ward(&mut *txn, bay.ward_pid).await?;
+        auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
+            .map_err(record_rejection)?;
+    }
     let outcome = apply_transition(&bed, &transition)?;
     let row = persist_outcome(&mut txn, bed, &outcome, caller.actor()).await?;
     txn.commit().await?;

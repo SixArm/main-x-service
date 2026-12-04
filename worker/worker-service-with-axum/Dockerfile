@@ -50,6 +50,8 @@ COPY link/entity-ref-rust-crate link/entity-ref-rust-crate
 # embeds `compliance/soup.tsv` via a relative `include_str!`), then
 # sources.
 COPY worker/worker-service-with-axum/Cargo.toml worker/worker-service-with-axum/Cargo.lock worker/worker-service-with-axum/
+COPY worker/worker-service-with-axum/build.rs worker/worker-service-with-axum/build.rs
+COPY worker/worker-service-with-axum/proto worker/worker-service-with-axum/proto
 COPY worker/worker-service-with-axum/migrations worker/worker-service-with-axum/migrations
 COPY worker/worker-service-with-axum/.sqlx worker/worker-service-with-axum/.sqlx
 COPY worker/worker-service-with-axum/benches worker/worker-service-with-axum/benches
@@ -62,7 +64,7 @@ WORKDIR /app/worker/worker-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin worker-service
+RUN cargo build --release --locked --bin worker-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

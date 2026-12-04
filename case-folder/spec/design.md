@@ -92,15 +92,18 @@ demo scale; the existing `/api/moves` and `/api/stats` already do this).
 ## D-11 — Volumes are movable Thing bundles, not a new service (FR-16..19)
 
 A **volume** is stored in the Main Thing Service as a `Thing` with
-`thing_type = "Volume"` (a sibling of the `"CaseFile"` folder Things), so
+`additional_type = "https://main-x-service.nhs.uk/types/volume"` (a sibling of
+the `"https://main-x-service.nhs.uk/types/case-file"` folder Things), so
 no new upstream service or local table is introduced ([D-1](design.md)).
 Membership is a single optional pointer on the folder (`volume_id` +
-`volume_title` snapshot, carried as a Thing keyword); a volume's members
-are the folders whose `volume_id` matches. A volume carries its own
+`volume_title` snapshot, carried in `Thing.alternate_names` alongside
+`patient_id=`, `patient_name=`, `cabinet_id=`, `cabinet_path=`); a volume's
+members are the folders whose `volume_id` matches. A volume carries its own
 `cabinet_id`. _Moving a volume_ is a controller-level fan-out: it updates
-the volume's cabinet and, for each member folder, records a move event and
-updates the folder's cabinet — reusing the existing per-folder move
-machinery so the audit trail and folder-status derivation are unchanged.
+the volume's cabinet (`GET` + `PUT`) and, for each member folder, records a
+move event and updates the folder's cabinet (`GET` + `PUT`) — reusing the
+existing per-folder move machinery so the audit trail and folder-status
+derivation are unchanged.
 _Rationale:_ supports real-world bundle moves while keeping the per-folder
 audit log authoritative. _Trade-off:_ moving a large volume writes N
 events; acceptable at demo scale and semantically correct (each folder

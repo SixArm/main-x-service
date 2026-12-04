@@ -756,6 +756,8 @@ fn instance_pathway_paths() -> Value {
                     "properties": {
                         "subject_ref": { "type": "string", "description": "person:<uuid> URN" },
                         "urgency": { "type": "string", "enum": ["routine", "urgent", "emergency"], "default": "routine" },
+                        "tier": { "type": "string", "enum": ["universal", "targeted", "specialist"], "nullable": true },
+                        "enrolled_on": { "type": "string", "format": "date", "nullable": true },
                         "next_review_on": { "type": "string", "format": "date", "nullable": true },
                         "steps": { "type": "array", "items": { "type": "string" }, "description": "Optional initial step labels, in order" }
                     }
@@ -787,6 +789,37 @@ fn instance_pathway_paths() -> Value {
                 "description": "The recorded-outcome distribution (declared outcomes only; unrecorded counted separately) plus, per recorded measure name, the count and latest-value-per-instance average.",
                 "parameters": [{ "name": "pathway", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                 "responses": { "200": { "description": "Outcome analytics" }, "404": { "description": "Unknown pathway" } }
+            }
+        },
+        "/api/care-pathways/{pathway}/screening": {
+            "get": {
+                "tags": ["instances"],
+                "summary": "Screening reach and timing from clock start (T-15c)",
+                "parameters": [
+                    { "name": "pathway", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    { "name": "instrument", "in": "query", "required": true, "schema": { "type": "string" } },
+                    { "name": "within_days", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+                    { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed", "all"] } }
+                ],
+                "responses": { "200": { "description": "Screening reach with attrition and small-cell suppression" }, "404": { "description": "Unknown or restricted pathway" }, "422": { "description": "Unknown instrument or invalid window" } }
+            }
+        },
+        "/api/care-pathways/{pathway}/screening/run-chart": {
+            "get": {
+                "tags": ["instances"],
+                "summary": "Follow-up screening positive share run chart with Shewhart p-chart limits (T-15d)",
+                "description": "Always sets design='uncontrolled_before_after'; never imputes missing follow-up measures or computes a causal reduction.",
+                "parameters": [
+                    { "name": "pathway", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                    { "name": "instrument", "in": "query", "required": true, "schema": { "type": "string" } },
+                    { "name": "timepoint", "in": "query", "schema": { "type": "string" } },
+                    { "name": "period", "in": "query", "schema": { "type": "string", "enum": ["month", "quarter"], "default": "month" } },
+                    { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed", "all"] } },
+                    { "name": "split_on", "in": "query", "schema": { "type": "string", "format": "date" } },
+                    { "name": "contains", "in": "query", "schema": { "type": "string" } },
+                    { "name": "excludes", "in": "query", "schema": { "type": "string" } }
+                ],
+                "responses": { "200": { "description": "Screening run chart with attrition-bias flag and suppression" }, "404": { "description": "Unknown or restricted pathway" }, "422": { "description": "Unknown/unthresholded instrument or invalid parameters" } }
             }
         }
     })
@@ -861,6 +894,21 @@ fn instance_action_paths() -> Value {
                 } } } },
                 "responses": { "200": { "description": "Updated instance" }, "404": { "description": "Unknown instance" }, "422": { "description": "Unknown urgency level" } }
             }
+        },
+        "/api/instances/{pid}/tier": {
+            "post": {
+                "tags": ["instances"],
+                "summary": "Change stepped-care tier (T-15e); records a tier_stepped_up/tier_stepped_down event",
+                "parameters": [instance_pid],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": {
+                    "type": "object", "required": ["to"],
+                    "properties": {
+                        "to": { "type": "string", "enum": ["universal", "targeted", "specialist"] },
+                        "note": { "type": "string", "nullable": true }
+                    }
+                } } } },
+                "responses": { "200": { "description": "Updated instance" }, "404": { "description": "Unknown instance" }, "422": { "description": "Unknown tier level or terminal instance" } }
+            }
         }
     })
 }
@@ -900,7 +948,7 @@ fn instance_record_and_view_paths() -> Value {
                 "requestBody": { "required": true, "content": { "application/json": { "schema": {
                     "type": "object", "required": ["kind"],
                     "properties": {
-                        "kind": { "type": "string", "enum": ["note", "review", "escalation", "de_escalation", "referral"] },
+                        "kind": { "type": "string", "enum": ["note", "review", "escalation", "de_escalation", "referral", "tier_stepped_up", "tier_stepped_down"] },
                         "note": { "type": "string", "nullable": true }
                     }
                 } } } },

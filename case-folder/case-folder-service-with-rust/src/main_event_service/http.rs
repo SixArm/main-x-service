@@ -1,10 +1,9 @@
 //! HTTP implementation of the Main Event Service [`Client`].
 //!
-//! Talks to the upstream REST surface at `/api/events[/...]`. The
-//! upstream service exposes a real working API (unlike Thing). The
-//! tracker stores folder-move events as schema.org Event records with
-//! `event_type = Other("FolderMove")` and packs the move-specific
-//! fields into the Event's `keywords` array.
+//! Talks to `event-service-with-axum`'s `/api/events` and `/api/events/search`
+//! endpoints using `snake_case` `EventType::Generic` / `EventStatus::Scheduled`
+//! / `EventAttendanceMode::Offline` enums, the `"event_type=FolderMove"`
+//! marker keyword, and per-move unique `TRANSACTIONID` + `url` (`CF-X1`).
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -14,87 +13,71 @@ use uuid::Uuid;
 
 use super::{Client, Error, MoveEvent, RecordMove};
 
-/// Marks the Event as a folder move. Anything else is ignored.
-const EVENT_TYPE: &str = "FolderMove";
+/// Upstream enum wire tokens for `event-service-with-axum`.
+const EVENT_TYPE_WIRE: &str = "generic";
+const EVENT_STATUS_WIRE: &str = "scheduled";
+const EVENT_ATTENDANCE_WIRE: &str = "offline";
 
-// The `KEY_*` constants are the keyword-bag prefixes. The upstream Event
-// service has no typed columns for move-specific fields, so the tracker
-// packs them as `"<prefix><value>"` strings into the Event's `keywords`
-// array and parses them back out on the way in. Each prefix ends in `=`.
+/// Keyword marker distinguishing folder-move events among `generic` events.
+const LEGACY_EVENT_TYPE: &str = "FolderMove";
+const KEY_EVENT_TYPE_MARKER: &str = "event_type=FolderMove";
+/// Identifier system URI for unique move transaction IDs.
+const MOVE_ID_SYSTEM: &str = "https://main-x-service.nhs.uk/ids/folder-move";
+/// Max page size enforced by `event-service`'s `GET /api/events/search`.
+const SEARCH_PAGE_SIZE: usize = 100;
 
-/// Keyword prefix for the moved folder's UUID (e.g. `"folder_id=<uuid>"`).
+/// Keyword prefixes packed into `Event.keywords`.
 const KEY_FOLDER_ID: &str = "folder_id=";
-/// Keyword prefix for the patient's UUID.
 const KEY_PATIENT_ID: &str = "patient_id=";
-/// Keyword prefix for the NHS Number snapshot.
 const KEY_NHS: &str = "nhs_number=";
-/// Keyword prefix for the patient-name snapshot.
 const KEY_PATIENT_NAME: &str = "patient_name=";
-/// Keyword prefix for the origin cabinet UUID.
 const KEY_FROM_CABINET_ID: &str = "from_cabinet_id=";
-/// Keyword prefix for the destination cabinet UUID.
 const KEY_TO_CABINET_ID: &str = "to_cabinet_id=";
-/// Keyword prefix for the origin cabinet label snapshot.
 const KEY_FROM_CABINET_LABEL: &str = "from_cabinet_label=";
-/// Keyword prefix for the destination cabinet label snapshot.
 const KEY_TO_CABINET_LABEL: &str = "to_cabinet_label=";
-/// Keyword prefix for the worker UUID.
 const KEY_WORKER_ID: &str = "worker_id=";
-/// Keyword prefix for the worker-name (who moved it) snapshot.
 const KEY_MOVED_BY: &str = "moved_by=";
-/// Keyword prefix for the worker-role snapshot.
 const KEY_WORKER_ROLE: &str = "worker_role=";
 
-/// The body returned by the search endpoint: a list of events.
+/// Envelope returned by `GET /api/events/search` (`events` in live `event-service`).
 #[derive(Debug, Deserialize, Default)]
 struct SearchEnvelope {
-    /// Raw event DTOs; non-folder-move events are filtered out downstream.
-    #[serde(default)]
+    #[serde(default, alias = "results")]
     events: Vec<EventDto>,
 }
 
-/// Wire shape of an upstream `Event`, trimmed to the fields the tracker
-/// reads. Move-specific data is carried in `keywords` (see `KEY_*`).
-#[derive(Debug, Serialize, Deserialize)]
+/// Wire projection of an upstream `Event` record.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct EventDto {
-    /// Event UUID.
     id: Uuid,
-    /// Event name — the folder title snapshot.
     name: String,
-    /// Event description — the move reason, if any.
     #[serde(default)]
     description: Option<String>,
-    /// Raw `event_type`; may be a bare string or a `{"Other": "..."}` object.
     #[serde(default)]
     event_type: Option<serde_json::Value>,
-    /// When the move happened.
     #[serde(default)]
     start_date: Option<DateTime<Utc>>,
-    /// Packed move fields (see the `KEY_*` prefixes).
     #[serde(default)]
     keywords: Vec<String>,
 }
 
-/// Returns `true` when `event_type` marks the event as a folder move.
-/// Handles both the bare-string (`"FolderMove"`) and tagged-enum
-/// (`{"Other": "FolderMove"}`) JSON forms the upstream service may emit.
-fn is_folder_move(value: Option<&serde_json::Value>) -> bool {
-    match value {
-        Some(serde_json::Value::String(s)) => s == EVENT_TYPE,
+fn is_folder_move(dto: &EventDto) -> bool {
+    if dto.keywords.iter().any(|k| k == KEY_EVENT_TYPE_MARKER) {
+        return true;
+    }
+    match dto.event_type.as_ref() {
+        Some(serde_json::Value::String(s)) => s == LEGACY_EVENT_TYPE,
         Some(serde_json::Value::Object(map)) => map
             .get("Other")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| s == EVENT_TYPE),
+            .is_some_and(|s| s == LEGACY_EVENT_TYPE),
         _ => false,
     }
 }
 
 impl EventDto {
-    /// Projects this DTO into a tracker [`MoveEvent`], or `None` when the
-    /// event is not a folder move. Parses the `KEY_*`-prefixed keywords
-    /// back into typed fields; missing UUID keywords fall back to nil.
     fn into_move_event(self) -> Option<MoveEvent> {
-        if !is_folder_move(self.event_type.as_ref()) {
+        if !is_folder_move(&self) {
             return None;
         }
         let moved_at = self.start_date.unwrap_or_else(Utc::now);
@@ -154,11 +137,9 @@ impl EventDto {
     }
 }
 
-/// Packs a [`RecordMove`] into the `KEY_*`-prefixed keyword strings the
-/// upstream Event service round-trips. Always-present fields go first;
-/// optional UUID/role fields are appended only when set.
 fn build_keywords(input: &RecordMove) -> Vec<String> {
     let mut out = vec![
+        KEY_EVENT_TYPE_MARKER.to_string(),
         format!("{KEY_FOLDER_ID}{}", input.folder_id),
         format!("{KEY_PATIENT_ID}{}", input.patient_id),
         format!("{KEY_NHS}{}", input.nhs_number),
@@ -185,19 +166,16 @@ fn build_keywords(input: &RecordMove) -> Vec<String> {
 /// REST [`Client`] for the Main Event Service.
 #[derive(Clone)]
 pub struct HttpClient {
-    /// Service base URL with any trailing slash trimmed.
     base_url: String,
-    /// Shared `reqwest` client (connection pool + 5s timeout).
     http: reqwest::Client,
 }
 
 impl HttpClient {
-    /// Builds a client for the service at `base_url`. Trims a trailing
-    /// slash and applies a 5-second request timeout.
+    /// Builds a client for `event-service` at `base_url`.
     ///
     /// # Panics
-    /// Panics if the underlying `reqwest` client cannot be built (only on
-    /// a misconfigured TLS backend, not in normal operation).
+    ///
+    /// Panics if the underlying `reqwest` client cannot be constructed.
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
@@ -208,84 +186,81 @@ impl HttpClient {
         }
     }
 
-    /// Joins `path` onto the base URL to form an absolute request URL.
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
 
-    /// Runs a `GET /api/events/search` with query params `q`, maps the
-    /// folder-move events, and sorts them newest-first.
-    ///
-    /// # Errors
-    /// Returns [`Error::Transport`] on a non-success status and
-    /// [`Error::BadResponse`] when the body cannot be parsed.
-    async fn search_raw(&self, q: &[(&str, String)]) -> Result<Vec<MoveEvent>, Error> {
-        let response = self
-            .http
-            .get(self.url("/api/events/search"))
-            .query(q)
-            .send()
-            .await
-            .map_err(|e| Error::Transport(e.to_string()))?;
-        if !response.status().is_success() {
-            return Err(Error::Transport(format!(
-                "search returned HTTP {}",
-                response.status()
-            )));
+    async fn search_paginated(&self, q: &str, max_results: usize) -> Result<Vec<MoveEvent>, Error> {
+        if max_results == 0 {
+            return Ok(Vec::new());
         }
-        let body: SearchEnvelope = response
-            .json()
-            .await
-            .map_err(|e| Error::BadResponse(e.to_string()))?;
-        let mut events: Vec<MoveEvent> = body
-            .events
-            .into_iter()
-            .filter_map(EventDto::into_move_event)
-            .collect();
-        // `Reverse` sorts descending by timestamp: newest move first.
-        events.sort_by_key(|e| std::cmp::Reverse(e.moved_at));
-        Ok(events)
+        let mut collected = Vec::new();
+        let mut offset = 0usize;
+
+        while collected.len() < max_results {
+            let page_limit = SEARCH_PAGE_SIZE.min(max_results - collected.len());
+            let query = [
+                ("q", q.to_string()),
+                ("event_type", EVENT_TYPE_WIRE.to_string()),
+                ("limit", page_limit.to_string()),
+                ("offset", offset.to_string()),
+            ];
+            let response = self
+                .http
+                .get(self.url("/api/events/search"))
+                .query(&query)
+                .send()
+                .await
+                .map_err(|e| Error::Transport(e.to_string()))?;
+            if !response.status().is_success() {
+                return Err(Error::Transport(format!(
+                    "search returned HTTP {}",
+                    response.status()
+                )));
+            }
+            let body: SearchEnvelope = response
+                .json()
+                .await
+                .map_err(|e| Error::BadResponse(e.to_string()))?;
+            let raw_count = body.events.len();
+            collected.extend(
+                body.events
+                    .into_iter()
+                    .filter_map(EventDto::into_move_event),
+            );
+            if raw_count < page_limit {
+                break;
+            }
+            offset = offset.saturating_add(raw_count);
+        }
+
+        collected.sort_by_key(|e| std::cmp::Reverse(e.moved_at));
+        Ok(collected)
     }
 }
 
 #[async_trait]
 impl Client for HttpClient {
-    /// `POST /api/events` — creates a `FolderMove` event. Builds the
-    /// full schema.org `Event` payload (most arrays empty), packing the
-    /// move fields into `keywords`. Returns the projected [`MoveEvent`].
-    ///
-    /// # Errors
-    /// Returns [`Error::Transport`] on a non-success status and
-    /// [`Error::BadResponse`] when the response body does not parse.
     async fn record(&self, input: RecordMove) -> Result<MoveEvent, Error> {
         let now = Utc::now();
+        let event_id = Uuid::new_v4();
         let payload = json!({
-            "id": Uuid::new_v4(),
+            "id": event_id,
             "name": input.folder_title,
             "description": input.reason,
-            "event_type": { "Other": EVENT_TYPE },
+            "url": format!("https://main-x-service.nhs.uk/moves/{event_id}"),
+            "event_type": EVENT_TYPE_WIRE,
             "start_date": now,
-            "end_date": now,
-            "event_status": "Scheduled",
-            "event_attendance_mode": "Offline",
+            "event_status": EVENT_STATUS_WIRE,
+            "event_attendance_mode": EVENT_ATTENDANCE_WIRE,
             "keywords": build_keywords(&input),
-            "identifiers": [],
-            "alternate_names": [],
-            "image": [],
-            "same_as": [],
-            "location": [],
-            "organizers": [],
-            "performers": [],
-            "attendees": [],
-            "sponsors": [],
-            "funders": [],
-            "contributors": [],
-            "about": [],
-            "works": [],
-            "sub_events": [],
-            "offers": [],
-            "links": [],
-            "in_language": [],
+            "identifiers": [
+                {
+                    "identifier_type": "TRANSACTIONID",
+                    "system": MOVE_ID_SYSTEM,
+                    "value": event_id.to_string(),
+                }
+            ],
             "active": true,
         });
         let response = self
@@ -309,59 +284,137 @@ impl Client for HttpClient {
             .ok_or_else(|| Error::BadResponse("record returned a record it cannot use".into()))
     }
 
-    /// `GET /api/events/search?event_type=FolderMove&limit=500` — all
-    /// folder moves (capped at 500), newest first.
-    ///
-    /// # Errors
-    /// Returns [`Error`] on transport failure or an unparseable response.
     async fn list_all(&self) -> Result<Vec<MoveEvent>, Error> {
-        let q = vec![
-            ("event_type", EVENT_TYPE.to_string()),
-            ("limit", "500".to_string()),
-            ("order", "moved_at_desc".to_string()),
-        ];
-        self.search_raw(&q).await
+        self.search_paginated(LEGACY_EVENT_TYPE, 500).await
     }
 
-    /// `GET /api/events/search?event_type=FolderMove&limit=<limit>` —
-    /// the most recent `limit` folder moves.
-    ///
-    /// # Errors
-    /// Returns [`Error`] on transport failure or an unparseable response.
     async fn list_recent(&self, limit: u32) -> Result<Vec<MoveEvent>, Error> {
-        let q = vec![
-            ("event_type", EVENT_TYPE.to_string()),
-            ("limit", limit.to_string()),
-            ("order", "moved_at_desc".to_string()),
-        ];
-        self.search_raw(&q).await
+        self.search_paginated(LEGACY_EVENT_TYPE, limit as usize)
+            .await
     }
 
-    /// `GET /api/events/search` filtered by the `folder_id=` keyword —
-    /// all moves for one folder, newest first.
-    ///
-    /// # Errors
-    /// Returns [`Error`] on transport failure or an unparseable response.
     async fn list_for_folder(&self, folder_id: Uuid) -> Result<Vec<MoveEvent>, Error> {
-        let q = vec![
-            ("event_type", EVENT_TYPE.to_string()),
-            ("keyword", format!("{KEY_FOLDER_ID}{folder_id}")),
-            ("limit", "500".to_string()),
-        ];
-        self.search_raw(&q).await
+        let mut moves = self
+            .search_paginated(&format!("\"{folder_id}\""), 500)
+            .await?;
+        moves.retain(|m| m.folder_id == folder_id);
+        Ok(moves)
     }
 
-    /// `GET /api/events/search` filtered by the `patient_id=` keyword —
-    /// all moves for one patient, newest first.
-    ///
-    /// # Errors
-    /// Returns [`Error`] on transport failure or an unparseable response.
     async fn list_for_patient(&self, patient_id: Uuid) -> Result<Vec<MoveEvent>, Error> {
-        let q = vec![
-            ("event_type", EVENT_TYPE.to_string()),
-            ("keyword", format!("{KEY_PATIENT_ID}{patient_id}")),
-            ("limit", "500".to_string()),
-        ];
-        self.search_raw(&q).await
+        let mut moves = self
+            .search_paginated(&format!("\"{patient_id}\""), 500)
+            .await?;
+        moves.retain(|m| m.patient_id == patient_id);
+        Ok(moves)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use axum::extract::{Query, State};
+    use axum::http::StatusCode;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct MockState {
+        events: Arc<Mutex<Vec<EventDto>>>,
+    }
+
+    async fn mock_create(
+        State(state): State<MockState>,
+        Json(val): Json<serde_json::Value>,
+    ) -> (StatusCode, Json<EventDto>) {
+        // Assert snake_case closed enums matching event-service-with-axum.
+        assert_eq!(val["event_type"], "generic");
+        assert_eq!(val["event_status"], "scheduled");
+        assert_eq!(val["event_attendance_mode"], "offline");
+        assert!(val["end_date"].is_null());
+        assert_eq!(val["identifiers"][0]["identifier_type"], "TRANSACTIONID");
+
+        let dto: EventDto = serde_json::from_value(val).unwrap();
+        state.events.lock().unwrap().push(dto.clone());
+        (StatusCode::CREATED, Json(dto))
+    }
+
+    async fn mock_search(
+        State(state): State<MockState>,
+        Query(params): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        let q = params.get("q").map_or("", String::as_str).trim_matches('"');
+        assert_eq!(
+            params.get("event_type").map(String::as_str),
+            Some("generic")
+        );
+        let limit: usize = params
+            .get("limit")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10)
+            .min(100);
+        let offset: usize = params
+            .get("offset")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+
+        let all = state.events.lock().unwrap();
+        let filtered: Vec<EventDto> = all
+            .iter()
+            .filter(|e| e.name.contains(q) || e.keywords.iter().any(|k| k.contains(q)))
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect();
+        let total = filtered.len();
+        Json(json!({ "events": filtered, "total": total }))
+    }
+
+    #[tokio::test]
+    async fn http_client_uses_snake_case_enums_and_marker_keyword() {
+        let app = Router::new()
+            .route("/api/events", post(mock_create))
+            .route("/api/events/search", get(mock_search))
+            .with_state(MockState::default());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let client = HttpClient::new(format!("http://{addr}"));
+        let folder_id = Uuid::new_v4();
+        let patient_id = Uuid::new_v4();
+
+        let recorded = client
+            .record(RecordMove {
+                folder_id,
+                patient_id,
+                nhs_number: "943 476 5919".to_string(),
+                patient_name: "Jane Doe".to_string(),
+                folder_title: "Surgical Notes".to_string(),
+                from_cabinet_id: None,
+                to_cabinet_id: Some(Uuid::new_v4()),
+                from_cabinet_label: "Transit".to_string(),
+                to_cabinet_label: "Cab 1".to_string(),
+                worker_id: None,
+                moved_by: "Sam Porter".to_string(),
+                worker_role_snapshot: Some("porter".to_string()),
+                reason: Some("Clinic prep".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(recorded.folder_id, folder_id);
+        assert_eq!(recorded.patient_id, patient_id);
+
+        assert_eq!(client.list_all().await.unwrap().len(), 1);
+        assert_eq!(client.list_recent(5).await.unwrap().len(), 1);
+        assert_eq!(client.list_for_folder(folder_id).await.unwrap().len(), 1);
+        assert_eq!(client.list_for_patient(patient_id).await.unwrap().len(), 1);
+
+        server.abort();
     }
 }

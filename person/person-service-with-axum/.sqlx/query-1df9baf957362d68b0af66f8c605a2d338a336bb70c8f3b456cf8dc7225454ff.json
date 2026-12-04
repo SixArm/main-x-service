@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO persons (id, active, gender, deceased, created_at, updated_at)\n                 VALUES ($1, $2, $3, FALSE, $4, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Varchar",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1df9baf957362d68b0af66f8c605a2d338a336bb70c8f3b456cf8dc7225454ff"
+}

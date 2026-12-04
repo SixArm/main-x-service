@@ -132,6 +132,57 @@ test.describe("Worker front-end smoke", () => {
     ).toBeVisible();
   });
 
+  test("workers list follows Link rel=next on Load more", async ({ page }) => {
+    await page.route("**/api/workers**", async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.pathname.endsWith("/api/workers")) {
+        return route.continue();
+      }
+      if (!url.searchParams.has("cursor")) {
+        return route.fulfill({
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '</api/workers?limit=50&cursor=page2>; rel="next"',
+          },
+          body: JSON.stringify([
+            {
+              id: "w1",
+              name: { family: "Alpha", given: ["Ada"] },
+              gender: "female",
+              birth_date: "1990-01-01",
+              active: true,
+            },
+          ]),
+        });
+      }
+      expect(url.searchParams.get("cursor")).toBe("page2");
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            id: "w2",
+            name: { family: "Beta", given: ["Bob"] },
+            gender: "male",
+            birth_date: "1991-02-02",
+            active: true,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/workers");
+    await expect(page.getByText("Alpha")).toBeVisible();
+    await expect(page.getByText("1+ records")).toBeVisible();
+    const more = page.getByRole("button", { name: "Load more" });
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect(page.getByText("Beta")).toBeVisible();
+    await expect(page.getByText("2 records")).toBeVisible();
+    await expect(more).toBeHidden();
+  });
+
   // Pins: the create form exposes the required name fields and Create button.
   test("new worker form renders required fields", async ({ page }) => {
     await page.goto("/workers/new");

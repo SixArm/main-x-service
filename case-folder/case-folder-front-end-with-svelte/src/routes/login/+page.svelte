@@ -22,10 +22,15 @@
     import Field from '#lib/components/Field/Field.svelte';
     import Button from '#lib/components/Button/Button.svelte';
     import { t } from '#lib/i18n.svelte.js';
-    import { PUBLIC_OIDC_SIGNIN_ENABLED } from '$app/env/public';
+    import { magicLinkEnabled } from '#lib/magic-link.js';
+    import {
+        PUBLIC_MAGIC_LINK_SIGNIN_ENABLED,
+        PUBLIC_OIDC_SIGNIN_ENABLED,
+    } from '$app/env/public';
 
     // Opt-in SSO link: a plain browser navigation, not a form/fetch.
     const ssoEnabled = PUBLIC_OIDC_SIGNIN_ENABLED === 'true';
+    const emailEnabled = magicLinkEnabled(PUBLIC_MAGIC_LINK_SIGNIN_ENABLED);
 
     let email = $state('');
     let emailError = $state('');
@@ -34,6 +39,7 @@
     let magicLink = $state<string | null>(null);
 
     async function handleSubmit() {
+        if (!emailEnabled) return;
         emailError = '';
         submitError = '';
         sent = false;
@@ -84,19 +90,21 @@
         </p>
     {/if}
 {:else}
-    <Form label={t('login.formLabel')} onsubmit={handleSubmit}>
-        <Field label={t('login.emailLabel')} required error={emailError}>
-            <input
-                type="email"
-                bind:value={email}
-                required
-                autocomplete="email"
-            />
-        </Field>
-        <div class="actions">
-            <Button type="submit">{t('login.submit')}</Button>
-        </div>
-    </Form>
+    {#if emailEnabled}
+        <Form label={t('login.formLabel')} onsubmit={handleSubmit}>
+            <Field label={t('login.emailLabel')} required error={emailError}>
+                <input
+                    type="email"
+                    bind:value={email}
+                    required
+                    autocomplete="email"
+                />
+            </Field>
+            <div class="actions">
+                <Button type="submit">{t('login.submit')}</Button>
+            </div>
+        </Form>
+    {/if}
     {#if ssoEnabled}
         <p>
             <a class="sso-link" href="/login/sso" data-testid="sso-link"

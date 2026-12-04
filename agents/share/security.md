@@ -194,6 +194,14 @@ hash, and counts in one process, so it slows a noisy client and does not
 stop a distributed attack. The authentication service's per-email limit on
 magic-link issuance is separate and stays on.
 
+### Post-quantum key exchange
+
+Outbound TLS prefers the hybrid `X25519MLKEM768` through `rustls` on
+`aws-lc-rs`. Database connections do not yet, because `sqlx` takes `ring`
+while `axa` selects it. Inventory, status and checks:
+[spec/post-quantum-cryptography/main-x-service.md](../../spec/post-quantum-cryptography/main-x-service.md).
+No claim of quantum safety is made.
+
 ## 5. Secret handling
 
 - **Signing seed** (`TOKEN_PRIVATE_KEY_SEED`): required in production; the

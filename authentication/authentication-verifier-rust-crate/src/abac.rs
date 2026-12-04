@@ -26,7 +26,7 @@
 //!
 //! ```
 //! use authentication_verifier::{Action, Claims, Policy};
-//! use std::collections::BTreeMap;
+//! use std::collections::{BTreeMap, BTreeSet};
 //!
 //! // Subject attributes as minted by the auth-service into the token.
 //! let mut attrs = BTreeMap::new();
@@ -55,7 +55,7 @@
 //! [`agents/share/authorization-attributes.md`]:
 //!     https://github.com/sixarm/main-x-service
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -517,6 +517,135 @@ impl Decision {
     pub fn requires(&self, obligation: &str) -> bool {
         self.obligations.iter().any(|o| o == obligation)
     }
+
+    /// Parse all mask and field-group obligations on this decision into a
+    /// [`MaskPlan`] (`NW-3`).
+    #[must_use]
+    pub fn mask_plan(&self) -> MaskPlan {
+        MaskPlan::from_obligations(&self.obligations)
+    }
+
+    /// Whether this decision requires hiding `group` (either via bare
+    /// `"mask"` or via `"mask:<group>"`, case-insensitive).
+    #[must_use]
+    pub fn masks_group(&self, group: &str) -> bool {
+        self.mask_plan().masks_group(group)
+    }
+}
+
+/// Parsed field-masking plan derived from ABAC allow obligations (`NW-3`).
+///
+/// Supports both the legacy all-or-nothing `"mask"` obligation (`mask_all = true`)
+/// and targeted field-group obligations `"mask:<group>"` (e.g. `"mask:assessments"`,
+/// `"mask:identifiers"`).
+///
+/// Fail-closed invariants:
+/// - A malformed `"mask:"` obligation with an empty or whitespace-only group name
+///   escalates to `mask_all = true`.
+/// - Under any active mask or field-group obligation (`!self.is_empty()`), a
+///   field with no assigned group (`None`) is hidden (`hides_field(None) == true`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MaskPlan {
+    /// True when a bare `"mask"` obligation (or malformed `"mask:"` token) is present.
+    pub mask_all: bool,
+    /// Lowercased field-group names explicitly hidden via `"mask:<group>"`.
+    pub groups: BTreeSet<String>,
+}
+
+impl MaskPlan {
+    /// Parse an obligation list (such as [`Decision::obligations`]) into a [`MaskPlan`].
+    ///
+    /// Ignores non-mask obligations (e.g. `"audit"`). Escalates any bare `"mask"`
+    /// or malformed `"mask:"` token to `mask_all = true` (fail-closed).
+    #[must_use]
+    pub fn from_obligations(obligations: &[String]) -> Self {
+        let mut plan = Self::default();
+        for raw in obligations {
+            let token = raw.trim();
+            if token.eq_ignore_ascii_case("mask") {
+                plan.mask_all = true;
+            } else if token.len() >= 5 && token[..5].eq_ignore_ascii_case("mask:") {
+                let group = token[5..].trim().to_ascii_lowercase();
+                if group.is_empty() {
+                    plan.mask_all = true;
+                } else {
+                    plan.groups.insert(group);
+                }
+            }
+        }
+        plan
+    }
+
+    /// True when neither whole-record masking nor any field-group mask is active.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.mask_all && self.groups.is_empty()
+    }
+
+    /// Whether fields belonging to `group` must be hidden.
+    #[must_use]
+    pub fn masks_group(&self, group: &str) -> bool {
+        self.mask_all || self.groups.contains(&group.trim().to_ascii_lowercase())
+    }
+
+    /// Whether a field with no assigned group (`None`) must be hidden (`!self.is_empty()`).
+    #[must_use]
+    pub fn hides_unassigned(&self) -> bool {
+        !self.is_empty()
+    }
+
+    /// Decide whether a field belonging to `field_group` (`None` if unassigned)
+    /// must be hidden under this plan.
+    ///
+    /// Fail-closed: when any mask or field-group obligation is active, an
+    /// unassigned field (`None`) is hidden.
+    #[must_use]
+    pub fn hides_field(&self, field_group: Option<&str>) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        if self.mask_all {
+            return true;
+        }
+        match field_group {
+            None => true,
+            Some(group) => self.masks_group(group),
+        }
+    }
+
+    /// Return a copy of this plan with whole-record masking (`mask_all = true`) enabled.
+    #[must_use]
+    pub fn with_mask_all(mut self) -> Self {
+        self.mask_all = true;
+        self
+    }
+
+    /// Merge two plans monotonically (hiding every group hidden by either plan).
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut groups = self.groups.clone();
+        groups.extend(other.groups.iter().cloned());
+        Self {
+            mask_all: self.mask_all || other.mask_all,
+            groups,
+        }
+    }
+}
+
+/// Remove every entry from `map` whose field group is hidden under `plan`.
+///
+/// Enforces fail-closed semantics on serialized/dynamic JSON views (`NW-3`):
+/// if `!plan.is_empty()`, any key where `group_of(key)` returns `None` is
+/// treated as unassigned and removed alongside keys in hidden groups.
+pub fn mask_json_object_fields<S: AsRef<str>>(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    plan: &MaskPlan,
+    group_of: impl Fn(&str) -> Option<S>,
+) {
+    if plan.is_empty() {
+        return;
+    }
+    map.retain(|key, _| !plan.hides_field(group_of(key).as_ref().map(AsRef::as_ref)));
 }
 
 /// A **hot-reloadable** [`Policy`] holder for the enforcement point: the
@@ -1308,5 +1437,123 @@ mod tests {
             "expected at least 6 example policies in {}, found {checked}",
             dir.display()
         );
+    }
+
+    #[test]
+    fn mask_plan_empty_obligations_hides_nothing() {
+        let plan = MaskPlan::from_obligations(&["audit".to_string()]);
+        assert!(plan.is_empty());
+        assert!(!plan.hides_unassigned());
+        assert!(!plan.masks_group("assessments"));
+        assert!(!plan.hides_field(None));
+        assert!(!plan.hides_field(Some("assessments")));
+    }
+
+    #[test]
+    fn mask_plan_bare_mask_hides_all_groups_and_unassigned() {
+        let plan = MaskPlan::from_obligations(&["mask".to_string()]);
+        assert!(!plan.is_empty());
+        assert!(plan.mask_all);
+        assert!(plan.masks_group("assessments"));
+        assert!(plan.masks_group("identifiers"));
+        assert!(plan.hides_field(None));
+        assert!(plan.hides_field(Some("identity")));
+    }
+
+    #[test]
+    fn mask_plan_field_group_hides_named_group_and_unassigned_only() {
+        let plan = MaskPlan::from_obligations(&[
+            "audit".to_string(),
+            "mask:Assessments".to_string(),
+            "mask:Identifiers".to_string(),
+        ]);
+        assert!(!plan.is_empty());
+        assert!(!plan.mask_all);
+        assert!(plan.masks_group("assessments"));
+        assert!(plan.masks_group("IDENTIFIERS"));
+        assert!(!plan.masks_group("contacts"));
+        assert!(plan.hides_field(Some("assessments")));
+        assert!(!plan.hides_field(Some("contacts")));
+        // Fail-closed on unassigned fields under any field-group obligation.
+        assert!(plan.hides_unassigned());
+        assert!(plan.hides_field(None));
+    }
+
+    #[test]
+    fn mask_plan_malformed_empty_group_fails_closed_to_mask_all() {
+        for bad in ["mask:", "mask:   ", "MASK:"] {
+            let plan = MaskPlan::from_obligations(&[bad.to_string()]);
+            assert!(plan.mask_all, "{bad:?} must escalate to mask_all");
+            assert!(plan.masks_group("anything"));
+        }
+    }
+
+    #[test]
+    fn mask_plan_policy_role_split_line_manager_hr_payroll() {
+        let policy = Policy::from_json(
+            r#"{ "rules": [
+                { "effect": "allow", "actions": ["read"], "when": { "role": ["hr"] } },
+                { "effect": "allow", "actions": ["read"], "when": { "role": ["line_manager"] }, "obligations": ["mask:assessments", "mask:identifiers"] },
+                { "effect": "allow", "actions": ["read"], "when": { "role": ["payroll"] }, "obligations": ["mask:assessments"] }
+            ] }"#,
+        )
+        .expect("policy parses");
+
+        let hr = claims_with_attrs(&[("role", &["hr"])]);
+        let mgr = claims_with_attrs(&[("role", &["line_manager"])]);
+        let payroll = claims_with_attrs(&[("role", &["payroll"])]);
+
+        let d_hr = policy.evaluate(&hr, Action::Read, "worker");
+        assert!(d_hr.mask_plan().is_empty());
+
+        let d_mgr = policy.evaluate(&mgr, Action::Read, "worker");
+        assert!(d_mgr.masks_group("assessments"));
+        assert!(d_mgr.masks_group("identifiers"));
+        assert!(!d_mgr.masks_group("identity"));
+
+        let d_pay = policy.evaluate(&payroll, Action::Read, "worker");
+        assert!(d_pay.masks_group("assessments"));
+        assert!(!d_pay.masks_group("identifiers"));
+    }
+
+    #[test]
+    fn mask_json_object_fields_strips_hidden_and_unassigned_keys_fail_closed() {
+        let plan = MaskPlan::from_obligations(&["mask:assessments".into()]);
+        let mut obj: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_value(serde_json::json!({
+                "name": "Morgan",
+                "assessments": ["secret"],
+                "unclassified_future_field": "should_be_hidden"
+            }))
+            .unwrap();
+        mask_json_object_fields(&mut obj, &plan, |k| match k {
+            "name" => Some("identity"),
+            "assessments" => Some("assessments"),
+            _ => None,
+        });
+        assert!(obj.contains_key("name"));
+        assert!(!obj.contains_key("assessments"));
+        assert!(!obj.contains_key("unclassified_future_field"));
+    }
+
+    #[test]
+    fn mask_plan_monotonicity_across_union_and_arbitary_strings() {
+        let samples = vec![
+            String::new(),
+            "mask".to_string(),
+            "mask:".to_string(),
+            "mask:pay".to_string(),
+            "audit".to_string(),
+            "mask:  ASSESSMENTS ".to_string(),
+        ];
+        let full = MaskPlan::from_obligations(&samples);
+        assert_eq!(full.hides_field(None), !full.is_empty());
+        let g_pay = MaskPlan::from_obligations(&["mask:pay".to_string()]);
+        let g_doc = MaskPlan::from_obligations(&["mask:documents".to_string()]);
+        let merged = g_pay.union(&g_doc);
+        assert!(merged.masks_group("pay"));
+        assert!(merged.masks_group("documents"));
+        assert!(!merged.masks_group("identity"));
+        assert!(merged.hides_field(None));
     }
 }

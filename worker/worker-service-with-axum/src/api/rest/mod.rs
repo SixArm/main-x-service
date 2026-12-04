@@ -61,6 +61,10 @@ pub use state::AppState;
         assessments::delete_assessment,
         assessments::assessment_profile,
         handlers::export_worker_data,
+        crate::bulk::handlers::export_worker,
+        crate::bulk::handlers::get_export_job,
+        crate::bulk::handlers::list_bulk_jobs,
+        crate::bulk::handlers::get_bulk_job,
         handlers::get_worker_masked,
         handlers::get_worker_audit_logs,
         handlers::get_recent_audit_logs,
@@ -114,6 +118,9 @@ pub use state::AppState;
             handlers::DuplicateCheckResponse,
             handlers::AuditLogQuery,
             handlers::UserAuditLogQuery,
+            crate::bulk::handlers::JobAccepted,
+            crate::bulk::handlers::ExportRequest,
+            crate::bulk::handlers::BulkJobView,
         )
     ),
     tags(
@@ -126,6 +133,7 @@ pub use state::AppState;
         (name = "deduplication", description = "Duplicate detection, review, and merge endpoints"),
         (name = "assessments", description = "Aptitude, personality, psychometric, and selection tests"),
         (name = "privacy", description = "Data masking, export, and consent endpoints"),
+        (name = "bulk", description = "Bulk workforce export endpoints"),
         (name = "audit", description = "Audit log query endpoints"),
     )
 )]
@@ -163,6 +171,23 @@ pub fn workers_routes() -> axa::routes::Routes {
         .add(
             "/workers/{id}/assessment-profile",
             get(assessments::assessment_profile),
+        )
+        // Bulk workforce export (static paths before `/workers/{id}`).
+        .add(
+            "/workers/export",
+            post(crate::bulk::handlers::export_worker),
+        )
+        .add(
+            "/workers/export/{id}",
+            get(crate::bulk::handlers::get_export_job),
+        )
+        .add(
+            "/workers/bulk-jobs",
+            get(crate::bulk::handlers::list_bulk_jobs),
+        )
+        .add(
+            "/workers/bulk-jobs/{id}",
+            get(crate::bulk::handlers::get_bulk_job),
         )
         .add(
             "/workers",

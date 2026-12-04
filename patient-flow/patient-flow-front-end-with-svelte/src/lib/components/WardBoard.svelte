@@ -25,7 +25,7 @@
 
   async function refresh() {
     try {
-      const result = await pollWhiteboard(wardPid, etag);
+      const result = await pollWhiteboard(wardPid, etag, masked);
       etag = result.etag;
       if (result.body) board = result.body;
       error = null;

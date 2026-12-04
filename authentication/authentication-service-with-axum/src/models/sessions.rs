@@ -109,39 +109,52 @@ fn is_active_at(
     true
 }
 
+/// Compute `(idle_expires_at, absolute_expires_at)` given `now`, TTL durations
+/// (seconds), and an optional hard `ceiling` (for example the earliest active
+/// time-bound attribute grant expiry).
+#[must_use]
+pub fn bounded_expiries(
+    now: DateTime<FixedOffset>,
+    idle_ttl_secs: i64,
+    absolute_ttl_secs: i64,
+    ceiling: Option<DateTime<FixedOffset>>,
+) -> (DateTime<FixedOffset>, DateTime<FixedOffset>) {
+    let mut absolute = now + chrono::Duration::seconds(absolute_ttl_secs);
+    if let Some(cap) = ceiling
+        && cap < absolute
+    {
+        absolute = cap;
+    }
+    let mut idle = now + chrono::Duration::seconds(idle_ttl_secs);
+    if idle > absolute {
+        idle = absolute;
+    }
+    (idle, absolute)
+}
+
 impl Model {
-    /// Record a freshly issued session so it can be revoked later, with an
-    /// **idle** window (`now + idle TTL`, slides on use) and an
-    /// **absolute** ceiling (`now + absolute TTL`, never extended). `data`
-    /// is the session payload JSONB — build it with [`session_data`] so
-    /// the user's ABAC attributes and CSRF token ride along. The legacy
-    /// `expires_at` column is set to the absolute ceiling for coherence.
-    /// `source_ip` is the client's address (T-14), from
-    /// `axa::client::ClientAddr`. Like `user_agent` it is advisory audit
-    /// context, never trusted for a security decision.
+    /// Record a freshly issued session, capped to `absolute_ceiling` when
+    /// provided (e.g. a time-bound `access=admin` grant expiry).
     ///
     /// # Errors
     ///
     /// When the insert fails.
-    pub async fn issue(
+    pub async fn issue_with_ceiling(
         db: &PgPool,
         jid: &str,
         user_pid: Uuid,
         user_agent: Option<String>,
         source_ip: Option<String>,
         data: serde_json::Value,
+        absolute_ceiling: Option<DateTime<FixedOffset>>,
     ) -> ModelResult<Self> {
         let now = Local::now().fixed_offset();
-        let idle = now
-            + chrono::Duration::seconds(ttl_secs(
-                "AUTH_SESSION_IDLE_TTL_SECS",
-                DEFAULT_IDLE_TTL_SECS,
-            ));
-        let absolute = now
-            + chrono::Duration::seconds(ttl_secs(
-                "AUTH_SESSION_ABSOLUTE_TTL_SECS",
-                DEFAULT_ABSOLUTE_TTL_SECS,
-            ));
+        let (idle, absolute) = bounded_expiries(
+            now,
+            ttl_secs("AUTH_SESSION_IDLE_TTL_SECS", DEFAULT_IDLE_TTL_SECS),
+            ttl_secs("AUTH_SESSION_ABSOLUTE_TTL_SECS", DEFAULT_ABSOLUTE_TTL_SECS),
+            absolute_ceiling,
+        );
         // SEC-A9: `jid` is the opaque session id the client presents (the
         // cookie value + PASETO `sid` claim); the DB stores only its hash,
         // so a read at rest yields nothing replayable. Lookups hash the
@@ -171,6 +184,30 @@ impl Model {
         .fetch_one(db)
         .await?;
         Ok(session)
+    }
+
+    /// Record a freshly issued session so it can be revoked later, with an
+    /// **idle** window (`now + idle TTL`, slides on use) and an
+    /// **absolute** ceiling (`now + absolute TTL`, never extended). `data`
+    /// is the session payload JSONB — build it with [`session_data`] so
+    /// the user's ABAC attributes and CSRF token ride along. The legacy
+    /// `expires_at` column is set to the absolute ceiling for coherence.
+    /// `source_ip` is the client's address (T-14), from
+    /// `axa::client::ClientAddr`. Like `user_agent` it is advisory audit
+    /// context, never trusted for a security decision.
+    ///
+    /// # Errors
+    ///
+    /// When the insert fails.
+    pub async fn issue(
+        db: &PgPool,
+        jid: &str,
+        user_pid: Uuid,
+        user_agent: Option<String>,
+        source_ip: Option<String>,
+        data: serde_json::Value,
+    ) -> ModelResult<Self> {
+        Self::issue_with_ceiling(db, jid, user_pid, user_agent, source_ip, data, None).await
     }
 
     /// Slide the **idle** window on use: stamp `last_seen_at = now` and
@@ -477,5 +514,29 @@ mod tests {
                 .attrs()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn bounded_expiries_clamp_both_absolute_and_idle_to_grant_ceiling() {
+        let now = FixedOffset::east_opt(0)
+            .unwrap()
+            .with_ymd_and_hms(2026, 12, 2, 12, 0, 0)
+            .unwrap();
+        // Default windows without ceiling.
+        let (idle, abs) = super::bounded_expiries(now, 1800, 43200, None);
+        assert_eq!(idle, now + Duration::seconds(1800));
+        assert_eq!(abs, now + Duration::seconds(43200));
+
+        // Grant expires in 10 minutes: both absolute and idle cap to +10m.
+        let cap = now + Duration::seconds(600);
+        let (idle, abs) = super::bounded_expiries(now, 1800, 43200, Some(cap));
+        assert_eq!(idle, cap);
+        assert_eq!(abs, cap);
+
+        // Grant expires in 2 hours: absolute caps at +2h, idle stays at +30m.
+        let cap_2h = now + Duration::seconds(7200);
+        let (idle, abs) = super::bounded_expiries(now, 1800, 43200, Some(cap_2h));
+        assert_eq!(idle, now + Duration::seconds(1800));
+        assert_eq!(abs, cap_2h);
     }
 }

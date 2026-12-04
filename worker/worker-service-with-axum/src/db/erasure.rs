@@ -9,13 +9,18 @@ use uuid::Uuid;
 
 use crate::Result;
 
-/// Whether `workers` holds `id`, and if so whether it is active.
+/// Whether `workers` holds `id`, and if so whether it is active, **locking
+/// the row** until the caller's transaction ends.
+///
+/// An erasure calls this first. It then waits for any update in flight, so the
+/// rows that update inserts are there to be deleted, and no later writer can
+/// slip in before the commit (`tasks.md` AUD-C2).
 ///
 /// # Errors
 ///
 /// When the query fails.
 pub async fn worker_activity(conn: &mut PgConnection, id: Uuid) -> Result<Option<bool>> {
-    let active = sqlx::query_scalar!("SELECT active FROM workers WHERE id = $1", id)
+    let active = sqlx::query_scalar!("SELECT active FROM workers WHERE id = $1 FOR UPDATE", id)
         .fetch_optional(&mut *conn)
         .await?;
     Ok(active)
@@ -183,4 +188,119 @@ pub async fn withdraw_links(conn: &mut PgConnection, id: Uuid) -> Result<u64> {
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// Each `find_*` below takes `only`: `None` selects candidates, and `Some`
+/// asks whether that one record still matches the same predicate, which a
+/// sweep does again under the row lock before erasing it.
+///
+/// Find inactive (non-soft-deleted) worker ids whose `updated_at` predates `cutoff`,
+/// excluding already-erased tombstones (`NW-13`).
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn find_inactive_older_than(
+    db: impl sqlx::PgExecutor<'_>,
+    cutoff: chrono::DateTime<chrono::Utc>,
+    limit: u64,
+    only: Option<Uuid>,
+) -> Result<Vec<Uuid>> {
+    let ids = sqlx::query_scalar!(
+        "SELECT w.id
+         FROM workers w
+         WHERE w.active = FALSE
+           AND w.deleted_at IS NULL
+           AND w.updated_at < $1
+           AND ($3::uuid IS NULL OR w.id = $3)
+         ORDER BY w.updated_at ASC
+         LIMIT $2",
+        cutoff,
+        super::to_i64(limit),
+        only,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids)
+}
+
+/// Find soft-deleted worker ids whose `deleted_at` predates `cutoff`, skipping
+/// records already scrubbed into an `(erased)` tombstone (`NW-13`).
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn find_deleted_older_than(
+    db: impl sqlx::PgExecutor<'_>,
+    cutoff: chrono::DateTime<chrono::Utc>,
+    limit: u64,
+    only: Option<Uuid>,
+) -> Result<Vec<Uuid>> {
+    let ids = sqlx::query_scalar!(
+        "SELECT w.id
+         FROM workers w
+         WHERE w.deleted_at IS NOT NULL
+           AND w.deleted_at < $1
+           AND NOT (
+               w.active = FALSE
+               AND w.gender = 'unknown'
+               AND w.content_hash IS NULL
+               AND EXISTS (
+                   SELECT 1 FROM worker_names n
+                   WHERE n.worker_id = w.id
+                     AND n.family = '(erased)'
+                     AND n.is_primary = TRUE
+               )
+           )
+           AND ($3::uuid IS NULL OR w.id = $3)
+         ORDER BY w.deleted_at ASC
+         LIMIT $2",
+        cutoff,
+        super::to_i64(limit),
+        only,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids)
+}
+
+/// Find deceased worker ids whose death date (falling back to `updated_at`) predates
+/// `cutoff`, skipping already-erased tombstones (`NW-13`).
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn find_deceased_older_than(
+    db: impl sqlx::PgExecutor<'_>,
+    cutoff: chrono::DateTime<chrono::Utc>,
+    limit: u64,
+    only: Option<Uuid>,
+) -> Result<Vec<Uuid>> {
+    let ids = sqlx::query_scalar!(
+        "SELECT w.id
+         FROM workers w
+         WHERE w.deceased = TRUE
+           AND COALESCE(w.deceased_datetime, w.updated_at) < $1
+           AND NOT (
+               w.deleted_at IS NOT NULL
+               AND w.active = FALSE
+               AND w.gender = 'unknown'
+               AND w.content_hash IS NULL
+               AND EXISTS (
+                   SELECT 1 FROM worker_names n
+                   WHERE n.worker_id = w.id
+                     AND n.family = '(erased)'
+                     AND n.is_primary = TRUE
+               )
+           )
+           AND ($3::uuid IS NULL OR w.id = $3)
+         ORDER BY COALESCE(w.deceased_datetime, w.updated_at) ASC
+         LIMIT $2",
+        cutoff,
+        super::to_i64(limit),
+        only,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids)
 }

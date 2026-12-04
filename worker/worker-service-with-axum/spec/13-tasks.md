@@ -3,9 +3,13 @@
 Spec-driven work breakdown. Tick the box when an automated test or
 clearly described manual check confirms the acceptance criterion.
 
+- [x] **CUR-1 — Signed cursor pagination on `GET /api/workers`, `GET /api/workers/search`, and `GET /api/workers/review-queue`.** *(done 2026-12-03)* Replaced bounded `?offset=` pagination (`MAX_LIST_OFFSET`, `limit.min(100)`, and `review_queue::list`'s 500-row clamp) with `axa::cursor_pagination::CursorPage` + `CURSOR_KEY` (`src/cursor_key.rs`, init in `App::after_routes`), returning `Link: rel="next"` while more rows follow (decided before ABAC visibility filtering) and refusing `limit=0`, `limit > 500`, or forged/mismatched cursors with `422 invalid_page`. Verified by `page_tests`, `tests/api_integration_test.rs`, and `tests/review_queue_paging.rs` (repo `tasks.md` CUR-1).
+- [x] **NW-14 — Whole-workforce bulk export (JSONL / CSV / TSV).** *(done 2026-12-02)* Implements export half of T-11 / persistence §10.4 (`src/bulk/`, migration `2026120200000003_create_bulk_jobs`, `WorkerRepository::list_for_export`, `BulkJobWorker`, `reconcile`, `sweep`, and `bulk_artifact_sweep` task): `POST /api/workers/export`, `GET /api/workers/export/{id}`, `GET /api/workers/bulk-jobs`, `GET /api/workers/bulk-jobs/{id}` with bounded-memory temp-file spool streaming (`ArtifactStore::put_stream`), per-record ABAC visibility/obligation enforcement (`apply_export_masking`), `masking_profile=full` and `include_soft_deleted=true` gated to `Action::Destructive`, idempotent submit (`Idempotency-Key`), and delivery-gating `EXPORT` audit rows (`WorkerBulkExport`) even on zero-row exports. Verified by codec/masking/store unit tests and `tests/bulk_export_http.rs` against Postgres (repo `tasks.md` NW-14, NHS Wales NWS-A9).
+- [x] **NW-13 — Controller-configured retention and scheduled purge.** *(done 2026-12-02)* `src/compliance/retention.rs` + `src/tasks/retention_sweep.rs` enforce `WORKER_RETENTION_INACTIVE_DAYS`, `WORKER_RETENTION_DELETED_DAYS`, `WORKER_RETENTION_DECEASED_DAYS`, and `WORKER_AUDIT_RETENTION_DAYS` (with `WORKER_RETENTION_SWEEP_SECS` and `WORKER_RETENTION_BATCH_SIZE`): aged records are purged via `erasure::erase_with_basis(..., "retention_schedule", Some(rule))` and expired `audit_log` rows have PII/snapshots redacted (`redacted_at = now()`) while preserving `prev_hash`, `prev_hash_sha3`, `hash`, `hash_sha3`, `mac`, `ip_commitment`, and `seq` so `/api/audit/verify` keeps verifying linkage; active posture is exposed under `retention` on `GET /api/compliance`. Verified by unit tests and `db_retention_sweep_purges_records_and_audit_rows_while_keeping_chain_verifiable` against Postgres (repo `tasks.md` NW-13, NHS Wales NWS-A8, NWS-A6).
 - [x] **A merge no longer doubles a shared address.** *(done 2026-11-21)* The merge copied every address of the duplicate although its comment said "not already present", so the survivor held a shared address twice. A held address is now skipped; a unit test in `src/api/rest/handlers.rs` fails without the fix.
 - [x] **SEC-M10 — a far-future `since` no longer panics.** *(done 2026-11-21)* `GET /api/workers/links?since=2999-…` panicked into a `500` through an `i64`-nanosecond conversion that ends in 2262. `db/convert.rs` now converts through seconds and the sub-second part; caller input is fallible (`422` out of range). `tests/bulk_links_http.rs` fails without the fix. Repo `tasks.md` SEC-M10.
 - [x] **SEC-G10 — FHIR writes take the record-level decision.** *(done 2026-11-20)* `PUT` and `DELETE /fhir/Practitioner/{id}` now load the stored worker and run `authorize_record` on it, as `PUT` / `DELETE /api/workers/{id}` do, so a `resource.*` policy cannot be bypassed through FHIR; an unknown id is `404 not-found` rather than a `500`. Found while raising coverage: with a policy refusing writes to an inactive worker, a FHIR `PUT` returned `200` and changed it. `tests/fhir_write_abac.rs` pins refusal, permission and `404`; `tests/fhir_crud.rs` adds create/update/search/delete and `/fhir/metadata`; `tests/assessments_http.rs` adds assessment read/update/delete/profile, including `404` through another worker's id. Repo `tasks.md` SEC-G10.
+- [x] **NW-7 — SIEM export of the audit trail via OTLP/HTTP JSON Logs.** *(done 2026-12-02)* `src/compliance/siem_export.rs` ships committed `audit_log` rows monotonically by `seq` to `WORKER_SIEM_ENDPOINT` (`POST .../v1/logs`, optional `WORKER_SIEM_BEARER_TOKEN_FILE`, persistent `siem_export_cursor` table via `2026120200000002_siem_export_cursor`), carrying integrity hashes/MACs (`prev_hash`, `prev_hash_sha3`, `hash`, `hash_sha3`, `mac`) and governance context while omitting `old_values`/`new_values` snapshots; non-loopback plain `http://` is refused unless `WORKER_SIEM_ALLOW_INSECURE=true`. Verified by DB-free unit + loopback HTTP tests and DB-gated retry/cursor tests (repo `tasks.md` NW-7, NHS Wales NWS-A6).
 - [x] **NW-6 — GDPR residency and lawful-basis declarations.** *(done 2026-11-20)* `DataProtection` in `src/compliance/mod.rs`, ported from care-pathway: `WORKER_DATA_RESIDENCY`, `WORKER_LAWFUL_BASIS`, `WORKER_ART9_CONDITION`, `WORKER_TRANSFER_SAFEGUARD`, reported under `data_protection` at `GET /api/compliance` and stamped on each audited access with a `cross_border` flag (repo `tasks.md` NW-6, NHS Wales NWS-H1). Read through a lookup so tests need no process environment. Verified by unit tests (conservative cross-border rule, including `ukraine` not being inside `uk`), the DB suites, and a live server: residency `uk`, an export to `us-east-1` recorded `cross_border: true`, one to `uk-south` `false`, `/api/audit/verify` intact. Also corrects the module docs, which still listed erasure and record integrity as not adopted.
 - [x] **KC-1 — optional Keycloak bearer acceptance; PASETO becomes a cargo feature.** *(done 2026-09-29)* `keycloak` feature (off by default) accepts Keycloak access tokens on the REST guard, extractors and gRPC via `auth::request_claims` / `token_claims` / `enforce_request`, configured by `WORKER_KEYCLOAK_*`, mapped onto the same ABAC `Claims`; `paseto` (default) gates `Verifier`, key fetch and refresh. Verified in four feature shapes; DB-free `tests/keycloak_guard.rs`. See `agents/share/runbooks/keycloak-sso.md`.
 - [x] **2026-09-07 — prost 0.13 → 0.14 / tonic 0.12 → 0.14 migration.**
@@ -288,16 +292,15 @@ clearly described manual check confirms the acceptance criterion.
   per [bulk import / export](../../../agents/share/bulk-import-export.md)
   (the uniform contract; only Worker's stable keys + CSV columns +
   export sensitivity differ, §10).
-  - [ ] Migration adding the `bulk_jobs` table (shared §3 schema) with the
-    `UNIQUE (entity, kind, idempotency_key)` retried-submit key.
+  - [x] Migration adding the `bulk_jobs` table (shared §3 schema) with the
+    `UNIQUE (entity, kind, idempotency_key)` retried-submit key (`NW-14`, `2026120200000003_create_bulk_jobs`).
   - [ ] The five endpoints (shared §4): `POST` / `GET
-    /api/workers/import`, `POST` / `GET /api/workers/export`, and
-    `GET /api/workers/bulk-jobs` (list + by-id).
-  - [ ] `bg_pg` background worker draining `queued → running →
-    completed | completed_with_errors | failed` with progress updates.
-  - [ ] JSONL (lossless reference) + CSV (the §10.4 column set /
-    flattening) codecs; Parquet **export-first, feature-gated** (import
-    is roadmap).
+    /api/workers/import`, [x] `POST` / `GET /api/workers/export`, and
+    [x] `GET /api/workers/bulk-jobs` (list + by-id) (`NW-14` delivered export + job status/list; import endpoints remain).
+  - [x] `bg_pg` background worker draining `queued → running →
+    completed | completed_with_errors | failed` (export path delivered in `NW-14`).
+  - [x] JSONL (lossless reference) + CSV/TSV (the §10.4 column set /
+    flattening) export codecs (`NW-14`); import codecs + optional Parquet remain.
   - [ ] Per-row import pipeline reusing the **single-create validators +
     worker-matcher + review queue** verbatim: parse + validate →
     upsert-by-stable-key (person-level identifier `(identifier_type,
@@ -309,17 +312,12 @@ clearly described manual check confirms the acceptance criterion.
     field, code, message`); one bad row never aborts the load; final
     counts reconcile (`rows_total = created + upserted + to_review +
     errored`).
-  - [ ] Export **masking + audit**: `masking_profile` (masked default;
-    full/unmasked gated to HR-admin / credentialing-officer),
-    `include_soft_deleted` gated, scoped by the existing list/search
-    filter; **every export audited** (actor, filter, format, count,
-    profile) — even a zero-row export.
-  - **Acceptance:** integration tests cover idempotent re-import (same
-    file → same state, no duplicates), per-row error report (one invalid
-    row skipped + reported, valid rows commit), keyless-row dedupe → review
-    queue with `provenance = import`, masked vs full export (full requires
-    elevated role), and that an export — including a zero-row export —
-    writes an audit record.
+  - [x] Export **masking + audit**: `masking_profile` (masked default;
+    full/unmasked + `include_soft_deleted` gated to `Action::Destructive`),
+    per-record ABAC visibility/masking obligations, scoped by search query or
+    deterministic keyset paging; **every export audited** (actor, filter, format,
+    count, profile, access context) — even a zero-row export (`NW-14`).
+  - **Acceptance:** integration tests cover export (`tests/bulk_export_http.rs`: masked vs full, `include_soft_deleted`, zero-row audit, ABAC omission/obligations, idempotency); remaining acceptance checks cover idempotent re-import, per-row error report, and keyless-row dedupe → review queue.
 - [x] **T-12 — FHIR R5 API** (`Practitioner`) — adopt the family contract.
   *(Done 2026-07-07.)* Reconciled the prototype: `resourceType` switched
   `Worker` → **`Practitioner`** (`FhirWorker::new`), routes re-pointed

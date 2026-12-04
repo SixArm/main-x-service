@@ -320,11 +320,11 @@ impl S3ArtifactStore {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "us-east-1".to_string());
 
-        // rustls on ring, never aws-lc-rs (this family has one crypto
-        // backend); the SDK's own default client would pull in aws-lc-rs.
+        // rustls on aws-lc-rs, named explicitly: it offers the post-quantum
+        // hybrid first (spec/post-quantum-cryptography/main-x-service.md).
         let http_client = aws_smithy_http_client::Builder::new()
             .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
-                aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+                aws_smithy_http_client::tls::rustls_provider::CryptoMode::AwsLc,
             ))
             .build_https();
 

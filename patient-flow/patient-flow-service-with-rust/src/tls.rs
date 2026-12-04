@@ -1,13 +1,13 @@
 //! The process-default TLS provider, installed before any HTTP client is built.
 //!
 //! `reqwest`'s `rustls-no-provider` feature brings no crypto backend and
-//! panics when a client is built with none installed; `ring` is the family's
-//! one backend. Every client in this crate is built through here.
+//! panics when a client is built with none installed; `aws-lc-rs` is the
+//! family's backend, for the post-quantum hybrid `X25519MLKEM768`. Every client in this crate is built through here.
 
-/// Install `ring` as the process default. Only the first call does anything;
+/// Install `aws-lc-rs` as the process default. Only the first call does anything;
 /// an `Err` means a provider is already installed, which is fine.
 pub fn install_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 /// `reqwest::Client::new()` with the provider installed first.

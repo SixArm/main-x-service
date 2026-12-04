@@ -84,6 +84,46 @@ async function stubApi(page: Page) {
     if (path === `/api/instances/${INSTANCE_PID}/clock` && method === "POST") {
       return json({ ok: true });
     }
+    if (path === "/api/instances/instruments" && method === "GET") {
+      return json({
+        note: "A screen is not a diagnosis.",
+        instruments: [
+          {
+            id: "ipat",
+            name: "Intensive care Psychological Assessment Tool (IPAT)",
+            category: "mental_health",
+            administration: "clinician",
+            min: 0,
+            max: 20,
+            screen_at: 7,
+            citation: "Wade DM et al. Crit Care 2014;18:519",
+            licence: "unconfirmed",
+            licence_note: "Open-access journal; check reuse terms.",
+            loinc: null,
+          },
+        ],
+      });
+    }
+    if (
+      path === `/api/instances/${INSTANCE_PID}/measures` &&
+      method === "POST"
+    ) {
+      const body = req.postDataJSON() as {
+        instrument?: string;
+        value_numeric: number;
+      };
+      return json({
+        id: 1,
+        instance_pid: INSTANCE_PID,
+        name: "Intensive care Psychological Assessment Tool (IPAT)",
+        value_numeric: body.value_numeric,
+        value_text: null,
+        unit: null,
+        recorded_on: "2026-06-15",
+        instrument: body.instrument ?? null,
+        screen_positive: body.value_numeric >= 7,
+      });
+    }
 
     // Insight lenses.
     if (path === "/api/care-pathways/insights/directory") {
@@ -264,6 +304,28 @@ test("board: records a segment and starts the clock (CPFE-T3)", async ({
 
   await expect(page.getByTestId("record-success")).toContainText(
     'Segment "First consultation" recorded.',
+  );
+});
+
+test("board: instrument picker range-checks and records a measure (TI-5)", async ({
+  page,
+}) => {
+  await page.goto("/board", { waitUntil: "networkidle" });
+  const panel = page.getByTestId("record-measure-panel");
+  await expect(panel).toBeVisible();
+
+  await page.getByTestId("measure-instance").selectOption(INSTANCE_PID);
+  await page.getByTestId("measure-instrument").selectOption("ipat");
+  await expect(page.getByTestId("instrument-meta")).toContainText("0–20");
+
+  await page.getByTestId("measure-score").fill("25");
+  await page.getByTestId("measure-submit").click();
+  await expect(page.getByTestId("measure-error")).toContainText("0–20");
+
+  await page.getByTestId("measure-score").fill("11");
+  await page.getByTestId("measure-submit").click();
+  await expect(page.getByTestId("measure-success")).toContainText(
+    "Screen positive",
   );
 });
 

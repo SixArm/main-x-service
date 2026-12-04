@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Changed — outbound TLS prefers post-quantum key exchange
+
+- TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the
+  hybrid `X25519MLKEM768` is offered first; a peer without it still gets a
+  classical group. PostgreSQL connections are **not** covered:
+  `sqlx` still takes `ring`. See
+  [post-quantum cryptography](../../spec/post-quantum-cryptography/main-x-service.md). Test: `tests/post_quantum_tls.rs`.
+
 ### Fixed — a multi-byte postal code no longer panics the address scorer (SEC-M11)
 
 - `matching::algorithms::location_matching::match_address` compared

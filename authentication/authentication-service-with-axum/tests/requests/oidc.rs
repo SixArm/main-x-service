@@ -153,6 +153,8 @@ fn clear_oidc_env() {
         std::env::remove_var("AUTH_OIDC_REDIRECT_URL");
         std::env::remove_var("AUTH_OIDC_CLAIM_MAP");
         std::env::remove_var("AUTH_OIDC_JIT_PROVISIONING");
+        std::env::remove_var("AUTH_OIDC_REQUIRED_AMR");
+        std::env::remove_var("AUTH_OIDC_REQUIRED_ACR");
     }
 }
 
@@ -601,6 +603,100 @@ async fn callback_provisions_an_unknown_identity_when_jit_is_on() {
             users::Model::find_by_email(&ctx.db, email).await.is_ok(),
             "account provisioned"
         );
+    })
+    .await;
+    clear_oidc_env();
+}
+
+/// NW-2: when `AUTH_OIDC_REQUIRED_AMR` is configured, an ID token lacking an
+/// accepted MFA `amr` value is refused with `403`, audited as `mfa_required`
+/// without updating user attributes or issuing a bridge token, and an ID token
+/// carrying `["pwd", "mfa"]` succeeds.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test --features oidc -- --ignored`"]
+async fn callback_enforces_required_amr_mfa_and_audits_refusal() {
+    use authentication_service::models::{auth_events::Model as AuthEvent, users};
+
+    let (issuer, stub) = serve_stub_idp().await;
+    set_oidc_env(
+        &issuer,
+        "http://localhost:3000/api/auth/oidc/callback",
+        Some(r#"{"dept":"dept"}"#),
+        false,
+    );
+    // SAFETY: see `set_oidc_env`; `#[serial]` prevents cross-test races.
+    unsafe {
+        std::env::set_var("AUTH_OIDC_REQUIRED_AMR", "mfa,hwk");
+    }
+
+    request::<App, _, _>(|request, ctx| async move {
+        let email = "mfa.user@example.com";
+        users::Model::create_passwordless(&ctx.db, email, "MFA User")
+            .await
+            .expect("seed user");
+
+        let complete_with_amr = |amr: Value| {
+            let request = &request;
+            let issuer = &issuer;
+            let stub = &stub;
+            async move {
+                let login = request.get("/api/auth/oidc/login").await;
+                let location = login.header("location").to_str().unwrap().to_string();
+                let query: std::collections::HashMap<_, _> = url::Url::parse(&location)
+                    .unwrap()
+                    .query_pairs()
+                    .into_owned()
+                    .collect();
+                let flow_cookie = login
+                    .header("set-cookie")
+                    .to_str()
+                    .unwrap()
+                    .split(';')
+                    .next()
+                    .unwrap()
+                    .to_string();
+                let now = chrono::Utc::now().timestamp();
+                let claims = json!({
+                    "iss": issuer, "sub": "idp-subject-mfa", "aud": "test-client",
+                    "exp": now + 300, "iat": now, "nonce": query["nonce"],
+                    "email": email, "email_verified": true,
+                    "dept": "cardiology",
+                    "amr": amr,
+                });
+                *stub.id_token.lock().expect("lock") = Some(sign_id_token(&claims, "test-kid"));
+                request
+                    .get(&format!(
+                        "/api/auth/oidc/callback?code=stub-code&state={}",
+                        query["state"]
+                    ))
+                    .add_header(
+                        axum::http::header::COOKIE,
+                        flow_cookie.parse::<axum::http::HeaderValue>().unwrap(),
+                    )
+                    .await
+            }
+        };
+
+        // 1. Single-factor `["pwd"]` is refused with 403 and audited as `mfa_required`.
+        let denied = complete_with_amr(json!(["pwd"])).await;
+        assert_eq!(denied.status_code(), 403, "{}", denied.text());
+        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+        assert_eq!(
+            user.attributes,
+            json!({}),
+            "attributes must not be updated when MFA fails"
+        );
+        let audited = AuthEvent::recent(&ctx.db, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .any(|e| e.event == "oidc_sign_in" && e.detail.as_deref() == Some("mfa_required"));
+        assert!(audited, "MFA refusal must be audited");
+
+        // 2. Multi-factor `["pwd", "mfa"]` succeeds and redirects to /verify bridge.
+        let allowed = complete_with_amr(json!(["pwd", "mfa"])).await;
+        assert_eq!(allowed.status_code(), 303, "{}", allowed.text());
     })
     .await;
     clear_oidc_env();

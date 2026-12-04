@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE siem_export_cursor SET last_exported_seq = 0 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "719b7c95bfd8d62ccf9e3161f99fd9b3ee6e68aedd8ed58e107ef744ed42280a"
+}

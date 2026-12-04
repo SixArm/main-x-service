@@ -68,6 +68,8 @@
 pub mod api;
 /// axa application hooks (boot, routes, migrations).
 pub mod app;
+/// Async streaming bulk workforce export (`NW-14`).
+pub mod bulk;
 /// Request limits per client and a lockout after failed authentication.
 pub mod client_limits;
 /// Regulatory-compliance controls: the tamper-evident audit chain and
@@ -76,6 +78,8 @@ pub mod client_limits;
 pub mod compliance;
 /// Configuration structs and environment loading.
 pub mod config;
+/// The secret that signs page cursors (`CURSOR_KEY`).
+pub mod cursor_key;
 /// PostgreSQL persistence: row structs, repositories, audit log, outbox.
 pub mod db;
 /// Crate-wide error type and `Result` alias.

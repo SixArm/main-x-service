@@ -19,34 +19,54 @@
 
     let query = $state("");
     let workers = $state<Worker[]>([]);
-    let total = $state(0);
+    let next = $state<string | null>(null);
     let loading = $state(false);
+    let loadingMore = $state(false);
     let error = $state<string | null>(null);
     let fuzzy = $state(true);
     let phonetic = $state(false);
 
     const repo = WorkerRepository.withFetch();
 
-    // Run a search; an empty query becomes "*" to list everything. Resets
-    // results on failure so stale rows aren't shown alongside an error.
+    // Run a search (or list all when empty). Resets results on failure so
+    // stale rows aren't shown alongside an error.
     async function runSearch(q: string) {
         loading = true;
         error = null;
+        next = null;
         try {
-            const res = await repo.search({
-                q: q || "*",
-                limit: 50,
-                fuzzy,
-                phonetic,
-            });
+            const trimmed = q.trim();
+            const res = trimmed
+                ? await repo.search({
+                      q: trimmed,
+                      limit: 50,
+                      fuzzy,
+                      phonetic,
+                  })
+                : await repo.list({ limit: 50 });
             workers = res.items;
-            total = res.total;
+            next = res.next;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
             workers = [];
-            total = 0;
+            next = null;
         } finally {
             loading = false;
+        }
+    }
+
+    async function loadMore() {
+        if (!next || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const res = await repo.nextPage(next);
+            workers = [...workers, ...res.items];
+            next = res.next;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -90,13 +110,26 @@
         <span class="muted" style="margin-left: auto">
             {loading
                 ? t("common.loading")
-                : total === 1
+                : workers.length === 1 && !next
                   ? t("workers.recordsOne")
-                  : tf("workers.recordsOther", { count: total })}
+                  : tf("workers.recordsOther", {
+                        count: next ? `${workers.length}+` : workers.length,
+                    })}
         </span>
     </div>
     {#if error}
         <div class="banner error">{error}</div>
     {/if}
     <WorkerGrid {workers} onselect={openWorker} />
+    {#if next}
+        <div class="row">
+            <button
+                type="button"
+                onclick={() => void loadMore()}
+                disabled={loadingMore}
+            >
+                {loadingMore ? t("common.loading") : t("list.more")}
+            </button>
+        </div>
+    {/if}
 </section>

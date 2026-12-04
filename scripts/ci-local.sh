@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Run the CI gate on this machine — spec/local-ci/index.md, tasks.md LCI-1.
 #
@@ -34,10 +34,10 @@
 # Not a substitute for hosted CI: this host is not the CI host (see the
 # Apple-Silicon-vs-Linux note in spec/local-ci/index.md §1).
 
-set -uo pipefail
+set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${ROOT}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}" || exit 1
 
 TIER="${1:-fast}"
 case "${TIER}" in
@@ -45,10 +45,13 @@ case "${TIER}" in
   *) echo "usage: scripts/ci-local.sh [fast|full]" >&2; exit 2 ;;
 esac
 
-export CI_CHANGED_SINCE="${CI_CHANGED_SINCE-origin/main}"
-export CI=1
+CI_CHANGED_SINCE="${CI_CHANGED_SINCE-origin/main}"
+export CI_CHANGED_SINCE
+CI=1
+export CI
 # Select uncommitted edits too (hosted CI never sets this).
-export CI_INCLUDE_WORKTREE=1
+CI_INCLUDE_WORKTREE=1
+export CI_INCLUDE_WORKTREE
 
 OUT=".ci-local"
 LOGS="${OUT}/logs"
@@ -56,14 +59,17 @@ mkdir -p "${LOGS}"
 RUN_ID="$(date +%Y%m%dT%H%M%S)"
 
 COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-if [[ -z "$(git status --porcelain 2>/dev/null)" ]]; then CLEAN=true; else CLEAN=false; fi
+COMMIT_SHORT="$(printf '%.8s' "${COMMIT}")"
+if [ -z "$(git status --porcelain 2>/dev/null)" ]; then CLEAN=true; else CLEAN=false; fi
 HOST="$(uname -sm)"
 V_RUSTC="$(rustc -V 2>/dev/null || echo none)"
 V_NODE="$(node -v 2>/dev/null || echo none)"
 V_PNPM="$(pnpm -v 2>/dev/null || echo none)"
 
-FAILED=()
-SKIPPED=()
+FAILED_LIST=""
+FAILED_COUNT=0
+SKIPPED_LIST=""
+SKIPPED_COUNT=0
 PASSED=0
 
 record() { # stage target outcome seconds
@@ -72,50 +78,97 @@ record() { # stage target outcome seconds
     "${V_RUSTC}" "${V_NODE}" "${V_PNPM}" "${HOST}" >> "${OUT}/results.jsonl"
 }
 
+add_failed() {
+  FAILED_COUNT=$((FAILED_COUNT + 1))
+  if [ -z "${FAILED_LIST}" ]; then
+    FAILED_LIST="$1"
+  else
+    FAILED_LIST="${FAILED_LIST}
+$1"
+  fi
+}
+
+add_skipped() {
+  SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
+  if [ -z "${SKIPPED_LIST}" ]; then
+    SKIPPED_LIST="$1"
+  else
+    SKIPPED_LIST="${SKIPPED_LIST}
+$1"
+  fi
+}
+
 skip() { # stage target reason
   echo "==> $1 [$2]: SKIPPED: $3"
-  SKIPPED+=("$1 [$2]: $3")
+  add_skipped "$1 [$2]: $3"
   record "$1" "$2" skipped 0
 }
 
 # run <stage> <target> <command...> — output teed to a per-stage log.
 run() {
-  local stage="$1" target="$2"; shift 2
-  local log="${LOGS}/${RUN_ID}-${stage}-${target//\//_}.log"
-  echo "==> ${stage} [${target}]"
-  local start=${SECONDS} rc
-  "$@" 2>&1 | tee "${log}"
-  rc=${PIPESTATUS[0]}
-  local secs=$((SECONDS - start))
-  if [[ ${rc} -eq 0 ]]; then
-    PASSED=$((PASSED + 1)); record "${stage}" "${target}" pass "${secs}"
+  _stage="$1"
+  _target="$2"
+  shift 2
+  _target_safe="$(printf '%s' "${_target}" | tr '/' '_')"
+  _log="${LOGS}/${RUN_ID}-${_stage}-${_target_safe}.log"
+  echo "==> ${_stage} [${_target}]"
+  _start="$(date +%s)"
+  _rc_file="$(mktemp)"
+  (
+    "$@"
+    printf '%s\n' "$?" > "${_rc_file}"
+  ) 2>&1 | tee "${_log}"
+  _rc="$(cat "${_rc_file}" 2>/dev/null || echo 1)"
+  rm -f "${_rc_file}"
+  _secs=$(( $(date +%s) - _start ))
+  if [ "${_rc}" -eq 0 ]; then
+    PASSED=$((PASSED + 1))
+    record "${_stage}" "${_target}" pass "${_secs}"
   else
-    echo "    FAILED (exit ${rc}, ${secs}s) — log: ${log}" >&2
-    FAILED+=("${stage} [${target}]"); record "${stage}" "${target}" fail "${secs}"
+    echo "    FAILED (exit ${_rc}, ${_secs}s) — log: ${_log}" >&2
+    add_failed "${_stage} [${_target}]"
+    record "${_stage}" "${_target}" fail "${_secs}"
   fi
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
 pg_up() {
-  (exec 3<>"/dev/tcp/${POSTGRES_HOST:-localhost}/${POSTGRES_PORT:-5432}") 2>/dev/null
+  _pg_host="${POSTGRES_HOST:-localhost}"
+  _pg_port="${POSTGRES_PORT:-5432}"
+  if have pg_isready; then
+    pg_isready -q -h "${_pg_host}" -p "${_pg_port}" >/dev/null 2>&1
+    return $?
+  elif have nc; then
+    nc -z "${_pg_host}" "${_pg_port}" >/dev/null 2>&1
+    return $?
+  elif have python3; then
+    python3 -c 'import socket, sys; s = socket.create_connection((sys.argv[1], int(sys.argv[2])), 1); s.close()' \
+      "${_pg_host}" "${_pg_port}" >/dev/null 2>&1
+    return $?
+  else
+    return 1
+  fi
 }
 
-echo "ci-local: tier=${TIER} since='${CI_CHANGED_SINCE}' commit=${COMMIT:0:8} clean=${CLEAN}"
-if [[ "${CLEAN}" == false ]]; then
+echo "ci-local: tier=${TIER} since='${CI_CHANGED_SINCE}' commit=${COMMIT_SHORT} clean=${CLEAN}"
+if [ "${CLEAN}" = false ]; then
   echo "ci-local: working tree is dirty; uncommitted edits are selected, and this" >&2
   echo "          run is recorded clean=false (not attestable)." >&2
 fi
 
 # ---- Rust / repo-wide stages ------------------------------------------------
-run fmt   all scripts/ci-check.sh fmt
-run docs  all scripts/ci-check.sh docs
+run fmt    all scripts/ci-check.sh fmt
+run docs   all scripts/ci-check.sh docs
 run clippy all scripts/ci-check.sh clippy
-run test  all scripts/ci-check.sh test
+run test   all scripts/ci-check.sh test
 
-if [[ "${TIER}" == full ]]; then
-  if have cargo-deny; then run deny all scripts/ci-check.sh deny
-  else skip deny all "cargo-deny not installed (cargo install cargo-deny)"; fi
+if [ "${TIER}" = full ]; then
+  if have cargo-deny; then
+    run deny all scripts/ci-check.sh deny
+  else
+    skip deny all "cargo-deny not installed (cargo install cargo-deny)"
+  fi
 
   # ci/msrv.txt is one bare `major.minor` line plus comments.
   MSRV="$(grep -v '^[[:space:]]*#' ci/msrv.txt | tr -d '[:space:]')"
@@ -127,48 +180,96 @@ if [[ "${TIER}" == full ]]; then
 
   run bench all scripts/ci-check.sh bench
 
-  if pg_up; then run test-db all scripts/ci-check.sh test-db
-  else skip test-db all "no Postgres on ${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432} (scripts/test-db.sh up <crate>)"; fi
+  if pg_up; then
+    run test-db all scripts/ci-check.sh test-db
+  else
+    skip test-db all "no Postgres on ${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432} (scripts/test-db.sh up <crate>)"
+  fi
+
+  if have trivy && { { have docker && docker info >/dev/null 2>&1; } || { have podman && podman info >/dev/null 2>&1; }; }; then
+    run container-scan all scripts/ci-check.sh container-scan
+  else
+    skip container-scan all "trivy or a running docker/podman daemon is not available"
+  fi
 fi
+
+# run_in <dir> <command...> — run a command with CWD set to <dir>.
+# shellcheck disable=SC2329
+run_in() {
+  _dir="$1"
+  shift
+  ( cd "${_dir}" && "$@" )
+}
 
 # ---- Front-ends -------------------------------------------------------------
 if ! have pnpm; then
   skip front-end all "pnpm not installed"
 else
-  while IFS= read -r fe; do
-    [[ -z "${fe}" ]] && continue
-    if [[ ! -d "${fe}/node_modules" ]]; then
-      run fe-install "${fe}" bash -c "cd '${fe}' && pnpm install --frozen-lockfile"
-    fi
-    run fe-check  "${fe}" bash -c "cd '${fe}' && pnpm run check"
-    run fe-vitest "${fe}" bash -c "cd '${fe}' && pnpm exec vitest run"
-    run fe-lint   "${fe}" bash -c "cd '${fe}' && pnpm run lint"
-    if [[ "${TIER}" == full ]]; then
-      run fe-build "${fe}" bash -c "cd '${fe}' && pnpm run build"
-      if grep -Fxq "${fe}" ci/front-end-e2e-suites.txt; then
-        # Serial by construction: this loop never backgrounds a suite.
-        run fe-e2e "${fe}" bash -c "cd '${fe}' && pnpm exec playwright test"
-      else
-        echo "==> fe-e2e [${fe}]: not enrolled in ci/front-end-e2e-suites.txt (by design, not a skip)"
+  # Capture discovery output and exit status BEFORE iterating: a process
+  # substitution discards the producer's exit code, turning a broken
+  # discovery script into a silent 0-project pass.
+  fe_rc=0
+  fe_list="$(scripts/ci-front-ends.sh)" || fe_rc=$?
+  if [ "${fe_rc}" -ne 0 ]; then
+    echo "==> front-end [discovery]: FAILED (exit ${fe_rc})" >&2
+    add_failed "front-end [discovery]"
+    record "front-end" "discovery" fail 0
+  else
+    while IFS= read -r fe; do
+      [ -z "${fe}" ] && continue
+      if [ ! -d "${fe}/node_modules" ]; then
+        run fe-install "${fe}" run_in "${fe}" pnpm install --frozen-lockfile
       fi
-    fi
-  done < <(scripts/ci-front-ends.sh)
+      run fe-licenses "${fe}" python3 scripts/check-front-end-licenses.py "${fe}"
+      run fe-check  "${fe}" run_in "${fe}" pnpm run check
+      run fe-vitest "${fe}" run_in "${fe}" pnpm exec vitest run
+      run fe-lint   "${fe}" run_in "${fe}" pnpm run lint
+      if [ "${TIER}" = full ]; then
+        run fe-build "${fe}" run_in "${fe}" pnpm run build
+        if grep -Fxq "${fe}" ci/front-end-e2e-suites.txt; then
+          # Serial by construction: this loop never backgrounds a suite.
+          run fe-e2e "${fe}" run_in "${fe}" pnpm exec playwright test
+        else
+          echo "==> fe-e2e [${fe}]: not enrolled in ci/front-end-e2e-suites.txt (by design, not a skip)"
+        fi
+      fi
+    done <<EOF_FE
+${fe_list}
+EOF_FE
+  fi
 fi
 
 # ---- Verdict ----------------------------------------------------------------
 echo
-echo "ci-local: ${PASSED} passed, ${#FAILED[@]} failed, ${#SKIPPED[@]} skipped  (tier=${TIER}, record: ${OUT}/results.jsonl)"
-for f in ${FAILED[@]+"${FAILED[@]}"}; do echo "  FAILED  ${f}"; done 2>/dev/null
-for s in ${SKIPPED[@]+"${SKIPPED[@]}"}; do echo "  SKIPPED ${s}"; done 2>/dev/null
+echo "ci-local: ${PASSED} passed, ${FAILED_COUNT} failed, ${SKIPPED_COUNT} skipped  (tier=${TIER}, record: ${OUT}/results.jsonl)"
+if [ -n "${FAILED_LIST}" ]; then
+  while IFS= read -r f; do
+    [ -z "${f}" ] && continue
+    echo "  FAILED  ${f}"
+  done <<EOF_FAILED
+${FAILED_LIST}
+EOF_FAILED
+fi
+if [ -n "${SKIPPED_LIST}" ]; then
+  while IFS= read -r s; do
+    [ -z "${s}" ] && continue
+    echo "  SKIPPED ${s}"
+  done <<EOF_SKIPPED
+${SKIPPED_LIST}
+EOF_SKIPPED
+fi
 
-if [[ ${#FAILED[@]} -gt 0 ]]; then
-  echo "ci-local: FAIL"; exit 1
-elif [[ ${#SKIPPED[@]} -gt 0 ]]; then
+if [ "${FAILED_COUNT}" -gt 0 ]; then
+  echo "ci-local: FAIL"
+  exit 1
+elif [ "${SKIPPED_COUNT}" -gt 0 ]; then
   echo "ci-local: PASS WITH SKIPS — the skipped stages above were NOT proven"
-  [[ "${CI_LOCAL_STRICT:-0}" == 1 ]] && exit 3
+  [ "${CI_LOCAL_STRICT:-0}" = 1 ] && exit 3
   exit 0
-elif [[ "${CLEAN}" == false ]]; then
-  echo "ci-local: PASS (dirty tree — not attestable)"; exit 0
+elif [ "${CLEAN}" = false ]; then
+  echo "ci-local: PASS (dirty tree — not attestable)"
+  exit 0
 else
-  echo "ci-local: PASS (${TIER}, clean tree, ${COMMIT:0:8})"; exit 0
+  echo "ci-local: PASS (${TIER}, clean tree, ${COMMIT_SHORT})"
+  exit 0
 fi

@@ -193,6 +193,11 @@ impl App {
         if matches!(cli.command, Command::Start { .. }) {
             crate::magic_link::ensure_from_env().map_err(Error::Message)?;
         }
+        // NWS-H3 / NW-4: fail fast if admin-grant policy env vars are malformed.
+        if matches!(cli.command, Command::Start { .. }) {
+            crate::models::attribute_grants::ensure_policy_from_env().map_err(Error::Message)?;
+            crate::compliance::siem_export::config_from_env().map_err(Error::Message)?;
+        }
         let mut config = ServiceConfig::from_env(&environment, &defaults())?;
         if let Command::Start { binding, port, .. } = &cli.command {
             if let Some(binding) = binding {
@@ -211,6 +216,8 @@ impl App {
             Command::Check | Command::Health { .. } => Ok(()),
             Command::Start { .. } => {
                 crate::compliance::address_retention::spawn(ctx.db.clone())?;
+                crate::compliance::attribute_grant_expiry::spawn(ctx.db.clone())?;
+                crate::compliance::siem_export::spawn(ctx.db.clone())?;
                 let router = Self::router(&ctx)?;
                 server::serve(router, &ctx.config.server).await?;
                 Ok(())

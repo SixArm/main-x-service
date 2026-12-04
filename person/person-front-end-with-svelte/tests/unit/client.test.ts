@@ -2,7 +2,7 @@
 // problem errors, query-string building, and 204 handling. Uses an injected
 // fake fetch so no network is involved.
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiClient, ApiError } from "../../src/lib/api/client";
+import { ApiClient, ApiError, nextLink } from "../../src/lib/api/client";
 
 // Cast a plain async function to the `fetch` type so it can be injected.
 function mockFetch(
@@ -203,5 +203,39 @@ describe("ApiClient CSRF header", () => {
     });
     await client.post("/api/persons", { body: {} });
     expect(capturedHeaders?.has("x-csrf-token")).toBe(false);
+  });
+});
+
+describe("nextLink and getWithLink", () => {
+  it("extracts same-origin rel=next paths and rejects external/scheme-relative targets", () => {
+    expect(nextLink(null)).toBeNull();
+    expect(
+      nextLink('</api/persons?limit=10&cursor=abc>; rel="next"'),
+    ).toBe("/api/persons?limit=10&cursor=abc");
+    expect(
+      nextLink('</api/persons?cursor=first>; rel="prev", </api/persons?cursor=second>; rel=next'),
+    ).toBe("/api/persons?cursor=second");
+    expect(nextLink('<https://evil.example/steal>; rel="next"')).toBeNull();
+    expect(nextLink('<//evil.example/steal>; rel="next"')).toBeNull();
+  });
+
+  it("returns data and parsed next link from getWithLink", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://localhost:5173/api/proxy",
+      fetch: mockFetch(async () =>
+        new Response(JSON.stringify([{ id: "p1" }]), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '</api/persons?limit=1&cursor=c2>; rel="next"',
+          },
+        }),
+      ),
+    });
+    const res = await client.getWithLink<Array<{ id: string }>>("/api/persons", {
+      query: { limit: 1 },
+    });
+    expect(res.data).toEqual([{ id: "p1" }]);
+    expect(res.next).toBe("/api/persons?limit=1&cursor=c2");
   });
 });

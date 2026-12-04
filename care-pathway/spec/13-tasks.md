@@ -1541,17 +1541,10 @@ manual check confirms it. Split tasks too big for one PR
   depend on. Then T-15e and T-15f, which are independent. T-15g only on
   demand. Each sub-task is one three-part PR (spec + code + test).
 
-  - [ ] **T-15a — Sensitivity follows content, not only setting.**
-    *(Condition-code half done 2026-11-13: `auth::is_mental_health_code`
-    plus `tests/masking.rs`; see the service spec §13 entry of that date.
-    **Correction, same day:** the other half is not "waits on T-15b". The
-    instance handlers (`controllers/instances.rs`, `controllers/tba.rs`)
-    take **no record-level decision at all**: only the blanket guard
-    stands in front of an enrolment, its steps, its measures and its
-    segments. So widening `sensitive_setting` protects the template read,
-    links and exports, and **does not** reach the patient-level data this
-    task was meant to protect. That is [T-15h](#t-15h); the bullet below
-    cannot be met without it.)*
+  - [x] **T-15a — Sensitivity follows content, not only setting.**
+    *(Done: condition-code half 2026-11-13 `auth::is_mental_health_code`
+    + `tests/masking.rs`; instance-layer half 2026-11-14 via T-15h
+    `controllers/access.rs` + `tests/instance_authz.rs`.)*
     `care_pathway_resource_attrs` sets `sensitive_setting=true` for a
     `mental_health` or `palliative` `care_setting` **or** when any
     `condition_codes` entry is ICD-10 chapter V (`F00`–`F99`) or
@@ -1661,7 +1654,20 @@ manual check confirms it. Split tasks too big for one PR
       when either cell is small (secondary suppression); the response
       echoes the window and anchor used.
 
-  - [ ] **T-15d — Before/after as a run chart, not a headline.** The
+  - [x] **T-15d — Before/after as a run chart, not a headline.**
+    **Done 2026-12-02** (`src/screening.rs` `run_chart` / `split_sides`,
+    `src/split.rs` `EnrolledBefore` / `EnrolledFrom`,
+    `src/controllers/screening.rs`
+    `GET /api/care-pathways/{pathway}/screening/run-chart`,
+    `tests/requests/instances.rs`, `tests/instance_authz.rs`, OpenAPI
+    `src/openapi.rs`). Groups enrolment cohorts by `month` / `quarter`,
+    computes pooled-`p_bar` 3-sigma Shewhart `ucl`/`lcl` over
+    unsuppressed periods only, suppresses small periods and small split
+    sides with secondary suppression, flags falling `response_rate`
+    alongside falling `positive_share` (`attrition_bias_flag`), always
+    stamps `design: "uncontrolled_before_after"`, and never imputes
+    missing follow-up measures or computes a causal reduction.
+    *(Original spec kept below for context:)* The
     screen-positive share at a named follow-up timepoint, by enrolment
     period, as a run chart with Shewhart p-chart limits. Each period
     shows `eligible`, `measured`, `positive`, and the response rate.
@@ -1681,25 +1687,34 @@ manual check confirms it. Split tasks too big for one PR
       positive share falls is flagged; small periods are suppressed;
       the design label is always present.
 
-  - [ ] **T-15e — Stepped-care tier on the instance.** A nullable
-    `pathway_instances.tier` over a closed vocabulary (`universal`,
-    `targeted`, `specialist`), changed through an audited
-    `POST /api/instances/{pid}/tier` that writes a `tier_stepped_up` or
-    `tier_stepped_down` event, exactly as urgency escalation does. It
-    is distinct from `urgency`: urgency is how soon, tier is how much.
-    It is never in the `CarePathway` DTO and never a matching signal.
-    The transitions reach `event_log` (T-14a), so the
-    directly-follows map (T-14b) shows tier flow without new analytics.
+  - [x] **T-15e — Stepped-care tier on the instance.**
+    **Done 2026-12-02** (migration `…00000019_instance_tier`,
+    `src/instances.rs` `CARE_TIERS` / `tier_transition`,
+    `src/models/pathway_instances.rs`, `POST /api/instances/{pid}/tier`,
+    caseload/cohort `by_tier`, OpenAPI, `tests/requests/instances.rs`,
+    `tests/instance_authz.rs`). A nullable `pathway_instances.tier`
+    over a closed vocabulary (`universal`, `targeted`, `specialist`),
+    changed through an audited `POST /api/instances/{pid}/tier` that
+    writes a `tier_stepped_up` or `tier_stepped_down` event, exactly as
+    urgency escalation does. It is distinct from `urgency`: urgency is
+    how soon, tier is how much. It is never in the `CarePathway` DTO
+    and never a matching signal. The transitions reach `event_log`
+    (T-14a), so the directly-follows map (T-14b) shows tier flow without
+    new analytics.
     - **Acceptance:** a lifecycle pure test (no tier change on a
       terminal instance); every change audited; the existing caseload
       view gains a per-tier count.
 
-  - [ ] **T-15f — NICE QS158 s4 in the standards catalogue.** Add a
-    `not_before_ms` lower bound to `Standard`, defaulting to none so
-    every existing entry scores exactly as before (a regression pin).
-    Add `nice_qs158_s4` with `from_anchor: discharge` and
-    `to_anchor: follow_up`, and a 60–90-day window, so a review at one
-    week does not count as compliant.
+  - [x] **T-15f — NICE QS158 s4 in the standards catalogue.**
+    **Done 2026-12-02** (`src/tba.rs` `Standard::not_before_ms` /
+    `eligibility_note` / `ComplianceSpec` / `compliance_for` /
+    `anchored_compliance_for`, `src/controllers/tba.rs`,
+    `tests/requests/tba.rs`). Added `not_before_ms` lower bound to
+    `Standard`, defaulting to `None` so every existing entry serializes
+    and scores byte-identically (pinned by unit test), plus
+    `nice_qs158_s4` with `from_anchor: discharge`,
+    `to_anchor: follow_up`, and a 60–90-day window so reviews at day 30
+    or day 120 breach while day 75 meets, disclosing the `eligibility_note`.
     - **Eligibility is not checked, and the response says so.** "More
       than 4 days in critical care and at risk of morbidity" needs the
       ICU length of stay, which only a patient-flow leg can supply. The

@@ -11,6 +11,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Cursor pagination (`CUR-1`): `/api/proxy/[...path]` now forwards the
+  upstream `Link` header; `ApiClient.getWithLink()` and `nextLink()` parse
+  same-origin `rel="next"` cursors; `PersonRepository` adds `list()`,
+  `nextPage()`, `listReviewQueuePage()`, and `nextReviewQueuePage()` and
+  drops `offset` from `SearchOptions`; `/persons` uses `GET /api/persons`
+  for empty queries and `/review` + `/persons` render a `Load more`
+  button (`list.more` across all 8 locales) to append subsequent pages.
+
 - The API client reads the service's new responses: a success is the bare
   body, and an error is an RFC 9457 problem, whose `detail` (else `title`)
   becomes `ApiError.message`, `code` becomes `ApiError.code`, and `errors`

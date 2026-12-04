@@ -9,6 +9,10 @@ pub const INSTANCE_STATUSES: &[&str] = &["active", "on_hold", "completed", "disc
 /// Urgency levels (routine → emergency).
 pub const URGENCY_LEVELS: &[&str] = &["routine", "urgent", "emergency"];
 
+/// Stepped-care tiers (spec T-15e): distinct from urgency — urgency is
+/// *how soon*, tier is *how much* (universal → targeted → specialist).
+pub const CARE_TIERS: &[&str] = &["universal", "targeted", "specialist"];
+
 /// Care-team roles.
 pub const TEAM_ROLES: &[&str] = &[
     "lead_clinician",
@@ -32,7 +36,44 @@ pub const OUTCOMES: &[&str] = &[
 ];
 
 /// Instance event kinds (recorded, not inferred).
-pub const EVENT_KINDS: &[&str] = &["note", "review", "escalation", "de_escalation", "referral"];
+pub const EVENT_KINDS: &[&str] = &[
+    "note",
+    "review",
+    "escalation",
+    "de_escalation",
+    "referral",
+    "tier_stepped_up",
+    "tier_stepped_down",
+];
+
+/// Validate a stepped-care tier transition and classify the resulting
+/// [`EVENT_KINDS`] event (`tier_stepped_up`, `tier_stepped_down`, or
+/// `note` when unchanged). Terminal instances do not change tier.
+///
+/// # Errors
+///
+/// A human-readable refusal when `to` is not in [`CARE_TIERS`] or the
+/// instance is already in a terminal status.
+pub fn tier_transition(
+    status: &str,
+    current: Option<&str>,
+    to: &str,
+) -> Result<&'static str, String> {
+    if !CARE_TIERS.contains(&to) {
+        return Err(format!("tier must be one of {CARE_TIERS:?}"));
+    }
+    if is_terminal(status) {
+        return Err(format!("`{status}` is terminal and cannot change tier"));
+    }
+    let from_rank = current.and_then(|c| CARE_TIERS.iter().position(|t| *t == c));
+    let to_rank = CARE_TIERS.iter().position(|t| *t == to);
+    Ok(match (from_rank, to_rank) {
+        (None, Some(_)) => "tier_stepped_up",
+        (Some(f), Some(t)) if t > f => "tier_stepped_up",
+        (Some(f), Some(t)) if t < f => "tier_stepped_down",
+        _ => "note",
+    })
+}
 
 /// Whether a status is terminal (no further transitions).
 #[must_use]
@@ -228,5 +269,36 @@ mod tests {
     #[test]
     fn negative_idle_days_is_clamped_to_zero() {
         assert!(is_stalled(0, DAY_MS, -5));
+    }
+
+    #[test]
+    fn tier_transitions_reject_terminal_and_classify_direction() {
+        assert_eq!(
+            tier_transition("active", None, "universal"),
+            Ok("tier_stepped_up")
+        );
+        assert_eq!(
+            tier_transition("active", Some("universal"), "targeted"),
+            Ok("tier_stepped_up")
+        );
+        assert_eq!(
+            tier_transition("on_hold", Some("targeted"), "specialist"),
+            Ok("tier_stepped_up")
+        );
+        assert_eq!(
+            tier_transition("active", Some("specialist"), "targeted"),
+            Ok("tier_stepped_down")
+        );
+        assert_eq!(
+            tier_transition("active", Some("targeted"), "universal"),
+            Ok("tier_stepped_down")
+        );
+        assert_eq!(
+            tier_transition("active", Some("targeted"), "targeted"),
+            Ok("note")
+        );
+        assert!(tier_transition("completed", Some("universal"), "targeted").is_err());
+        assert!(tier_transition("discontinued", None, "universal").is_err());
+        assert!(tier_transition("active", None, "intensive").is_err());
     }
 }

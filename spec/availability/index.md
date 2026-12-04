@@ -215,7 +215,7 @@ What scales cleanly and what needs coordination:
 | **Database** | One database per service (no cross-DB access). Scale reads with Postgres read replicas if needed; writes go to the primary. |
 | **Rate limiter** | **Correct across replicas today** — `auth_rate_limits` row + `pg_advisory_xact_lock` make the throttle exact regardless of which replica handles the request. See [authentication](../authentication/index.md), [postgresql §9](../postgresql/index.md). |
 | **Event stream** | **Not yet cross-replica correct** — the in-memory ring is per-process, so `recent(limit)` only reflects events that replica emitted, and a subscriber bound to one replica misses events from the others. This is the one feature that constrains multi-instance correctness until the durable bus lands (§8). |
-| **Search index** | Each replica keeps its own node-local Tantivy volume (a cache, not source of truth); rebuildable from the database. Today's controller-style services use Postgres `ILIKE` instead, which is stateless and scales freely. See [search](../search/index.md). |
+| **Search index** | Each replica keeps its own node-local Tantivy volume (a cache, not source of truth); rebuildable from the database. `person-service` now pairs best-effort inline writes with a Postgres-backed durable catch-up synchronizer (`search_sync`, 5 s convergence target, `.search_sync_watermark.json` cursor, lag/failure metrics on `/metrics.prom`); controller-style services and un-migrated registries still rely on inline updates or `ILIKE`. See [search](../search/index.md). |
 | **Background jobs** | Postgres-backed queue (the axa `worker` feature, `queue.kind: Postgres`) in the service's own DB — workers across replicas coordinate through the shared queue tables. |
 
 The load balancer should use the service's health endpoint (§3) for
@@ -227,10 +227,14 @@ sessions** are required because the design is stateless (§1).
 Backup and restore are per-database, since each service owns its own DB:
 `pg_dump` per database, restore into the matching per-service name. See
 [postgresql §13](../postgresql/index.md) for the operational detail
-(pooling/health/backups/observability). Standard Postgres DR applies —
-WAL archiving / point-in-time recovery and (for read-scale and warm
-standby) streaming replicas — configured at the database tier, outside
-the stateless service processes.
+(pooling/health/backups/observability) and
+[`agents/share/runbooks/backup-restore-drill.md`](../../agents/share/runbooks/backup-restore-drill.md)
+(plus [`scripts/run-restore-drill.py`](../../scripts/run-restore-drill.py)) for
+the timed restore drill verifying row parity, audit/record integrity MACs, cold
+Tantivy rebuild, outbox reconciliation, and deployment-owner sign-off (`OPS-1`).
+Standard Postgres DR applies — WAL archiving / point-in-time recovery and (for
+read-scale and warm standby) streaming replicas — configured at the database tier,
+outside the stateless service processes.
 
 ## 8. Implemented vs. roadmap
 
@@ -244,7 +248,7 @@ the stateless service processes.
 | MiMalloc for MUSL static builds | **Implemented** |
 | Compose for dev / test (+ optional pgAdmin) | **Implemented** |
 | Postgres-backed rate limiter (cross-replica correct) | **Implemented** |
-| Per-database `pg_dump` backups | **Implemented** |
+| Per-database `pg_dump` backups & timed restore drill (`OPS-1`) | **Implemented** ([`backup-restore-drill.md`](../../agents/share/runbooks/backup-restore-drill.md), [`scripts/run-restore-drill.py`](../../scripts/run-restore-drill.py)) |
 | **Durable event bus** for true multi-instance fan-out | **Roadmap** — move the in-memory ring to a durable, replayable bus (Fluvio transport + transactional outbox); design in [`agents/share/event-bus.md`](../../agents/share/event-bus.md). Until then, event subscription/fan-out is only correct on a single instance. |
-| Tantivy full-text search across the family | **Roadmap** (controller-style services use `ILIKE` interim — see [search](../search/index.md)) |
+| Tantivy full-text search across the family | **Implemented** across all ten entity registries (`SEARCH-1` durable Postgres catch-up + lag metrics landed in `person-service`; stream-based re-indexing for the other registries remains planned) |
 | Read replicas / PgBouncer pooler at scale | **Roadmap** (sizing rule in §2 holds in the interim) |

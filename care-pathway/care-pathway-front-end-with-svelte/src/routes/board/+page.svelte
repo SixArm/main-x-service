@@ -27,10 +27,14 @@
         WASTES,
         TbaRepository,
         type Category,
+        type Instrument,
+        type InstrumentCatalogue,
+        type MeasureView,
         type SegmentPayload,
         type Stage,
         type Waste,
     } from "#lib/api/tba.js";
+    import { validateMeasureDraft } from "#lib/screening.js";
     import {
         INSTANCE_STATUSES,
         type InstanceStatus,
@@ -72,6 +76,25 @@
     const wasteRequired = $derived(segCategory === "unnecessary_non_value_adding");
     const wasteForbidden = $derived(segCategory === "value_adding");
 
+    // TI-5: instrument-aware clinical / PROM measure form state.
+    let catalogue = $state<InstrumentCatalogue | null>(null);
+    let measureInstance = $state("");
+    let measureInstrumentId = $state("");
+    let measureName = $state("");
+    let measureScore = $state<string | number | null>("");
+    let measureText = $state("");
+    let measureUnit = $state("");
+    let measureRecordedOn = $state("");
+    let recordingMeasure = $state(false);
+    let measureError = $state<string | null>(null);
+    let measureSuccess = $state<string | null>(null);
+    let lastRecordedMeasure = $state<MeasureView | null>(null);
+
+    const selectedInstrument: Instrument | null = $derived(
+        catalogue?.instruments.find((inst) => inst.id === measureInstrumentId) ??
+            null,
+    );
+
     async function loadInstances(pathwayPid: string) {
         if (!pathwayPid) {
             instances = [];
@@ -86,11 +109,16 @@
 
     onMount(async () => {
         try {
-            // Caseload is loaded for operational context (not the board data).
-            [refs, caseload] = await Promise.all([
+            // Caseload and instrument catalogue are loaded alongside the refs;
+            // an unavailable catalogue degrades gracefully to free-named entry.
+            const [loadedRefs, loadedCaseload, loadedCatalogue] = await Promise.all([
                 repo.list(),
                 repo.caseload().then((c) => c as { note?: string; total?: number }),
+                tba.instruments().catch(() => null),
             ]);
+            refs = loadedRefs;
+            caseload = loadedCaseload;
+            catalogue = loadedCatalogue;
             selected = refs[0]?.pid ?? "";
             await loadInstances(selected);
         } catch (err) {
@@ -221,6 +249,52 @@
             recordError = err instanceof Error ? err.message : String(err);
         } finally {
             recording = false;
+        }
+    }
+
+    // Record a clinical / PROM measure (TI-5). Client-side range checks run
+    // immediately for catalogued instruments; the service remains authoritative
+    // and any 422 / error surfaces verbatim in `measureError`.
+    async function handleRecordMeasure(event: SubmitEvent) {
+        event.preventDefault();
+        measureError = null;
+        measureSuccess = null;
+        lastRecordedMeasure = null;
+
+        const checked = validateMeasureDraft(
+            {
+                instancePid: measureInstance,
+                instrumentId: measureInstrumentId,
+                name: measureName,
+                valueNumeric: measureScore,
+                valueText: measureText,
+                unit: measureUnit,
+                recordedOn: measureRecordedOn,
+            },
+            selectedInstrument,
+        );
+        if (!checked.ok) {
+            measureError = checked.error;
+            return;
+        }
+
+        recordingMeasure = true;
+        try {
+            const saved = await tba.recordMeasure(measureInstance, checked.payload);
+            lastRecordedMeasure = saved;
+            const screenSummary =
+                saved.screen_positive === true
+                    ? "Screen positive (prompt to assess, not a diagnosis)"
+                    : saved.screen_positive === false
+                      ? "Screen negative"
+                      : "No screen threshold";
+            measureSuccess = `Measure "${saved.name}" recorded — ${screenSummary}.`;
+            measureScore = "";
+            measureText = "";
+        } catch (err) {
+            measureError = err instanceof Error ? err.message : String(err);
+        } finally {
+            recordingMeasure = false;
         }
     }
 </script>
@@ -375,11 +449,138 @@
             </p>
         {/if}
     </section>
+
+    <!-- TI-5: instrument picker on the measure form (range-checked client-side,
+         server authoritative). Placed below `record-segment-panel` so the
+         segment panel remains the first form on the page. -->
+    <section class="surface stack" data-testid="record-measure-panel">
+        <h2>Record a measure</h2>
+        <div class="row">
+            <label>
+                <span>Instance</span>
+                <select bind:value={measureInstance} data-testid="measure-instance">
+                    <option value="">— choose —</option>
+                    {#each instances ?? [] as instance (instance.pid)}
+                        <option value={instance.pid}
+                            >{instance.subject_ref} ({instance.status})</option
+                        >
+                    {/each}
+                </select>
+            </label>
+            <label>
+                <span>Instrument</span>
+                <select bind:value={measureInstrumentId} data-testid="measure-instrument">
+                    <option value="">(Free-named measure)</option>
+                    {#each catalogue?.instruments ?? [] as inst (inst.id)}
+                        <option value={inst.id}
+                            >{inst.name} ({inst.min}–{inst.max})</option
+                        >
+                    {/each}
+                </select>
+            </label>
+        </div>
+
+        {#if selectedInstrument}
+            <div class="finding" data-testid="instrument-meta">
+                <p>
+                    <strong>{selectedInstrument.name}</strong> · valid range
+                    <code>{selectedInstrument.min}–{selectedInstrument.max}</code> ·
+                    {#if selectedInstrument.screen_at !== null}
+                        screen positive ≥ <code>{selectedInstrument.screen_at}</code>
+                    {:else}
+                        No endorsed threshold
+                    {/if}
+                    · {selectedInstrument.administration} · licence:
+                    <code>{selectedInstrument.licence}</code>
+                </p>
+                <p class="muted small">
+                    {selectedInstrument.licence_note} ({selectedInstrument.citation})
+                </p>
+                {#if catalogue?.note}
+                    <p class="muted small">{catalogue.note}</p>
+                {/if}
+            </div>
+        {/if}
+
+        <form class="stack" novalidate data-testid="measure-form" onsubmit={handleRecordMeasure}>
+            <div class="row">
+                <label>
+                    Total score {selectedInstrument ? `(${selectedInstrument.min}–${selectedInstrument.max})` : "(optional)"}
+                    <input
+                        type="number"
+                        step="any"
+                        min={selectedInstrument?.min}
+                        max={selectedInstrument?.max}
+                        bind:value={measureScore}
+                        data-testid="measure-score"
+                    />
+                </label>
+                <label>
+                    Measure name {selectedInstrument ? "(optional override)" : "(required)"}
+                    <input
+                        type="text"
+                        bind:value={measureName}
+                        placeholder={selectedInstrument?.name ?? "e.g. Systolic BP"}
+                        data-testid="measure-name"
+                    />
+                </label>
+            </div>
+            <div class="row">
+                <label>
+                    Text value <small>(optional)</small>
+                    <input type="text" bind:value={measureText} data-testid="measure-text" />
+                </label>
+                <label>
+                    Unit <small>(optional)</small>
+                    <input type="text" bind:value={measureUnit} data-testid="measure-unit" />
+                </label>
+                <label>
+                    Recorded on <small>(optional)</small>
+                    <input
+                        type="date"
+                        bind:value={measureRecordedOn}
+                        data-testid="measure-recorded-on"
+                    />
+                </label>
+            </div>
+            <button
+                class="button"
+                type="submit"
+                disabled={recordingMeasure}
+                data-testid="measure-submit"
+            >
+                {recordingMeasure ? "Recording…" : "Record measure"}
+            </button>
+        </form>
+
+        {#if measureError}
+            <p class="banner error" role="alert" data-testid="measure-error">{measureError}</p>
+        {/if}
+        {#if measureSuccess}
+            <p class="banner success" role="status" data-testid="measure-success">
+                {measureSuccess}
+            </p>
+        {/if}
+        {#if lastRecordedMeasure}
+            <p class="muted small" data-testid="measure-result">
+                Recorded {lastRecordedMeasure.name}
+                {#if lastRecordedMeasure.value_numeric !== null}
+                    (score {lastRecordedMeasure.value_numeric})
+                {/if}
+                · screen_positive: <code>{String(lastRecordedMeasure.screen_positive)}</code>
+            </p>
+        {/if}
+    </section>
 {/if}
 
 <style>
     .board-wrap {
         height: 560px;
         overflow-x: auto;
+    }
+    .finding {
+        padding: 0.6rem 0.8rem;
+        border-left: 3px solid rgb(128 128 128 / 0.45);
+        font-size: 0.9rem;
     }
 </style>

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM attribute_grants",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "31dcc6939a35e44d0dbfb88353ff4b657b0101dbbf1b10c44081988e25fcf3a8"
+}

@@ -11,14 +11,15 @@
 //! (`crate::reconcile`, design §8) remain the read-model's integrity
 //! path with no broker configured, exactly as before this task.
 //!
-//! ## Resume position: delegated to Fluvio, not `consumer_offsets`
+//! ## Resume position & explicit offset acknowledgement (GRAPH-2)
 //!
 //! Each consumer connects with a stable, per-topic **named** consumer
-//! (`offset_consumer`) and `OffsetManagementStrategy::Auto`, so Fluvio's
-//! own SC persists and resumes that consumer's position server-side
-//! across restarts — the idiomatic mechanism for exactly what spec T-6
-//! asks ("per-topic offset resume"), rather than this crate
-//! reimplementing it against `consumer_offsets.offset_val`.
+//! (`offset_consumer`) and `OffsetManagementStrategy::Manual`, so offsets
+//! are committed and flushed to Fluvio's SC **only after** the database
+//! transaction commits (or after a permanently malformed record is logged
+//! and counted under `link_graph_events_malformed_total`). A transient
+//! database error does **not** commit the offset and aborts the stream so
+//! the reconnect loop resumes from the last committed offset and retries.
 //! `offset_start(Offset::beginning())` is only the fallback for a
 //! brand-new named consumer that has never committed a position; a
 //! consumer with prior history resumes from there regardless.
@@ -172,17 +173,26 @@ async fn run_topic_consumer(db: PgPool, endpoint: String, entity: EntityType) {
 }
 
 /// Connect, open a consumer stream for `topic`, and consume records
-/// until the stream ends or errors. Returns on any stream-level error so
-/// the caller reconnects; a per-record decode/apply error is logged and
-/// skipped instead — a single malformed envelope must not wedge the
-/// whole topic.
+/// until the stream ends or errors.
+///
+/// Offset acknowledgement is **manual** (GRAPH-2):
+/// - A permanently malformed record (invalid JSON envelope or invalid
+///   event payload) is logged at `WARN` with its topic/offset/reason,
+///   counted on `link_graph_events_malformed_total`, and its offset is
+///   committed + flushed so one poison pill cannot stall the topic.
+/// - A valid event is applied atomically inside a single Postgres
+///   transaction (`apply_decoded_idempotent`). Its offset is committed +
+///   flushed **only after** that transaction commits.
+/// - A database apply error does **not** commit the offset and returns
+///   `Err(...)` so the caller reconnects after backoff and replays from
+///   the last committed offset.
 #[cfg(feature = "fluvio")]
 async fn consume_once(
     db: &PgPool,
     endpoint: &str,
     topic: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use fluvio::consumer::{ConsumerConfigExtBuilder, OffsetManagementStrategy};
+    use fluvio::consumer::{ConsumerConfigExtBuilder, ConsumerStream, OffsetManagementStrategy};
     use fluvio::{Fluvio, FluvioConfig, Offset};
     use futures_util::StreamExt;
 
@@ -194,24 +204,59 @@ async fn consume_once(
                 .topic(topic.to_string())
                 .offset_consumer(format!("link-graph-{topic}"))
                 .offset_start(Offset::beginning())
-                .offset_strategy(OffsetManagementStrategy::Auto)
+                .offset_strategy(OffsetManagementStrategy::Manual)
                 .build()?,
         )
         .await?;
 
-    tracing::info!(topic, "bus consumer connected");
+    tracing::info!(topic, "bus consumer connected (manual offset management)");
     while let Some(record) = stream.next().await {
         let record = record?;
-        match serde_json::from_slice::<events::Envelope>(record.as_ref()) {
-            Ok(envelope) => {
-                if let Err(err) = events::apply_event_idempotent(db, envelope).await {
-                    tracing::warn!(topic, error = %err, "apply_event_idempotent failed; event skipped");
-                }
-            }
+        let offset = record.offset();
+        let envelope = match serde_json::from_slice::<events::Envelope>(record.as_ref()) {
+            Ok(env) => env,
             Err(err) => {
-                tracing::warn!(topic, error = %err, "malformed envelope on topic; skipped");
+                crate::metrics::Metrics::event_malformed(topic, "invalid_envelope");
+                tracing::warn!(
+                    topic,
+                    offset,
+                    reason = "invalid_envelope",
+                    error = %err,
+                    "malformed envelope on topic; acknowledging offset after observable disposition"
+                );
+                stream.offset_commit().await?;
+                stream.offset_flush().await?;
+                continue;
             }
+        };
+        let decoded = match events::DecodedEnvelope::parse(envelope) {
+            Ok(d) => d,
+            Err(err) => {
+                let reason = err.reason_label();
+                crate::metrics::Metrics::event_malformed(topic, reason);
+                tracing::warn!(
+                    topic,
+                    offset,
+                    reason,
+                    error = %err,
+                    "malformed event payload on topic; acknowledging offset after observable disposition"
+                );
+                stream.offset_commit().await?;
+                stream.offset_flush().await?;
+                continue;
+            }
+        };
+        if let Err(err) = events::apply_decoded_idempotent(db, decoded).await {
+            tracing::error!(
+                topic,
+                offset,
+                error = %err,
+                "database apply failed; leaving offset uncommitted and reconnecting to retry"
+            );
+            return Err(err.into());
         }
+        stream.offset_commit().await?;
+        stream.offset_flush().await?;
     }
     Ok(())
 }

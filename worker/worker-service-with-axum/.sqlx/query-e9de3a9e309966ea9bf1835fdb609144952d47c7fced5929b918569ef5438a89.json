@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT w.id\n         FROM workers w\n         WHERE w.active = FALSE\n           AND w.deleted_at IS NULL\n           AND w.updated_at < $1\n           AND ($3::uuid IS NULL OR w.id = $3)\n         ORDER BY w.updated_at ASC\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e9de3a9e309966ea9bf1835fdb609144952d47c7fced5929b918569ef5438a89"
+}

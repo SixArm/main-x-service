@@ -129,6 +129,21 @@ still verifies and the redactions are *counted*, not hidden. If that ever
 fails, the two obligations have stopped being simultaneously satisfiable
 and the design is broken, not the test.
 
+### 12.4c Record-level ABAC coverage (TI-2 audit, 2026-12-02)
+
+Per [`agents/share/privacy.md`](../../agents/share/privacy.md) (special-category
+content and operational-layer decisions), `auth::case_resource_attrs` maps
+`resource.case_type`, `resource.status`, and `resource.priority` directly
+rather than deriving a setting-only boolean sensitivity flag (`Case` carries
+no clinical condition codes or screening instruments, and §12.1 prohibits
+personal or clinical detail in `keywords`). Every operational and
+sub-resource endpoint takes the record-level decision against those
+attributes: CRUD (`GET`/`PUT`/`DELETE`), `export`, `audit/disclosures`,
+`links`, `masked` (`GET /api/cases/{pid}/masked`), per-case `audit`
+(`GET /api/cases/{pid}/audit`, failing closed via `Action::Destructive` when
+the case is retired/unknown under enforcement), `merge`, and `erase`, while
+list/search/check-duplicates conceal denied cases.
+
 ### 12.4y SOUP register and SBOM (delivered 2026-07-27)
 
 Every direct dependency is recorded in

@@ -78,6 +78,8 @@ the family-wide source of truth; the briefer versions under
 | [testing](testing/index.md) | Testing strategy — un-gated unit, DB-gated request, bridge tests, front-end vitest/Playwright, CI |
 | [compliance](compliance/index.md) | Regulatory compliance — target regimes, obligation→control map, data-sensitivity, ISO 42001, gaps |
 | [nhs-wales-supplier-assurance](nhs-wales-supplier-assurance/index.md) | Supplying and UK-hosting the family as a managed HR service for NHS Wales — processor obligations, requirement-by-requirement status, shared responsibility, required deployment settings, assurance pack |
+| [licenses](licenses/index.md) | Licence options and the SPDX expression |
+| [post-quantum-cryptography](post-quantum-cryptography/index.md) | Post-quantum guidance, and [what it means here](post-quantum-cryptography/main-x-service.md): inventory, hybrid TLS status, the database gap |
 
 ### Pointers
 

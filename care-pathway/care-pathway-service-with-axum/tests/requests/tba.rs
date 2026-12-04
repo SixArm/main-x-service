@@ -1739,3 +1739,91 @@ async fn cohort_attrition_round_trip() {
     })
     .await;
 }
+
+/// T-15f: `nice_qs158_s4` enforces both a 60-day lower bound
+/// (`not_before_ms`) and a 90-day upper bound on `discharge ->
+/// follow_up`, and discloses the eligibility caveat (OQ-11).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn nice_qs158_s4_scores_discharge_to_follow_up_window() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let standards: Value = request.get("/api/instances/time-standards").await.json();
+        let list = standards["standards"].as_array().expect("standards");
+        let qs = list
+            .iter()
+            .find(|s| s["id"] == "nice_qs158_s4")
+            .expect("nice_qs158_s4 registered in catalogue");
+        assert_eq!(qs["from_anchor"], "discharge");
+        assert_eq!(qs["to_anchor"], "follow_up");
+        assert!(qs["not_before_ms"].as_i64().is_some());
+        assert!(qs["eligibility_note"].as_str().is_some());
+
+        let pathway_resp = request
+            .post("/api/care-pathways")
+            .json(&json!({
+                "name": format!("critical care rehab {}", uuid::Uuid::new_v4()),
+                "care_setting": "Inpatient",
+                "condition_codes": [{"system": "Icd10", "code": "F43.1"}],
+            }))
+            .await;
+        pathway_resp.assert_status_ok();
+        let pathway = pathway_resp.json::<Value>()["pid"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        for review_day in [30_i64, 75, 120] {
+            let inst: Value = request
+                .post(&format!("/api/care-pathways/{pathway}/instances"))
+                .json(&json!({ "subject_ref": format!("person:{}", uuid::Uuid::new_v4()) }))
+                .await
+                .json();
+            let pid = inst["pid"].as_str().unwrap();
+            for (event, offset) in [("start", 0), ("stop", 140)] {
+                request
+                    .post(&format!("/api/instances/{pid}/clock"))
+                    .json(&json!({ "event": event, "at": day(offset) }))
+                    .await
+                    .assert_status_ok();
+            }
+            for (label, stage, at) in [
+                ("icu discharge", "discharge", 0),
+                ("follow-up review", "follow_up", review_day),
+            ] {
+                request
+                    .post(&format!("/api/instances/{pid}/segments"))
+                    .json(&json!({
+                        "label": label, "stage": stage, "category": "value_adding",
+                        "started_at": day(at), "ended_at": day(at + 1),
+                    }))
+                    .await
+                    .assert_status_ok();
+            }
+        }
+
+        let analysed: Value = request
+            .get(&format!(
+                "/api/care-pathways/{pathway}/time-analysis?standard=nice_qs158_s4"
+            ))
+            .await
+            .json();
+        let compliance = &analysed["compliance"];
+        assert_eq!(compliance["standard"], "nice_qs158_s4");
+        assert_eq!(
+            compliance["within"], 1,
+            "only day 75 lies within 60-90 days"
+        );
+        assert_eq!(compliance["breached"], 2, "day 30 and day 120 both breach");
+        assert_eq!(compliance["not_before_days"], 60.0);
+        assert_eq!(compliance["threshold_days"], 90.0);
+        assert!(
+            compliance["eligibility_note"]
+                .as_str()
+                .is_some_and(|n| n.contains("Eligibility")),
+            "{compliance}"
+        );
+    })
+    .await;
+}

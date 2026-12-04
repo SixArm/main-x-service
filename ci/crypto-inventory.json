@@ -1,0 +1,29 @@
+{
+  "comment": "Every direct dependency that does cryptography or opens TLS. Checked by scripts/check-crypto-inventory.py; the uses are described in spec/post-quantum-cryptography/main-x-service.md.",
+  "cargo": {
+    "argon2": "password-style slow hash (authentication). Not at quantum risk.",
+    "authentication-verifier": "in-tree: PASETO v4.public (Ed25519) verification and key fetch. Signatures: later.",
+    "aws-config": "S3 credentials (person, care-pathway).",
+    "aws-sdk-s3": "S3 artifact store over TLS (person, care-pathway).",
+    "aws-smithy-http-client": "S3 TLS client, rustls on aws-lc-rs.",
+    "axa": "service plumbing; brings sqlx on ring and the OTLP exporter.",
+    "ed25519-dalek": "PASETO signing key handling and test keys. Signatures: later.",
+    "fluvio": "event broker client, rustls on aws-lc-rs.",
+    "hkdf": "subkey derivation (integrity-mac, worker). Symmetric.",
+    "hmac": "keyed MACs (integrity-mac, case-folder magic link). Symmetric.",
+    "integrity-mac": "in-tree: HMAC-SHA256 integrity tags. Symmetric.",
+    "jsonwebtoken": "case-folder HS256 magic-link token (symmetric); verifier keycloak feature (RSA/ECDSA from the identity provider: later).",
+    "lettre": "SMTP with STARTTLS, rustls on aws-lc-rs (authentication).",
+    "openidconnect": "OIDC relying party; verifies the identity provider's signatures (later).",
+    "p256": "test-only stub identity provider (authentication).",
+    "reqwest": "outbound HTTPS, rustls with the process-default provider (aws-lc-rs).",
+    "ring": "AES-256-GCM column encryption (worker). Symmetric; not used for key exchange.",
+    "rustls": "TLS; aws-lc-rs with prefer-post-quantum.",
+    "rusty_paseto": "PASETO v4.public (Ed25519). Signatures: later; PASETO has no post-quantum version.",
+    "sha2": "digests. Not at quantum risk.",
+    "sha3": "second record digest. Not at quantum risk.",
+    "sqlx": "PostgreSQL TLS. On ring (classical key exchange) until axa stops selecting it.",
+    "tonic": "gRPC and OTLP; TLS uses the process-default provider."
+  },
+  "npm": {}
+}

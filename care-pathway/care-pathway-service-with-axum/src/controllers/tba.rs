@@ -733,7 +733,7 @@ pub(crate) async fn analyze_cohort(
 /// lookup (unlike [`crate::controllers::exports::load_event_log_inputs`],
 /// which this deliberately does not reuse: rule matching needs no
 /// actor/location data, only the same source rows).
-async fn load_features(
+pub(crate) async fn load_features(
     ctx: &AppContext,
     template: &PathwayModel,
     instances: &[pathway_instances::Model],
@@ -813,6 +813,7 @@ async fn load_features(
                     .get(&instance.pid)
                     .map_or::<&[analytics::EventInput], _>(&[], Vec::as_slice),
             )
+            .with_enrolled_on(instance.enrolled_on)
         })
         .collect())
 }
@@ -1073,12 +1074,16 @@ fn score_whole_clock(
     standard: Option<&'static tba::Standard>,
 ) -> Result<Option<tba::Compliance>> {
     if let Some(standard) = standard {
-        return Ok(Some(tba::compliance(
+        return Ok(Some(tba::compliance_for(
             lead_times,
-            standard.id,
-            standard.threshold_ms,
-            Some(standard.target_ratio),
-            Some(standard.as_of),
+            &tba::ComplianceSpec {
+                label: standard.id,
+                threshold_ms: standard.threshold_ms,
+                not_before_ms: standard.not_before_ms,
+                target_ratio: Some(standard.target_ratio),
+                as_of: Some(standard.as_of),
+                eligibility_note: standard.eligibility_note,
+            },
         )));
     }
     if let Some(days) = query.target_days {
@@ -1109,12 +1114,16 @@ fn score_anchored(
     standard: Option<&'static tba::Standard>,
 ) -> Result<Option<tba::Compliance>> {
     if let Some(standard) = standard {
-        return Ok(Some(tba::anchored_compliance(
+        return Ok(Some(tba::anchored_compliance_for(
             intervals_ms,
-            standard.id,
-            standard.threshold_ms,
-            Some(standard.target_ratio),
-            Some(standard.as_of),
+            &tba::ComplianceSpec {
+                label: standard.id,
+                threshold_ms: standard.threshold_ms,
+                not_before_ms: standard.not_before_ms,
+                target_ratio: Some(standard.target_ratio),
+                as_of: Some(standard.as_of),
+                eligibility_note: standard.eligibility_note,
+            },
         )));
     }
     if let Some(days) = query.target_days {

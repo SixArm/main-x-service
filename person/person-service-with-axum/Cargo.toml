@@ -36,7 +36,9 @@ csv = "1"
 # warn on every timestamp column.
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate", "uuid", "chrono", "json"] }
 
+# PostgreSQL persistence is pulled in through axa's postgres-sqlx feature.
 axa = { version = "0.20", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+getrandom = "0.4"
 
 # Search Engine
 tantivy = "0.27"
@@ -123,15 +125,14 @@ mimalloc = "0.1.52"
 # sink. Optional and behind the `fluvio` feature below so the default
 # dependency tree (and every existing deployment's build) is unchanged —
 # the relay's `LoggingSink` covers dev/CI with no broker at all.
-# fluvio's default `rustls-aws` feature selects aws-lc-rs; `rustls-ring` keeps
-# its TLS on the family's one crypto backend. (fluvio-future still enables
-# futures-rustls' own default aws-lc-rs feature unconditionally, so the
-# crate remains in a `--features fluvio` build; see `src/bin/main.rs`.)
-fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-ring"] }
-# The process-wide rustls provider, installed explicitly in `main` because a
-# `fluvio` build has both ring and aws-lc-rs compiled in and rustls will not
-# guess between them.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+# `rustls-aws` is fluvio's aws-lc-rs backend with `prefer-post-quantum`
+# (spec/post-quantum-cryptography/main-x-service.md).
+fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-aws"] }
+# The process-wide TLS provider, installed explicitly in `main`: `aws-lc-rs`,
+# which offers the post-quantum hybrid `X25519MLKEM768` first. `sqlx` brings
+# `ring` as well, so rustls cannot guess between them.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 
 # Parquet export (BLK-3, feature-gated — agents/share/bulk-import-export.md
 # §5/§11/§12: "Heavier dependency (arrow/parquet), feature-gated and
@@ -141,8 +142,8 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 # RecordBatch; `parquet`'s own `arrow` feature is the writer/reader that
 # serializes one to/from Parquet bytes — same crates.io release line
 # (59.1.0) since the two are versioned in lockstep upstream.
-arrow = { version = "60.1.0", default-features = false, optional = true }
-parquet = { version = "60.1.0", default-features = false, features = ["arrow"], optional = true }
+arrow = { version = "60.2.0", default-features = false, optional = true }
+parquet = { version = "60.2.0", default-features = false, features = ["arrow"], optional = true }
 
 # S3-compatible artifact storage for bulk jobs (BLK-4, optional —
 # agents/share/bulk-import-export.md §12: care-pathway is the reference
@@ -162,8 +163,8 @@ aws-sdk-s3 = { version = "1", optional = true, default-features = false, feature
   "sigv4a",
 ] }
 # The SDK's own `default-https-client` pulls in aws-lc-rs; instead the
-# client is built explicitly on rustls + ring (see `src/bulk/store.rs`).
-aws-smithy-http-client = { version = "1", optional = true, default-features = false, features = ["rustls-ring"] }
+# client is built explicitly on rustls + aws-lc-rs (see `src/bulk/store.rs`).
+aws-smithy-http-client = { version = "1", optional = true, default-features = false, features = ["rustls-aws-lc"] }
 aws-credential-types = { version = "1", optional = true }
 
 [features]
@@ -187,11 +188,9 @@ s3 = ["dep:aws-config", "dep:aws-sdk-s3", "dep:aws-credential-types", "dep:aws-s
 # Off by default. The relay's `EventSink` seam (src/relay.rs) needs no
 # feature to build or test; only `FluvioSink` — the real-broker producer
 # — lives behind this.
-fluvio = ["dep:fluvio", "dep:rustls"]
+fluvio = ["dep:fluvio"]
 
 [dev-dependencies]
-# reqwest's `rustls-no-provider` needs a process-default provider in tests.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 axa-test = "0.11"
 axa = { version = "0.20", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
@@ -221,7 +220,7 @@ criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
 # `parquet::file::reader::ChunkReader` is implemented for `bytes::Bytes`
 # (and `File`), not `std::io::Cursor` — needed to read encoded Parquet
 # bytes back in `src/bulk/parquet_format.rs`'s round-trip tests.
-bytes = "1.12.1"
+bytes = "1.12.2"
 
 # An in-process OTLP/gRPC collector for `tests/otlp_export.rs`: the
 # generated `TraceServiceServer` / `MetricsServiceServer` plus tonic's
@@ -240,14 +239,6 @@ opentelemetry-proto = { version = "0.33", default-features = false, features = [
 # only ever needed while the main gRPC stub sat on tonic 0.12 and this
 # dev-dependency on 0.14 at once.
 tokio-stream = { version = "0.1", features = ["net"] }
-# `tests/otlp_export.rs` makes a real HTTP request against a served
-# router; this crate has no other direct
-# `reqwest` dependency (only a transitive one via
-# `authentication-verifier`'s `fetch` feature).
-reqwest = { version = "0.13", default-features = false, features = [
-  "rustls-no-provider",
-  "json",
-] }
 
 [build-dependencies]
 # gRPC code generation (PRO-H11). tonic 0.14 moved prost codegen out of

@@ -153,7 +153,8 @@ canonical algorithm.
 
 Tantivy across 11 indexed fields (name, identifiers — including NPI
 / DEA — DOB year, addresses). Full-text + fuzzy + phonetic, boolean
-syntax, pagination (`offset` + `limit`), optional sensitive-field
+syntax, signed cursor pagination (`limit` + `cursor` + `Link: rel="next"`,
+`MAX_LIMIT = 500`, `agents/share/restful.md`), optional sensitive-field
 masking. Index stays synchronised with database writes.
 
 ### 6.4 Duplicate detection and merging

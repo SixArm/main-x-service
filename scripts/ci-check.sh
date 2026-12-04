@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Run one CI stage across one crate (or every crate).
 #
@@ -50,6 +50,12 @@
 #               late. Measuring on shared CI hardware would produce
 #               numbers not worth trusting, so this stage deliberately
 #               does not.
+#   container-scan
+#               build the crate's Dockerfile and scan the resulting image
+#               with Trivy (`scripts/scan-container-images.py`), failing
+#               on Critical vulnerabilities (NW-8 / NWS-A2); a no-op when
+#               no Dockerfile exists. Set CONTAINER_SCAN_MODE=base-image
+#               to scan the runtime FROM image remotely without a daemon.
 #   docs        Repo-wide convention checks (runs once; ignores any crate
 #               argument). Today: the agents directory is lowercase —
 #               no tracked path and no tracked file content may name an
@@ -61,9 +67,9 @@
 # With no crate path, the stage runs across every crate from
 # scripts/ci-crates.sh.
 #
-set -euo pipefail
+set -eu
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 
 STAGE="${1:?usage: ci-check.sh <stage> [crate-path]}"
@@ -84,7 +90,17 @@ export SQLX_OFFLINE=true
 
 # A crate on sqlx keeps flat sqlx migrations: migrations/<version>_<name>.up.sql.
 uses_sqlx_migrations() {
-  ls "$1"/migrations/*.up.sql >/dev/null 2>&1
+  for _mig in "$1"/migrations/*.up.sql; do
+    [ -e "${_mig}" ] && return 0
+  done
+  return 1
+}
+
+has_subdir_up_migrations() {
+  for _mig in "$1"/migrations/*/up.sql; do
+    [ -e "${_mig}" ] && return 0
+  done
+  return 1
 }
 
 # SQL a service builds from text rather than writes as a literal: the ways
@@ -92,25 +108,28 @@ uses_sqlx_migrations() {
 # in a file `ci/sql-allowlist.txt` names, with its reason, so a reviewer has
 # a list of every place dynamic SQL is assembled (spec/tech-stack §5.2).
 check_sql_safety() {
-  local crate="$1" hits file bad=0
-  [[ -d "${crate}/src" ]] || return 0
-  hits="$(grep -rlE 'AssertSqlSafe|QueryBuilder|raw_sql' "${crate}/src" "${crate}/tests" 2>/dev/null || true)"
-  for file in ${hits}; do
-    if ! grep -v '^[[:space:]]*#' ci/sql-allowlist.txt | awk '{print $1}' | grep -Fxq "${file}"; then
-      echo "  ${file}: builds SQL from text (AssertSqlSafe, QueryBuilder or raw_sql)"
+  _sql_crate="$1"
+  _sql_bad=0
+  [ -d "${_sql_crate}/src" ] || return 0
+  _sql_hits="$(grep -rlE 'AssertSqlSafe|QueryBuilder|raw_sql' "${_sql_crate}/src" "${_sql_crate}/tests" 2>/dev/null || true)"
+  while IFS= read -r _sql_file; do
+    [ -z "${_sql_file}" ] && continue
+    if ! grep -v '^[[:space:]]*#' ci/sql-allowlist.txt | awk '{print $1}' | grep -Fxq "${_sql_file}"; then
+      echo "  ${_sql_file}: builds SQL from text (AssertSqlSafe, QueryBuilder or raw_sql)"
       echo "    and is not listed in ci/sql-allowlist.txt"
-      bad=1
+      _sql_bad=1
     fi
-  done
-  return "${bad}"
+  done <<EOF_SQL
+${_sql_hits}
+EOF_SQL
+  return "${_sql_bad}"
 }
 
 # Is this crate enrolled for DB-gated tests? (see ci/db-suites.txt)
 enrolled_for_db() {
-  local crate="$1"
   grep -v '^[[:space:]]*#' ci/db-suites.txt \
     | grep -v '^[[:space:]]*$' \
-    | grep -Fxq "${crate}"
+    | grep -Fxq "$1"
 }
 
 # Extra `cargo test` flags for a crate whose optional Cargo features are
@@ -119,8 +138,7 @@ enrolled_for_db() {
 # `ci/db-suites.txt`, because there are only a couple of entries — switch
 # to a file if this grows unwieldy.
 extra_test_features_for() {
-  local crate="$1"
-  case "${crate}" in
+  case "$1" in
     authentication/authentication-verifier-rust-crate)
       # `fetch` gates `from_paseto_keys_url` and its SEC-V1 HTTPS-only /
       # timeout / no-redirect / body-cap tests — dead code and untested
@@ -181,7 +199,7 @@ extra_test_features_for() {
 msrv_version() {
   grep -v '^[[:space:]]*#' ci/msrv.txt \
     | grep -v '^[[:space:]]*$' \
-    | head -1 \
+    | head -n 1 \
     | tr -d '[:space:]'
 }
 
@@ -193,259 +211,213 @@ db_name_for() {
 # Whether ${1} (a crate path, relative to ${ROOT}) commits its own
 # Cargo.lock. Explicit `git -C "${ROOT}"` rather than a bare `git
 # ls-files`: every caller here runs from inside an already-`cd`'d
-# subshell (`( cd "${crate}" && … $(locked_flag "${crate}") … )`, every
-# call site below), so a crate-prefixed *relative* pathspec would
-# resolve against the wrong base and never match — found while adding
-# apply_dependency_pins (DEP-3) below, and just as real a bug for the
-# original, unchanged half of this check: `--locked` had never actually
-# been passed for *any* of the seventeen crates that commit a lockfile,
-# in any stage, since this function was introduced. `-C` pins the
-# directory git resolves the pathspec against regardless of the caller's
-# actual CWD, independent of that assumption either way.
+# subshell, so a crate-prefixed *relative* pathspec would resolve against
+# the wrong base and never match.
 crate_has_committed_lockfile() {
   git -C "${ROOT}" ls-files --error-unmatch "${1}/Cargo.lock" >/dev/null 2>&1
 }
 
 # Apply every applicable line of ci/dependency-pins.txt (DEP-3,
-# spec/rust-msrv-n-minus-2/index.md §4) to one *unlocked* crate: pin a
-# named package to an exact version via `cargo update -p … --precise …`
-# against a freshly generated, uncommitted lockfile, so a bad transitive
-# release cannot turn CI red for the 47 crates with no Cargo.lock of
-# their own on a day nothing in this repo's tree changed. A no-op for a
-# crate that already commits its own Cargo.lock (nothing to pin around —
-# its lockfile already fixes every version) or when the pins file is
-# absent or empty. A pin naming a package the crate's own dependency
-# graph does not contain is not an error (most pins apply to only a
-# handful of crates) — it is skipped with a note, not a failure.
-#
-# `${ROOT}/${crate}` (absolute) rather than `${crate}` (relative) for
-# every `cd` here, for the same reason `crate_has_committed_lockfile`
-# takes `-C "${ROOT}"`: this function is itself called from inside an
-# already-`cd`'d subshell, so a second, relative `cd "${crate}"` would
-# try to descend into `<crate>/<crate>` and fail.
+# spec/rust-msrv-n-minus-2/index.md §4) to one *unlocked* crate.
 apply_dependency_pins() {
-  local crate="$1"
-  local pins="${ROOT}/ci/dependency-pins.txt"
-  crate_has_committed_lockfile "${crate}" && return 0
-  [[ -f "${pins}" ]] || return 0
-  local line pkg ver applied=0
-  while IFS= read -r line; do
-    line="${line%%#*}"
-    line="$(printf '%s' "${line}" | tr -d '[:space:]')"
-    [[ -z "${line}" ]] && continue
-    pkg="${line%%@*}"
-    ver="${line#*@}"
-    if [[ -z "${pkg}" || -z "${ver}" || "${pkg}" == "${line}" ]]; then
-      echo "  ci/dependency-pins.txt: malformed line '${line}' (want pkg@version), skipping" >&2
+  _pin_crate="$1"
+  _pins="${ROOT}/ci/dependency-pins.txt"
+  crate_has_committed_lockfile "${_pin_crate}" && return 0
+  [ -f "${_pins}" ] || return 0
+  _pin_applied=0
+  while IFS= read -r _pin_line; do
+    _pin_line="${_pin_line%%#*}"
+    _pin_line="$(printf '%s' "${_pin_line}" | tr -d '[:space:]')"
+    [ -z "${_pin_line}" ] && continue
+    _pin_pkg="${_pin_line%%@*}"
+    _pin_ver="${_pin_line#*@}"
+    if [ -z "${_pin_pkg}" ] || [ -z "${_pin_ver}" ] || [ "${_pin_pkg}" = "${_pin_line}" ]; then
+      echo "  ci/dependency-pins.txt: malformed line '${_pin_line}' (want pkg@version), skipping" >&2
       continue
     fi
-    ( cd "${ROOT}/${crate}" && cargo generate-lockfile >/dev/null 2>&1 ) || true
-    if ( cd "${ROOT}/${crate}" && cargo update -p "${pkg}" --precise "${ver}" >/dev/null 2>&1 ); then
-      echo "  pinned ${pkg}@${ver} (ci/dependency-pins.txt)" >&2
-      applied=1
+    ( cd "${ROOT}/${_pin_crate}" && cargo generate-lockfile >/dev/null 2>&1 ) || true
+    if ( cd "${ROOT}/${_pin_crate}" && cargo update -p "${_pin_pkg}" --precise "${_pin_ver}" >/dev/null 2>&1 ); then
+      echo "  pinned ${_pin_pkg}@${_pin_ver} (ci/dependency-pins.txt)" >&2
+      _pin_applied=1
     fi
-  done < "${pins}"
-  [[ "${applied}" == 1 ]] && printf -- '--locked'
+  done < "${_pins}"
+  [ "${_pin_applied}" = 1 ] && printf -- '--locked'
 }
 
 # `--locked` for a crate with a committed lockfile, or one this run just
-# pinned (see apply_dependency_pins, above) — in both cases a lockfile now
-# exists on disk and `--locked` is what stops the resolution drifting
-# again within this same invocation.
-#
-# The `fuzz` sub-crates gitignore their `Cargo.lock` and carry no pins
-# either, so on a fresh CI checkout there is nothing to lock against and
-# `--locked` fails outright ("the lock file needs to be updated but
-# --locked was passed"). Passing it unconditionally would have made CI
-# red on its first run for every fuzz crate.
+# pinned (see apply_dependency_pins, above).
 locked_flag() {
-  local crate="$1"
-  if crate_has_committed_lockfile "${crate}"; then
+  if crate_has_committed_lockfile "$1"; then
     printf -- '--locked'
     return 0
   fi
-  apply_dependency_pins "${crate}"
+  apply_dependency_pins "$1"
 }
 
 run_stage() {
-  local crate="$1"
+  _crate="$1"
   case "${STAGE}" in
     fmt)
-      ( cd "${crate}" && cargo fmt --check )
+      ( cd "${_crate}" && cargo fmt --check )
       ;;
     clippy)
       # `-D warnings` turns the crate-root `#![warn(clippy::pedantic)]`
       # into a hard failure, which is the only way the lint stays at zero.
-      check_sql_safety "${crate}"
-      ( cd "${crate}" && cargo clippy --all-targets $(locked_flag "${crate}") -- -D warnings )
+      check_sql_safety "${_crate}"
+      _lock="$(locked_flag "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && cargo clippy --all-targets ${_lock} -- -D warnings )
       ;;
     test)
-      ( cd "${crate}" && cargo test $(locked_flag "${crate}") $(extra_test_features_for "${crate}") )
+      _lock="$(locked_flag "${_crate}")"
+      _extra="$(extra_test_features_for "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && cargo test ${_lock} ${_extra} )
       ;;
     test-db)
-      if ! enrolled_for_db "${crate}"; then
-        if [[ "${DB_SUITES_FORCE:-}" == "1" ]]; then
+      if ! enrolled_for_db "${_crate}"; then
+        if [ "${DB_SUITES_FORCE:-}" = "1" ]; then
           echo "  (not enrolled — running anyway because DB_SUITES_FORCE=1)"
         else
           echo "  (not enrolled for DB-gated tests — see ci/db-suites.txt;"
-          echo "   to try it locally: DB_SUITES_FORCE=1 $0 test-db ${crate})"
+          echo "   to try it locally: DB_SUITES_FORCE=1 $0 test-db ${_crate})"
           return 0
         fi
       fi
-      local db
-      db="$(db_name_for "${crate}")"
-      echo "  database: ${db}"
-      # Recreate from scratch. These suites assert on whole-table state
-      # (row counts, `MIN(seq)`, an entire verified audit chain), so a
-      # database left over from an earlier run is not a neutral starting
-      # point — it is the difference between a real failure and a stale
-      # one. The name is `ci_*`, owned by this script alone.
+      _db="$(db_name_for "${_crate}")"
+      echo "  database: ${_db}"
       PGPASSWORD="${PG_PASSWORD}" dropdb --if-exists -h "${PG_HOST}" \
-        -p "${PG_PORT}" -U "${PG_USER}" "${db}"
+        -p "${PG_PORT}" -U "${PG_USER}" "${_db}"
       PGPASSWORD="${PG_PASSWORD}" createdb -h "${PG_HOST}" -p "${PG_PORT}" \
-        -U "${PG_USER}" "${db}"
+        -U "${PG_USER}" "${_db}"
       PGPASSWORD="${PG_PASSWORD}" psql -h "${PG_HOST}" -p "${PG_PORT}" \
-        -U "${PG_USER}" -d "${db}" -q -c \
+        -U "${PG_USER}" -d "${_db}" -q -c \
         'CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
          CREATE EXTENSION IF NOT EXISTS citext;
          CREATE EXTENSION IF NOT EXISTS unaccent;' || true
-      # Crates that carry hand-written SQL migrations need them applied
-      # before the suite, or it runs against an empty schema and fails
-      # with `relation ... does not exist`. Directory names are
-      # timestamp-prefixed, so lexicographic order is apply order.
-      #
-      # A crate with a `migration/` migrator wraps that same SQL, so it runs
-      # the migrator instead. Its tests boot the app, which migrates, and
-      # SQL applied behind the migrator's back fails there with "relation
-      # already exists".
-      if uses_sqlx_migrations "${crate}"; then
-        # The service's own `db migrate`, i.e. `sqlx::migrate!`, so the
-        # `_sqlx_migrations` table its tests' boot checks is the real one.
-        ( cd "${crate}" \
-          && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${db}" \
-             cargo run --quiet $(locked_flag "${crate}") -- db migrate )
+      _lock="$(locked_flag "${_crate}")"
+      if uses_sqlx_migrations "${_crate}"; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" \
+          && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
+             cargo run --quiet ${_lock} -- db migrate )
         echo "  ran sqlx migrations"
-        # The committed `.sqlx/` must describe this schema, or the offline
-        # (`cargo sqlx` reads DATABASE_URL; the service, through axa, reads DB_URL.)
-        # build checks queries against a schema that no longer exists.
-        if [[ -d "${crate}/.sqlx" ]]; then
-          ( cd "${crate}" \
-            && DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${db}" \
+        if [ -d "${_crate}/.sqlx" ]; then
+          ( cd "${_crate}" \
+            && DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
                SQLX_OFFLINE=false cargo sqlx prepare --check -- --all-targets )
           echo "  .sqlx/ matches the schema"
         fi
-      elif [[ -d "${crate}/migration" ]] && ls "${crate}"/migrations/*/up.sql >/dev/null 2>&1; then
-        ( cd "${crate}" \
-          && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${db}" \
-             cargo run --quiet $(locked_flag "${crate}") -- db migrate )
+      elif [ -d "${_crate}/migration" ] && has_subdir_up_migrations "${_crate}"; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" \
+          && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
+             cargo run --quiet ${_lock} -- db migrate )
         echo "  ran the migrator"
-      elif ls "${crate}"/migrations/*/up.sql >/dev/null 2>&1; then
-        local up
-        for up in $(ls "${crate}"/migrations/*/up.sql | sort); do
+      elif has_subdir_up_migrations "${_crate}"; then
+        _mig_count=0
+        for _up in "${_crate}"/migrations/*/up.sql; do
           PGPASSWORD="${PG_PASSWORD}" psql -h "${PG_HOST}" -p "${PG_PORT}" \
-            -U "${PG_USER}" -d "${db}" -q -v ON_ERROR_STOP=1 -f "${up}"
+            -U "${PG_USER}" -d "${_db}" -q -v ON_ERROR_STOP=1 -f "${_up}"
+          _mig_count=$((_mig_count + 1))
         done
-        echo "  applied $(ls "${crate}"/migrations/*/up.sql | wc -l | tr -d ' ') SQL migrations"
+        echo "  applied ${_mig_count} SQL migrations"
       fi
-      # `--test-threads=1` is required, not a preference. Every DB-gated
-      # suite in a crate shares one database, and many assert on whole-table
-      # state: the audit-chain tests verify the *entire* `audit_log` and
-      # count its rows, so any other test writing an audit row concurrently
-      # breaks them. Running them in parallel produced failures that looked
-      # like chain defects but were only test interference.
-      # `extra_test_features_for` applies here too (not just the plain
-      # `test` stage): a crate's optional-feature DB-gated suite (e.g.
-      # authentication-service's `oidc`) would otherwise never compile
-      # or run under `--ignored` either — the same AV-1 gap `parquet`
-      # and `oidc` exist in that function to close.
-      ( cd "${crate}" \
-        && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${db}" \
-           cargo test $(locked_flag "${crate}") $(extra_test_features_for "${crate}") -- --ignored --test-threads=1 )
+      _extra="$(extra_test_features_for "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" \
+        && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
+           cargo test ${_lock} ${_extra} -- --ignored --test-threads=1 )
       ;;
     deny)
-      if [[ ! -f "${crate}/deny.toml" ]]; then
+      if [ ! -f "${_crate}/deny.toml" ]; then
         echo "  (no deny.toml)"
         return 0
       fi
-      ( cd "${crate}" && cargo deny check )
+      ( cd "${_crate}" && cargo deny check )
       ;;
     evidence)
       # IEC 62304 §8.1.2 / FD&C §524B. Only crates carrying the evidence
       # artefacts participate; the rest are a no-op.
-      if [[ ! -f "${crate}/compliance/traceability.tsv" ]]; then
+      if [ ! -f "${_crate}/compliance/traceability.tsv" ]; then
         echo "  (no compliance/ artefacts)"
         return 0
       fi
-      # The traceability check and the SOUP-annotation gate are ordinary
-      # tests, so `test` already runs them. What this stage adds is the
-      # rendered SBOM, kept as a build artefact.
-      ( cd "${crate}" && cargo run $(locked_flag "${crate}") --quiet --bin sbom > /tmp/sbom.json \
+      _lock="$(locked_flag "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && cargo run ${_lock} --quiet --bin sbom > /tmp/sbom.json \
         && echo "  SBOM: $(wc -c < /tmp/sbom.json) bytes" )
       ;;
     fuzz)
-      # SEC-I2. `${crate}` here is a fuzz/ sub-crate itself (ci-crates.sh
-      # lists it as its own Cargo.toml root); only those have a
-      # fuzz_targets/ directory, so every non-fuzz crate is a no-op — same
-      # pattern as `deny`/`evidence`. `cargo fuzz` must run from the
-      # *parent* crate directory, not from inside fuzz/.
-      if [[ ! -d "${crate}/fuzz_targets" ]]; then
+      if [ ! -d "${_crate}/fuzz_targets" ]; then
         echo "  (no fuzz_targets/)"
         return 0
       fi
-      local parent seconds target
-      parent="$(dirname "${crate}")"
-      seconds="${FUZZ_SECONDS:-30}"
-      for target in $(cd "${crate}/fuzz_targets" && ls -- *.rs | sed 's/\.rs$//'); do
-        echo "  fuzz target: ${target} (${seconds}s)"
-        ( cd "${parent}" && cargo +nightly fuzz run "${target}" -- \
-            -max_total_time="${seconds}" -rss_limit_mb=4096 )
+      _parent="$(dirname "${_crate}")"
+      _seconds="${FUZZ_SECONDS:-30}"
+      for _target_path in "${_crate}"/fuzz_targets/*.rs; do
+        [ -e "${_target_path}" ] || continue
+        _target="$(basename "${_target_path}" .rs)"
+        echo "  fuzz target: ${_target} (${_seconds}s)"
+        ( cd "${_parent}" && cargo +nightly fuzz run "${_target}" -- \
+            -max_total_time="${_seconds}" -rss_limit_mb=4096 )
       done
       ;;
     bench)
-      # Same no-op shape as `deny` / `evidence`: a crate without a
-      # [[bench]] target has nothing to compile, and `cargo bench
-      # --no-run` on one would build the default libtest harness for
-      # every target instead, which is slow and proves nothing.
-      if ! grep -q '^\[\[bench\]\]' "${crate}/Cargo.toml"; then
+      if ! grep -q '^\[\[bench\]\]' "${_crate}/Cargo.toml"; then
         echo "  (no [[bench]] target)"
         return 0
       fi
-      ( cd "${crate}" && cargo bench --no-run $(locked_flag "${crate}") )
+      _lock="$(locked_flag "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && cargo bench --no-run ${_lock} )
       ;;
     msrv)
-      # The fuzz/ sub-crates are exempt: they are publish=false scaffolding
-      # that only ever builds under `cargo +nightly fuzz` with sanitizer
-      # instrumentation, so a stable floor would be a claim nothing checks.
-      if [[ "${crate}" == */fuzz ]]; then
-        echo "  (fuzz sub-crate — nightly only, exempt from the MSRV)"
+      case "${_crate}" in
+        */fuzz)
+          echo "  (fuzz sub-crate — nightly only, exempt from the MSRV)"
+          return 0
+          ;;
+      esac
+      _msrv="$(msrv_version)"
+      _declared="$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' \
+                     "${_crate}/Cargo.toml" | head -n 1)"
+      if [ -z "${_declared}" ]; then
+        echo "  ${_crate}/Cargo.toml declares no rust-version (expected ${_msrv})" >&2
+        return 1
+      fi
+      if [ "${_declared}" != "${_msrv}" ]; then
+        echo "  ${_crate}/Cargo.toml rust-version = ${_declared}, but ci/msrv.txt says ${_msrv}" >&2
+        return 1
+      fi
+      _toolchain="${MSRV_TOOLCHAIN:-${_msrv}}"
+      if ! rustup toolchain list 2>/dev/null | grep -q "^${_toolchain}"; then
+        echo "  Rust ${_toolchain} is not installed:" >&2
+        echo "    rustup toolchain install ${_toolchain} --profile minimal" >&2
+        return 1
+      fi
+      _lock="$(locked_flag "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && cargo "+${_toolchain}" check --all-targets ${_lock} )
+      ;;
+    container-scan)
+      if [ ! -f "${_crate}/Dockerfile" ]; then
+        echo "  (no Dockerfile)"
         return 0
       fi
-      local msrv declared
-      msrv="$(msrv_version)"
-      # Consistency first, because it is instant and catches the common
-      # failure: a crate added without the field at all.
-      declared="$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' \
-                    "${crate}/Cargo.toml" | head -1)"
-      if [[ -z "${declared}" ]]; then
-        echo "  ${crate}/Cargo.toml declares no rust-version (expected ${msrv})" >&2
-        return 1
+      _report_dir="${CONTAINER_SCAN_REPORT_DIR:-}"
+      _scan_mode="${CONTAINER_SCAN_MODE:-image}"
+      if [ -n "${_report_dir}" ]; then
+        _crate_safe="$(printf '%s' "${_crate}" | tr '/' '_')"
+        python3 scripts/scan-container-images.py \
+          --mode "${_scan_mode}" \
+          --report-json "${_report_dir}/${_crate_safe}.trivy.json" \
+          "${_crate}"
+      else
+        python3 scripts/scan-container-images.py \
+          --mode "${_scan_mode}" \
+          "${_crate}"
       fi
-      if [[ "${declared}" != "${msrv}" ]]; then
-        echo "  ${crate}/Cargo.toml rust-version = ${declared}, but ci/msrv.txt says ${msrv}" >&2
-        return 1
-      fi
-      # MSRV_TOOLCHAIN lets `make ci-minimum-supported-rust-version` compile on N-1 as well; the
-      # declared-version consistency check above is always against N-2.
-      local toolchain="${MSRV_TOOLCHAIN:-${msrv}}"
-      if ! rustup toolchain list 2>/dev/null | grep -q "^${toolchain}"; then
-        echo "  Rust ${toolchain} is not installed:" >&2
-        echo "    rustup toolchain install ${toolchain} --profile minimal" >&2
-        return 1
-      fi
-      # `--all-targets` on purpose: benches and tests reach for APIs the
-      # library does not, and an MSRV that only holds for src/ is not one
-      # a consumer can rely on.
-      ( cd "${crate}" && cargo "+${toolchain}" check --all-targets $(locked_flag "${crate}") )
       ;;
     *)
       echo "unknown stage: ${STAGE}" >&2
@@ -456,63 +428,80 @@ run_stage() {
 
 # Repo-wide stages run once and ignore any crate argument: they check the
 # git index and tracked content, which have no per-crate slicing.
-if [[ "${STAGE}" == "docs" ]]; then
+if [ "${STAGE}" = "docs" ]; then
   echo "==> docs: agents-directory-name-is-lowercase"
-  # Read the *index*, not the filesystem. On a case-insensitive
-  # filesystem `ls` happily answers for either spelling, which is exactly
-  # how 878 references to a path that did not exist survived three weeks
-  # unnoticed. See spec/agents-directory-name-is-lowercase/index.md.
   docs_failed=0
   bad_paths="$(git ls-files | grep -E '(^|/)AGENTS/' || true)"
-  if [[ -n "${bad_paths}" ]]; then
+  if [ -n "${bad_paths}" ]; then
     echo "  tracked paths with an uppercase AGENTS/ directory segment:" >&2
-    printf '    %s\n' ${bad_paths} >&2
+    while IFS= read -r _p; do
+      [ -z "${_p}" ] && continue
+      printf '    %s\n' "${_p}" >&2
+    done <<EOF_BAD_PATHS
+${bad_paths}
+EOF_BAD_PATHS
     echo "  rename via a temporary name (a case-only git mv is a silent" >&2
     echo "  no-op otherwise) — see the spec, §3." >&2
     docs_failed=1
   fi
-  # A reference to a path that does not exist is the failure the rule
-  # exists to prevent, and it can reappear with no directory renamed —
-  # someone simply types the old spelling into a new link.
-  # Two files are excluded because they must spell the forbidden form in
-  # order to forbid it: this checker and the spec that defines the rule.
-  # `vendor/` and `main-x-service.github.io/static/assets/themes/` are
-  # excluded on different grounds: both hold verbatim, unedited
-  # third-party content (agents/share/svelte-front-end-stack.md §8; the
-  # latter is a second, self-contained vendored copy the GitHub Pages
-  # subproject needs so it survives `git subtree split` — see its own
-  # spec/index.md §5/§6) kept byte-identical to its upstream source for
-  # re-sync, not this repo's own writing — an upstream comment naming
-  # *its own* project's `AGENTS/` convention is not a claim about a path
-  # in this repository. Excluding anything else would be a hole rather
-  # than a base case.
   bad_refs="$(git grep -lI 'AGENTS/' -- . \
       ':(exclude)scripts/ci-check.sh' \
       ':(exclude)spec/agents-directory-name-is-lowercase/index.md' \
       ':(exclude)vendor/**' \
       ':(exclude)main-x-service.github.io/static/assets/themes/**' || true)"
-  if [[ -n "${bad_refs}" ]]; then
+  if [ -n "${bad_refs}" ]; then
     echo "  files referencing an uppercase AGENTS/ directory:" >&2
-    printf '    %s\n' ${bad_refs} >&2
+    while IFS= read -r _r; do
+      [ -z "${_r}" ] && continue
+      printf '    %s\n' "${_r}" >&2
+    done <<EOF_BAD_REFS
+${bad_refs}
+EOF_BAD_REFS
     echo "  the directory is 'agents/'; AGENTS.md the *file* is unchanged." >&2
     docs_failed=1
   fi
-  [[ "${docs_failed}" == 0 ]] && echo "  ok: no uppercase AGENTS/ directory path or reference"
+  [ "${docs_failed}" = 0 ] && echo "  ok: no uppercase AGENTS/ directory path or reference"
+
+  # spec/post-quantum-cryptography/main-x-service.md: no cryptographic
+  # dependency outside the inventory, and no TLS back on ring.
+  echo "==> docs: cryptographic inventory"
+  if python3 -c 'import tomllib' 2>/dev/null; then
+    python3 scripts/check-crypto-inventory.py || docs_failed=1
+    python3 -m unittest discover -q -s scripts -p 'test_check_crypto_inventory.py' || docs_failed=1
+  else
+    echo "  python3 3.11 or later is required for this check" >&2
+    docs_failed=1
+  fi
+
+  # The restore drill must never overwrite an operator's backup (tasks.md AUD-C1).
+  echo "==> docs: restore drill unit tests"
+  python3 -m unittest discover -q -s scripts -p 'test_run_restore_drill.py' || docs_failed=1
   exit "${docs_failed}"
 fi
 
-if [[ -n "${CRATE}" ]]; then
+if [ -n "${CRATE}" ]; then
   echo "==> ${STAGE}: ${CRATE}"
   run_stage "${CRATE}"
 else
+  # Capture discovery output and exit status BEFORE iterating: a process
+  # substitution discards the producer's exit code, turning a broken
+  # discovery script into a silent 0-crate pass.
+  rc=0
+  crates_list="$(scripts/ci-crates.sh)" || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    echo "ci-check.sh: crate discovery failed (exit ${rc})" >&2
+    exit "${rc}"
+  fi
   failed=0
   while IFS= read -r crate; do
-    [[ -z "${crate}" ]] && continue
+    [ -z "${crate}" ] && continue
     echo "==> ${STAGE}: ${crate}"
     if ! run_stage "${crate}"; then
       echo "    FAILED: ${crate}" >&2
       failed=1
     fi
-  done < <(scripts/ci-crates.sh)
+  done <<EOF_CRATES
+${crates_list}
+EOF_CRATES
   exit "${failed}"
 fi

@@ -521,6 +521,162 @@ export interface SplitOptions {
   compare?: boolean;
 }
 
+// ---- Instruments, measures, and screening (T-15b / T-15c / T-15d) ----
+
+export type InstrumentCategory = "mental_health";
+export type InstrumentAdministration = "clinician" | "self_report";
+export type InstrumentLicence = "unconfirmed" | "restricted";
+
+/** One catalogued clinical / PROM instrument from `GET /api/instances/instruments`. */
+export interface Instrument {
+  id: string;
+  name: string;
+  category: InstrumentCategory;
+  administration: InstrumentAdministration;
+  min: number;
+  max: number;
+  screen_at: number | null;
+  citation: string;
+  licence: InstrumentLicence;
+  licence_note: string;
+  loinc: string | null;
+}
+
+/** `GET /api/instances/instruments`. */
+export interface InstrumentCatalogue {
+  note: string;
+  instruments: Instrument[];
+}
+
+/** Body for `POST /api/instances/{pid}/measures`. */
+export interface MeasurePayload {
+  name?: string;
+  value_numeric?: number | null;
+  value_text?: string | null;
+  unit?: string | null;
+  recorded_on?: string | null;
+  instrument?: string | null;
+}
+
+/** Response from `POST /api/instances/{pid}/measures`. */
+export interface MeasureView {
+  id?: number;
+  instance_pid: string;
+  name: string;
+  value_numeric: number | null;
+  value_text: string | null;
+  unit: string | null;
+  recorded_on: string;
+  instrument: string | null;
+  /** Server-derived flag; `null` when no instrument or no endorsed threshold. */
+  screen_positive: boolean | null;
+}
+
+/** Suppressed or unsuppressed figures block on `GET .../screening`. */
+export type ScreeningFigures =
+  | {
+      withheld: true;
+      reason: string;
+      note: string;
+    }
+  | {
+      withheld: false;
+      denominator: { enrolled: number };
+      reach: { screened: number; unscreened: number; share: number | null };
+      time_to_first_screen_days: {
+        median: number | null;
+        p90: number | null;
+      };
+      positive: {
+        of_screened: number;
+        count: number;
+        share: number | null;
+      } | null;
+    };
+
+/** `GET /api/care-pathways/{pathway}/screening`. */
+export interface ScreeningReachResponse {
+  as_of: string;
+  pathway: { pid: string; name: string };
+  instrument: { id: string; name: string; screen_at: number | null };
+  anchor: string;
+  window_days: number | null;
+  status: string;
+  figures: ScreeningFigures;
+  attrition: AttritionStep[];
+  note: string;
+}
+
+export type RunChartPeriodGranularity = "month" | "quarter";
+
+/** One chronological enrolment-period bucket on the T-15d run chart. */
+export interface RunChartPeriodPoint {
+  period: string;
+  suppressed: boolean;
+  reason?: string;
+  eligible?: number;
+  measured?: number;
+  unmeasured?: number;
+  positive?: number;
+  response_rate?: number | null;
+  positive_share?: number | null;
+  ucl?: number;
+  lcl?: number;
+  special_cause?: boolean;
+  attrition_bias_flag?: boolean;
+  attrition_note?: string;
+}
+
+/** `run_chart` object inside `GET .../screening/run-chart`. */
+export interface RunChartData {
+  design: string;
+  granularity: RunChartPeriodGranularity | string;
+  center_line: number | null;
+  periods: RunChartPeriodPoint[];
+}
+
+/** One side of a screening run-chart split (secondary suppression applied). */
+export interface RunChartSplitSide {
+  suppressed: boolean;
+  reason?: string;
+  eligible?: number;
+  measured?: number;
+  unmeasured?: number;
+  positive?: number;
+  response_rate?: number | null;
+  positive_share?: number | null;
+}
+
+/** Split block on `GET .../screening/run-chart`. */
+export type RunChartSplit =
+  | {
+      mode: "enrolled_on";
+      cutoff: string;
+      before: RunChartSplitSide;
+      after: RunChartSplitSide;
+    }
+  | {
+      mode: "rule";
+      contains: string | null;
+      excludes: string | null;
+      matched: RunChartSplitSide;
+      complement: RunChartSplitSide;
+    };
+
+/** `GET /api/care-pathways/{pathway}/screening/run-chart`. */
+export interface ScreeningRunChartResponse {
+  as_of: string;
+  design: string;
+  pathway: { pid: string; name: string };
+  instrument: { id: string; name: string; screen_at: number };
+  timepoint: string | null;
+  status: string;
+  run_chart: RunChartData;
+  split: RunChartSplit | null;
+  attrition: AttritionStep[];
+  note: string;
+}
+
 function appendSplitParams(
   query: URLSearchParams,
   options: SplitOptions,
@@ -703,6 +859,71 @@ export class TbaRepository {
       .split("\n")
       .filter((line) => line.trim().length > 0)
       .map((line) => JSON.parse(line) as EventLogRow);
+  }
+
+  /** `GET /api/instances/instruments` — catalogued clinical / PROM instruments. */
+  instruments(): Promise<InstrumentCatalogue> {
+    return this.http.get<InstrumentCatalogue>("/api/instances/instruments");
+  }
+
+  /** `POST /api/instances/{pid}/measures` — record a measure or instrument score. */
+  recordMeasure(pid: string, body: MeasurePayload): Promise<MeasureView> {
+    return this.http.post<MeasureView>(
+      `/api/instances/${encodeURIComponent(pid)}/measures`,
+      { body },
+    );
+  }
+
+  /**
+   * `GET /api/care-pathways/{pathway}/screening` — screening reach and
+   * positive share (spec T-15c).
+   */
+  screeningReach(
+    pathwayPid: string,
+    options: {
+      instrument: string;
+      withinDays?: number;
+      status?: string;
+    },
+  ): Promise<ScreeningReachResponse> {
+    const query = new URLSearchParams({ instrument: options.instrument });
+    if (options.withinDays !== undefined) {
+      query.set("within_days", String(options.withinDays));
+    }
+    if (options.status) {
+      query.set("status", options.status);
+    }
+    return this.http.get<ScreeningReachResponse>(
+      `/api/care-pathways/${encodeURIComponent(pathwayPid)}/screening?${query}`,
+    );
+  }
+
+  /**
+   * `GET /api/care-pathways/{pathway}/screening/run-chart` — enrolment
+   * period Shewhart p-chart run chart (spec T-15d).
+   */
+  screeningRunChart(
+    pathwayPid: string,
+    options: {
+      instrument: string;
+      period?: RunChartPeriodGranularity;
+      timepoint?: string;
+      status?: string;
+      splitOn?: string;
+      contains?: string;
+      excludes?: string;
+    },
+  ): Promise<ScreeningRunChartResponse> {
+    const query = new URLSearchParams({ instrument: options.instrument });
+    if (options.period) query.set("period", options.period);
+    if (options.timepoint) query.set("timepoint", options.timepoint);
+    if (options.status) query.set("status", options.status);
+    if (options.splitOn) query.set("split_on", options.splitOn);
+    if (options.contains) query.set("contains", options.contains);
+    if (options.excludes) query.set("excludes", options.excludes);
+    return this.http.get<ScreeningRunChartResponse>(
+      `/api/care-pathways/${encodeURIComponent(pathwayPid)}/screening/run-chart?${query}`,
+    );
   }
 }
 

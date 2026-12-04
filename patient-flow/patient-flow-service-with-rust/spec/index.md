@@ -59,6 +59,18 @@ tracing + OTLP, Podman.
   through `axa::sqlx` for `db migrate | down | reset | status` and the
   boot auto-migrate. `event_outbox` keeps its
   `SERIAL` (`integer`) id; every other table has a `bigint` identity.
+- **Lock order & placement invariants** (FLOW-1, FLOW-2): every
+  transactional path touching both `bed_requests` and `beds`
+  (`allocate`, `cancel`, and `admit` with `bed_request_pid`) locks
+  `bed_requests` `FOR UPDATE` **before** locking `beds` `FOR UPDATE`,
+  re-checks status and placement facts inside the transaction, and
+  guards `bed_requests` state updates with `WHERE id = $1 AND status …`.
+  `POST /api/stays` enforces both `ward.closed_to_admissions` and
+  `bay.closed_to_admissions` (including direct admission without a
+  request), rejects missing `bed_request_pid` with `404`, and rejects
+  mismatched `person_ref`, mismatched `allocated_bed_pid`, or
+  already-resolved requests with `422` without mutating stays,
+  transfers, bed state, or the request.
 - **`updated_at` is stamped in the SQL** (PF-U1): every `UPDATE` that
   changes a row — partial `PUT`s, transitions, soft deletes, the relay
   ack — sets `updated_at = now()` itself, and the `Red2Green` upsert
@@ -85,6 +97,12 @@ tracing + OTLP, Podman.
   display-name resolution.
 - **`/events/recent`** reads the in-memory ring under the `memory`
   transport and the `event_outbox` table under `outbox`.
+- **Corridor whiteboard masking** (DEPLOY-1): `GET /api/whiteboard/{ward_pid}`
+  honours `?masked=1` (`1`/`true`/`yes`/`on`) monotonically alongside
+  the ABAC `mask` obligation — redacting `display_name` (`•••`) and
+  clearing `alerts` in the server payload (both initial loads and ETag
+  conditional polls, with distinct ETags for masked vs unmasked views).
+  A caller may request additional masking, never suppress ABAC `mask`.
 
 ## Delivery
 

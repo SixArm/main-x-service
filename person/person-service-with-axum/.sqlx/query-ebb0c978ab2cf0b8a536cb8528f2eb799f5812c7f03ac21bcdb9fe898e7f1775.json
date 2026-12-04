@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_exported_seq FROM siem_export_cursor WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_exported_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "siem_export_cursor",
+            "name": "last_exported_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ebb0c978ab2cf0b8a536cb8528f2eb799f5812c7f03ac21bcdb9fe898e7f1775"
+}

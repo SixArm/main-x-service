@@ -175,7 +175,7 @@ pub async fn upsert(
 }
 
 /// List stored review items, newest first, optionally filtered by
-/// status token. `limit` is capped at 500.
+/// status token, starting at `offset` up to `limit` rows.
 ///
 /// # Errors
 ///
@@ -183,9 +183,11 @@ pub async fn upsert(
 pub async fn list(
     conn: impl Into<Db<'_>>,
     status: Option<&str>,
+    offset: u64,
     limit: u64,
 ) -> Result<Vec<ReviewQueueRow>> {
-    let limit = i64::try_from(limit.min(500)).unwrap_or(500);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let mut conn = conn.into().acquire().await?;
     let rows = sqlx::query_as!(
         ReviewQueueRaw,
@@ -195,9 +197,10 @@ pub async fn list(
          FROM review_queue
          WHERE ($1::text IS NULL OR status = $1)
          ORDER BY created_at DESC, id
-         LIMIT $2",
+         LIMIT $2 OFFSET $3",
         status,
         limit,
+        offset,
     )
     .fetch_all(&mut *conn)
     .await?;

@@ -101,6 +101,7 @@
     { href: "/gantt", key: "nav.gantt" as const },
     { href: "/sequence", key: "nav.sequence" as const },
     { href: "/time", key: "nav.time" as const },
+    { href: "/screening", key: "nav.screening" as const },
     { href: "/bulk", key: "nav.bulk" as const },
     { href: "/review-queue", key: "nav.reviewQueue" as const },
     { href: "/tour", key: "nav.tour" as const },

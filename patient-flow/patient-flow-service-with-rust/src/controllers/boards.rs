@@ -12,10 +12,10 @@
 //! tag mismatch just causes one full refresh, never staleness.
 
 use authentication_verifier::Action;
-use axa::extract::Path;
+use axa::extract::{Path, Query};
 use axa::prelude::*;
 use axum::http::{HeaderMap, StatusCode, header};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::record_rejection;
@@ -101,23 +101,43 @@ struct Whiteboard {
     cards: Vec<BedCard>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct WhiteboardQuery {
+    #[serde(default)]
+    masked: Option<String>,
+}
+
+impl WhiteboardQuery {
+    fn is_masked(&self) -> bool {
+        self.masked.as_deref().is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+    }
+}
+
 /// `GET /api/whiteboard/{ward_pid}` — the digital ward whiteboard.
 /// Record-level ABAC applies (ward-scoped policies); the `mask`
-/// obligation redacts patient names + alerts while keeping bed states
-/// visible (corridor mode).
+/// obligation or `?masked=1` (monotonically) redacts patient names +
+/// alerts server-side while keeping bed states visible (corridor mode).
 #[debug_handler]
 #[allow(clippy::too_many_lines)] // one pass assembling the full bed-card set
 async fn whiteboard(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
     Path(ward_pid): Path<String>,
+    Query(query): Query<WhiteboardQuery>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let ward = records::find_ward(&ctx.db, records::parse_pid(&ward_pid)?).await?;
     let obligations =
         auth::authorize_record(&caller, Action::Read, &auth::ward_resource_attrs(&ward))
             .map_err(record_rejection)?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    // Monotonic corridor redaction: a caller may request masking via `?masked=1`
+    // (or `true`/`yes`/`on`), and can never override an ABAC `mask` obligation.
+    let masked = obligations.iter().any(|o| o == "mask") || query.is_masked();
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     let today = now.date_naive();
     let bay_rows = bays::Model::active_in_ward(&ctx.db, ward.pid).await?;
@@ -174,7 +194,7 @@ async fn whiteboard(
                     .map(|f| {
                         serde_json::json!({
                             "precaution": f.precaution,
-                            "organism": f.organism,
+                            "organism": if masked { None } else { f.organism.as_deref() },
                             "status": f.status,
                         })
                     })
@@ -415,22 +435,27 @@ async fn locate(
     let stay = stays::Model::latest_for_person(&ctx.db, &person_ref)
         .await?
         .ok_or(Error::NotFound)?;
-    let obligations =
-        auth::authorize_record(&caller, Action::Read, &auth::stay_resource_attrs(&stay))
-            .map_err(record_rejection)?;
+    let ward = match stay.ward_pid {
+        Some(ward_pid) => records::find_ward(&ctx.db, ward_pid).await.ok(),
+        None => None,
+    };
+    let obligations = auth::authorize_record(
+        &caller,
+        Action::Read,
+        &auth::stay_resource_attrs_with_ward(&stay, ward.as_ref()),
+    )
+    .map_err(record_rejection)?;
     let masked = obligations.iter().any(|o| o == "mask");
-    let (ward, bay, bed) = match (stay.ward_pid, stay.bed_pid) {
-        (Some(ward_pid), Some(bed_pid)) => {
-            let ward = records::find_ward(&ctx.db, ward_pid).await.ok();
+    let (bay, bed) = match stay.bed_pid {
+        Some(bed_pid) => {
             let bed = records::find_bed(&ctx.db, bed_pid).await.ok();
             let bay = match &bed {
                 Some(b) => records::find_bay(&ctx.db, b.bay_pid).await.ok(),
                 None => None,
             };
-            (ward, bay, bed)
+            (bay, bed)
         }
-        (Some(ward_pid), None) => (records::find_ward(&ctx.db, ward_pid).await.ok(), None, None),
-        _ => (None, None, None),
+        None => (None, None),
     };
     let site = match &ward {
         Some(w) => sites::Model::find_any(&ctx.db, w.site_pid).await?,

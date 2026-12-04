@@ -839,6 +839,69 @@ pub async fn count_at_or_before(db: &PgPool, seq: i64) -> Result<u64> {
     Ok(u64::try_from(n).unwrap_or(0))
 }
 
+/// Audit rows strictly after `after_seq`, ordered monotonically by ascending `seq`.
+///
+/// Used by [`crate::compliance::siem_export`] to ship unexported audit entries
+/// in sequence order without skipping rows.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn rows_after_seq(
+    db: &PgPool,
+    after_seq: i64,
+    limit: u64,
+) -> Result<Vec<audit_log::Model>> {
+    let logs = sqlx::query_as!(
+        AuditLogRaw,
+        "SELECT id, timestamp, user_id, action, entity_type, entity_id, old_values,
+                new_values, ip_address, user_agent, seq, prev_hash, prev_hash_sha3, hash,
+                hash_sha3, mac, context, disclosure, redacted_at, ip_salt, ip_commitment
+         FROM audit_log
+         WHERE seq > $1
+         ORDER BY seq ASC
+         LIMIT $2",
+        after_seq,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(logs.into_iter().map(Into::into).collect())
+}
+
+/// Read the persistent SIEM export cursor (`siem_export_cursor.last_exported_seq`),
+/// defaulting to `0` if the singleton row was cleared.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn siem_cursor_get(db: &PgPool) -> Result<i64> {
+    let seq = sqlx::query_scalar!("SELECT last_exported_seq FROM siem_export_cursor WHERE id = 1")
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(0);
+    Ok(seq)
+}
+
+/// Monotonically advance the persistent SIEM export cursor to at least `seq`.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the upsert fails.
+pub async fn siem_cursor_advance(db: &PgPool, seq: i64) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO siem_export_cursor (id, last_exported_seq, updated_at)
+         VALUES (1, $1, NOW())
+         ON CONFLICT (id) DO UPDATE
+         SET last_exported_seq = GREATEST(siem_export_cursor.last_exported_seq, EXCLUDED.last_exported_seq),
+             updated_at = NOW()",
+        seq,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// The instant before which a row is older than `days`, by this process's
 /// clock. `"timestamp"` is stamped by this process, not the database,
 /// because the chain hashes it, so the edge is measured on the same clock:
@@ -864,6 +927,58 @@ pub async fn scrub_addresses(db: &PgPool, days: i32) -> Result<u64> {
         retention_cutoff(days),
     )
     .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Count unredacted `audit_log` rows whose `"timestamp"` predates `cutoff` (`NW-13`).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn count_expired_audit_rows(
+    db: &PgPool,
+    cutoff: chrono::DateTime<chrono::Utc>,
+) -> Result<u64> {
+    let n = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM audit_log WHERE "timestamp" < $1 AND redacted_at IS NULL"#,
+        cutoff,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
+/// Redact PII/content columns on expired `audit_log` rows (`"timestamp" < cutoff` and
+/// `redacted_at IS NULL`), stamping `redacted_at` while leaving `prev_hash`,
+/// `prev_hash_sha3`, `hash`, `hash_sha3`, `mac`, `ip_commitment`, and `seq` intact
+/// so [`crate::compliance::audit_chain::verify`] continues verifying linkage (`NW-13`).
+///
+/// Caller must hold [`lock_chain`] on `conn` inside an enclosing transaction.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn redact_expired_audit_rows(
+    conn: &mut sqlx::PgConnection,
+    cutoff: chrono::DateTime<chrono::Utc>,
+) -> Result<u64> {
+    let now = audit_chain::trunc_micros(time::OffsetDateTime::now_utc());
+    let done = sqlx::query!(
+        r#"UPDATE audit_log
+           SET old_values = NULL,
+               new_values = NULL,
+               user_id = NULL,
+               ip_address = NULL,
+               ip_salt = NULL,
+               user_agent = NULL,
+               context = NULL,
+               redacted_at = $2
+           WHERE "timestamp" < $1 AND redacted_at IS NULL"#,
+        cutoff,
+        offset_to_ts(now),
+    )
+    .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected())
 }

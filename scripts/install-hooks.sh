@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Opt in to this repo's tracked git hooks (hooks/), or opt out.
 # spec/local-ci/index.md, tasks.md LCI-2.
@@ -15,19 +15,19 @@
 # replace a core.hooksPath that points somewhere else, so a hook manager
 # already in use is never silently disabled.
 
-set -euo pipefail
+set -eu
 
 ROOT="$(git rev-parse --show-toplevel)"
-cd "${ROOT}"
+cd "${ROOT}" || exit 1
 
 current="$(git config --local --get core.hooksPath || true)"
 
 case "${1:-}" in
   --uninstall)
-    if [[ "${current}" == hooks ]]; then
+    if [ "${current}" = "hooks" ]; then
       git config --local --unset core.hooksPath
       echo "install-hooks: core.hooksPath unset; git uses .git/hooks again"
-    elif [[ -z "${current}" ]]; then
+    elif [ -z "${current}" ]; then
       echo "install-hooks: not installed; nothing to do"
     else
       echo "install-hooks: core.hooksPath is '${current}', not set by this script; left alone" >&2
@@ -35,7 +35,7 @@ case "${1:-}" in
     fi
     ;;
   "")
-    if [[ -n "${current}" && "${current}" != hooks ]]; then
+    if [ -n "${current}" ] && [ "${current}" != "hooks" ]; then
       echo "install-hooks: core.hooksPath is already '${current}'; refusing to replace it" >&2
       exit 1
     fi

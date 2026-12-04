@@ -172,6 +172,14 @@ impl App {
         // (`PERSON_EVENT_TRANSPORT`) and `PERSON_EVENT_RELAY` is truthy —
         // so default (`memory`) boots behave exactly as before.
         crate::relay::spawn(ctx.db.clone());
+        // Multi-replica search convergence (`SEARCH-1`): catch up node-local
+        // Tantivy indexes from PostgreSQL and update search lag gauges.
+        crate::search_sync::spawn(
+            ctx.db.clone(),
+            state.person_repository.clone(),
+            state.search_engine.clone(),
+            &state.config.search,
+        );
         let router = router
             .merge(axa::openapi::router(
                 axa::openapi::spec_of::<ApiDoc>(),
@@ -191,6 +199,7 @@ impl App {
         // versioning and the auth guard too: a 401 or 403 is measured.
         // After the auth guard, so the lockout counts its 401s; inside the
         // telemetry layer, so a 429 is measured.
+        crate::cursor_key::init_from_env()?;
         let router = crate::client_limits::from_env(router)?;
         Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
@@ -212,6 +221,7 @@ impl App {
         tasks.register(crate::tasks::bulk_artifact_sweep::BulkArtifactSweep);
         tasks.register(crate::tasks::integrity_key::IntegrityKey);
         tasks.register(crate::tasks::integrity_resign::IntegrityResign);
+        tasks.register(crate::tasks::retention_sweep::RetentionSweep);
         tasks.register(crate::tasks::seed_examples::SeedExamples);
     }
 }
@@ -349,6 +359,11 @@ impl App {
                 config.server.port = *port;
             }
         }
+        // NWS-A6 / NWS-A8: fail fast at boot if PERSON_SIEM_* or PERSON_RETENTION_* / PERSON_AUDIT_RETENTION_DAYS config is invalid.
+        if matches!(cli.command, Command::Start { .. }) {
+            crate::compliance::siem_export::config_from_env().map_err(|msg| Error::string(&msg))?;
+            crate::compliance::retention::policy_from_env().map_err(|msg| Error::string(&msg))?;
+        }
         let ctx = Self::context(environment, config).await?;
         if !Self::init_logger(&ctx)? {
             axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
@@ -362,6 +377,10 @@ impl App {
                 warn_if_unserved(&ctx, worker || all);
                 crate::bulk::reconcile::spawn(&ctx, worker || all);
                 crate::compliance::address_retention::spawn(ctx.db.clone())?;
+                crate::compliance::siem_export::spawn(ctx.db.clone())?;
+                // The sweep removes search documents, so it needs the index.
+                let search = Self::shared_state(&ctx).await?.search_engine;
+                crate::compliance::retention::spawn(ctx.db.clone(), search)?;
                 if worker || all {
                     Self::shared_state(&ctx).await?;
                 }

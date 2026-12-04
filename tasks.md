@@ -8685,6 +8685,40 @@ through `axa::cursor_pagination` (`agents/share/restful.md`
   2026-11-10 by place T-20), which place, thing, organization, case and
   care-pathway fixed once they paged by cursor; their
   `review_queue_paging` tests are the pattern.
+  - *Progress 2026-12-03 (Part 1 done & verified; Part 2 remaining):*
+    - **Done & verified:**
+      - `person-service-with-axum`: `src/cursor_key.rs`, `getrandom = "0.4"` +
+        `compliance/soup.tsv`, `GET /api/persons`, `GET /api/persons/search`, and
+        `GET /api/persons/review-queue` moved to `axa::cursor_pagination`
+        (`Link: rel="next"`, `MAX_LIMIT = 500`, `422 invalid_page`), `.sqlx/`
+        refreshed, `tests/review_queue_paging.rs` added, gRPC `MAX_LIST_OFFSET`
+        untouched. Verified: `fmt --check`, `clippy --locked --all-targets -- -D warnings`,
+        `db migrate`, `sqlx prepare --check`, 426 non-ignored + 23 doctests +
+        101 `--ignored` Postgres tests + 1 ignored doctest passing.
+      - `worker-service-with-axum`: `axa` `"cursor-pagination"` feature,
+        `src/cursor_key.rs`, `GET /api/workers`, `GET /api/workers/search`, and
+        `GET /api/workers/review-queue` moved to `axa::cursor_pagination`
+        (`Link: rel="next"`, `MAX_LIMIT = 500`, `422 invalid_page`), `.sqlx/`
+        refreshed, `tests/review_queue_paging.rs` added, gRPC `MAX_LIST_OFFSET`
+        untouched. Verified: `fmt --check`, `clippy --locked --all-targets -- -D warnings`,
+        `db migrate`, `sqlx prepare --check`, 410 non-ignored + 30 doctests +
+        97 `--ignored` Postgres tests passing.
+      - `link-graph-service-with-axum`: `src/suggest/job.rs`
+        (`HttpIdentitySource::fetch_all`) follows same-origin `Link: rel="next"`
+        cursors. Verified: `fmt --check`, `clippy --locked --all-targets -- -D warnings`,
+        112 tests + 2 doctests passing (31 DB/live tests ignored).
+      - `person-front-end-with-svelte` & `worker-front-end-with-svelte`: proxy
+        relays `link`, `ApiClient.getWithLink`/`nextLink`,
+        `list`/`nextPage`/`listReviewQueuePage`/`nextReviewQueuePage` (no
+        `offset`), `Load more` (`list.more` across all 8 locales) on `/persons`,
+        `/workers`, and `/review`. Verified: `format`, `lint`, `check` (0/0),
+        Vitest (129 / 110), Playwright e2e (20 / 21).
+    - **Remaining (Part 2):** `event-service-with-axum` +
+      `event-front-end-with-svelte`, `course-service-with-axum` +
+      `course-front-end-with-svelte`, `case-folder` (check/update any
+      `?offset=` callers against person/place/worker), and updating
+      `agents/share/restful.md` §Pagination status table before ticking `CUR-1`
+      `[x]`.
 - [ ] **CUR-2 (S)** `src/cursor_key.rs` is copied into each crate, like
   `src/client_limits.rs`. Reading `CURSOR_KEY` with the production rule
   belongs in axa, as one `CursorKey::from_env`.
@@ -8927,13 +8961,14 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
 > consequences that cross a subproject boundary are listed here.
 
 - [ ] **TI-1 (L)** care-pathway **T-15a … T-15h**, the entity-level
-  queue. It is tracked there, not here. **Progress 2026-11-13:** T-15a
-  (condition-code half), T-15b and **T-15h** (2026-11-14) are done, so
-  T-15c (2026-11-14) is done, and T-15d may now add its aggregate view
-  over protected data. Then
-  T-15e / T-15f;
-  T-15g only on a deployment's request.
-- [ ] **TI-2 (S)** Write the rule T-15a settles into
+  queue. It is tracked there, not here. **Progress 2026-12-02:**
+  **T-15a … T-15f** and **T-15h** are now complete (`nice_qs158_s4` +
+  `not_before_ms` lower bound; stepped-care `tier` + `POST /api/instances/{pid}/tier`
+  + `event_log` / `by_tier`; `GET /api/care-pathways/{pathway}/screening/run-chart`
+  with Shewhart p-chart limits, attrition-bias flag, `uncontrolled_before_after`
+  design label, and enrolment-date splits); only deployment-gated **T-15g**
+  remains under T-15.
+- [x] **TI-2 (S)** Write the rule T-15a settles into
   [`agents/share/privacy.md`](agents/share/privacy.md):
   **special-category status follows content, not only setting.** A
   record whose condition codes or recorded instruments are mental
@@ -8947,23 +8982,54 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   that decision too. care-pathway's did not. patient-flow and case should
   be checked for the same gap, not only for the same derivation.
   Depends: care-pathway T-15a, T-15h.
-- [ ] **TI-3 (M)** patient-flow: serve the stay timeline that
+  **Done 2026-12-02.** Documented both clauses and the per-service
+  audit in [`agents/share/privacy.md`](agents/share/privacy.md). Audited
+  and updated `case-service-with-axum` (added record-level ABAC to
+  `/masked`, `/audit`, `/merge`, and `/erase`; extended `tests/masking.rs`;
+  updated `case/spec/12-compliance.md` §12.4c) and
+  `patient-flow-service-with-rust` (added `resource.specialty` on wards,
+  stays, and bed requests; enforced record-level ABAC across all stay
+  mutations, bed requests, bed transitions, handover, and per-entity
+  audits; masked `organism` and `red_green.note` and refused masked writes;
+  added unit tests in `auth.rs` + DB-gated `tests/operational_authz.rs`;
+  updated `patient-flow/spec/auth.md`).
+- [x] **TI-3 (M)** patient-flow: serve the stay timeline that
   `src/journey.rs` already expects (care-pathway §14.2 gap). Beyond
   completing stitched journeys, it is the only source of the
   critical-care length of stay that NICE QS158 eligibility needs
   (care-pathway [OQ-11](care-pathway/spec/16-open-questions.md)).
-- [ ] **TI-4 (S)** workforce-planning-management: record in its spec
+  **Done (verified 2026-12-02).** `patient-flow-service-with-rust`
+  already serves `GET /api/stays/{pid}/time-analysis` (PF-T19,
+  2026-08-24; OpenAPI PF-T20; exact key-set allowlist PF-T21,
+  2026-09-05), matching `care-pathway`'s `src/journey.rs::parse_leg`
+  contract; updated `care-pathway/spec/14-implementation-status.md` §14.2.
+- [x] **TI-4 (S)** workforce-planning-management: record in its spec
   where staff trauma-informed-care training and ICU-staff wellbeing
   work belong. Lean: training attendance in talent development, and
   **no per-person wellbeing measure anywhere** (family
   [TBA §7](agents/share/time-based-analysis.md)). The care-pathway
   triage refused both, and the refusal should not reappear one service
   over.
-- [ ] **TI-5 (M)** care-pathway front-end: an instrument picker on the
+  *(Closed / transferred 2026-12-02.)* `workforce-planning-management`
+  was extracted out of this monorepo into its own repository (`AGENTS.md`
+  §Extracted subprojects), so no in-tree spec remains here; the family-wide
+  per-person wellbeing refusal remains enforced in
+  [`agents/share/time-based-analysis.md`](agents/share/time-based-analysis.md)
+  §7.
+- [x] **TI-5 (M)** care-pathway front-end: an instrument picker on the
   measure form (range-checked client-side, server authoritative) and a
   screening view showing reach, positive share and the T-15d run
   chart, with the design label always visible. Depends: T-15b, T-15c,
   T-15d.
+  **Done 2026-12-03.** Added `TbaRepository.{instruments, recordMeasure,
+  screeningReach, screeningRunChart}` (`src/lib/api/tba.ts`), pure
+  `validateMeasureDraft` / `designLabelText` / `runChartGeometry`
+  (`src/lib/screening.ts`), the range-checked instrument picker panel on
+  `/board` (`src/routes/board/+page.svelte`), `ScreeningRunChart.svelte`,
+  the `/screening` route + `nav.screening` / `screening.*` i18n keys across
+  all 8 locales, unit tests (`tests/unit/{tba,screening,board}.test.ts`),
+  Playwright e2e tests (`tests/e2e/{smoke,screening}.spec.ts`), and updated
+  `care-pathway-front-end-with-svelte/spec/index.md` + `CHANGELOG.md`.
 
 ## Phase 15 — NHS Wales supplier assurance (2026-11-20)
 
@@ -8984,31 +9050,88 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   2026-11-20:** `AUTH_MAGIC_LINK_ENABLED=false` (auth-service spec §13
   NW-1), with `PUBLIC_MAGIC_LINK_SIGNIN_ENABLED` in
   authentication-front-end (its §13 T-14).
-- [ ] **NW-1b (S)** The other front ends that run their own magic-link
+- [x] **NW-1b (S)** The other front ends that run their own magic-link
   sign-in (worker, person, organization first, as the HR scope; then
   the rest) take the same `PUBLIC_MAGIC_LINK_SIGNIN_ENABLED`, so an
   SSO-only instance shows none of them an email form that can only
-  `404`. Per-project, drift accepted. NWS-A3.
+  `404`. Per-project, drift accepted. NWS-A3. **Done 2026-12-01:**
+  wired `magicLinkEnabled` and `PUBLIC_MAGIC_LINK_SIGNIN_ENABLED` into
+  all 10 remaining `/signin` BFF front ends (worker, person,
+  organization, care-pathway, case, course, event, place, thing,
+  patient-flow — hiding the email form and returning `404` on
+  `POST /signin`) plus `case-folder` (`/login`), with unit tests across
+  all 11 apps.
 - [ ] **NW-2 (M)** authentication-service OIDC: optionally require that
   the ID token shows MFA (`amr` and/or `acr`, values configurable,
   since Entra ID reports them its own way) and refuse and audit a
   sign-in that does not. Verify against a real Entra ID tenant, not
-  only the stub IdP. NWS-A3.
-- [ ] **NW-3 (L)** ABAC field groups: let an allow rule's obligation
+  only the stub IdP. NWS-A3. *(code & stub tests done 2026-12-01; live
+  Entra ID verification still open)*
+  Implemented `AUTH_OIDC_REQUIRED_AMR` (case-insensitive array match)
+  and `AUTH_OIDC_REQUIRED_ACR` (exact string match) in
+  `authentication-service-with-axum/src/oidc.rs` (`check_mfa`) and
+  `src/controllers/oidc.rs` (`callback` refuses with `403` and records
+  `oidc_sign_in` audit detail `mfa_required` before claim mapping or
+  session bridging), updated `scripts/check-nhs-wales-conformance.py`,
+  and added unit + stub-IdP DB tests (`tests/requests/oidc.rs`).
+- [x] **NW-3 (L)** ABAC field groups: let an allow rule's obligation
   name field groups to hide (e.g. `mask:assessments`), alongside the
   existing all-or-nothing `mask`. Verifier engine first, then worker,
   then person. Every field belongs to exactly one group, and a field
   with none is hidden under any field-group obligation (fail-closed).
-  This is what the line-manager / HR / payroll split needs. NWS-A4.
-- [ ] **NW-4 (M)** Time-bound admin: an expiry on an attribute
+  This is what the line-manager / HR / payroll split needs. NWS-A4. *(done 2026-12-02)*
+  Added `MaskPlan`, `Decision::mask_plan`, `Decision::masks_group`, and
+  `mask_json_object_fields` in `authentication-verifier` (targeted
+  `"mask:<group>"`, malformed `"mask:"` escalating fail-closed to
+  `mask_all`, unassigned JSON object fields hidden under active plans);
+  wired `worker_field_group` / `mask_worker_with_plan` and
+  `person_field_group` / `mask_person_with_plan` across REST, FHIR,
+  gRPC, match-candidate, and worker assessment routes with exhaustive
+  struct destructuring and serialized-field coverage tests (`identity`,
+  `identifiers`, `documents`, `contacts`, `emergency_contacts`,
+  `addresses`, `demographics`, `photos`, `links`, `metadata`, plus
+  `assessments` in `worker-service`); updated verifier spec,
+  `agents/share/authorization-attributes.md` §11, and
+  `spec/nhs-wales-supplier-assurance/index.md` (`NWS-A4`).
+- [x] **NW-4 (M)** Time-bound admin: an expiry on an attribute
   assignment (e.g. `access=admin` for 2 hours), with an approver and a
   reason recorded on the `attributes_assigned` audit row, and the
   sessions revoked at expiry as they already are on change. NWS-H3.
-- [ ] **NW-5 (L)** Column-level encryption for special-category fields,
+  *(done 2026-12-02)*
+  Added `attribute_grants` migration (`2026120200000001_attribute_grants`)
+  and `models::attribute_grants` in `authentication-service` (merging
+  active grants into `effective_attrs_for_user`, validating
+  `approver`/`reason`/`expires_in`/`expires_at`, enforcing
+  `AUTH_ADMIN_REQUIRE_EXPIRY` and optional
+  `AUTH_ADMIN_MAX_GRANT_TTL_SECS`); clamped session & PASETO expiry to
+  active grant ceilings (`sessions::Model::issue_with_ceiling`,
+  `auth::sign_access_token_with_max_exp`); added background expiry
+  sweeper (`compliance::attribute_grant_expiry`,
+  `AUTH_ATTRIBUTE_GRANT_SWEEP_SECS`) revoking live sessions and auditing
+  `op=expire`; added `POST`/`DELETE /api/auth/admin/users/{pid}/attribute-grants`
+  + OpenAPI schemas and `user_attributes` grant/`op:sweep` CLI support;
+  added `AUTH_ADMIN_REQUIRE_EXPIRY` check to
+  `scripts/check-nhs-wales-conformance.py`; updated specs and added unit
+  + DB-gated integration tests (`tests/requests/admin.rs`,
+  `tests/tasks/mod.rs`).
+- [x] **NW-5 (L)** Column-level encryption for special-category fields,
   starting with worker assessments: AEAD under a per-deployment data
   key held outside the database, so a dump or SQL access does not read
   them and destroying the key is a cryptographic erasure. Decide first
   how matching and search treat an encrypted field. NWS-A5, NWS-A9.
+  *(done 2026-12-02)*
+  Decided and documented search/matching contract (`spec/10-persistence.md`):
+  encrypted special-category fields (`worker_assessments.results` and
+  `notes`) are excluded from Tantivy indexing and `worker-matcher`;
+  queries use unencrypted metadata columns. Implemented AES-256-GCM +
+  HKDF-SHA256 subkey encryption with row/column AAD binding in
+  `worker-service/src/compliance/data_encryption.rs`
+  (`WORKER_DATA_ENCRYPTION_KEY_FILE` / `_KEY` / `_KEY_ID` / `_KEYS_RETIRED`),
+  wired into `src/db/assessments.rs`, redacted in `audit_log` mutation
+  snapshots (`src/api/rest/assessments.rs`), exposed on
+  `GET /api/compliance`, backed by `encryption_key` and
+  `assessment_reencrypt` CLI tasks, enforced in
+  `scripts/check-nhs-wales-conformance.py`, and updated in specs.
 - [x] **NW-6 (S)** worker and person: adopt care-pathway's residency
   declaration (`<P>_DATA_RESIDENCY`, `GET /api/compliance`, a
   transfer audit event on export). Also correct the stale "not yet
@@ -9016,70 +9139,141 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   erasure and record integrity, both of which have landed. NWS-H1.
   **Done 2026-11-20** (each crate's spec §13 NW-6). Organization,
   authentication-service and link-graph still declare no region.
-- [ ] **NW-7 (M)** SIEM export of the audit trail: push audit rows
+- [x] **NW-7 (M)** SIEM export of the audit trail: push audit rows
   (worker, person, authentication `auth_events`) to a customer
   endpoint, at least once, carrying each row's chain hash so the SIEM
   copy can be checked against `/api/audit/verify`. Choose between
-  syslog/CEF and OTLP logs. NWS-A6.
-- [ ] **NW-8 (S)** CI: scan built container images (the Debian base
+  syslog/CEF and OTLP logs. NWS-A6. **Done 2026-12-02:** implemented
+  OTLP/HTTP JSON Logs (`POST <endpoint>/v1/logs`) across `authentication`,
+  `worker`, and `person` (`src/compliance/siem_export.rs`, `<P>_SIEM_ENDPOINT`,
+  `<P>_SIEM_BEARER_TOKEN_FILE`, `<P>_SIEM_BATCH_SIZE`,
+  `<P>_SIEM_INTERVAL_SECS`, `<P>_SIEM_TIMEOUT_SECS`,
+  `<P>_SIEM_ALLOW_INSECURE`, persistent Postgres `siem_export_cursor`
+  table via `2026120200000002_siem_export_cursor` migration, chain
+  hashes/MACs exported while excluding `old_values`/`new_values`, HTTPS
+  enforced for non-loopback collectors, and checked by
+  `scripts/check-nhs-wales-conformance.py`). Verified by DB-free unit +
+  loopback HTTP tests, DB-gated at-least-once retry/cursor tests, offline
+  `.sqlx` checks, clippy, and conformance unit tests.
+- [x] **NW-8 (S)** CI: scan built container images (the Debian base
   layer is invisible to `cargo-deny`), failing on Critical. NWS-A2.
-- [ ] **NW-9 (S)** Write the patch SLA (severity → days) and record
+  **Done 2026-12-02:** added `--docker` filter to `scripts/ci-crates.sh`,
+  created `ci/container-scan-ignore.json` (`CRITICAL` fail gate, `HIGH`
+  advisory reporting, fail-closed expiring waivers) and
+  `scripts/scan-container-images.py` (supports `image` build+tar+Trivy scan
+  via Docker/Podman, daemonless `base-image` remote scan, and `evaluate`
+  report gating), added the `container-scan` stage to
+  `scripts/ci-check.sh` and `scripts/ci-local.sh`, added dedicated daily/PR/push
+  `.github/workflows/container-scan.yml` (full built-image matrix scan +
+  JSON report artifacts) and `.woodpecker.yml` `container-scan` step
+  (`base-image` mode), plus unit tests in
+  `scripts/test_scan_container_images.py`. Verified POSIX shell syntax,
+  11-service `--docker` discovery + Dockerfile parsing, `evaluate` &
+  mocked cleanup unit tests, `ci-check.sh container-scan` no-op behavior,
+  and local Trivy smoke check.
+- [x] **NW-9 (S)** Write the patch SLA (severity → days) and record
   time-to-patch for each advisory, starting with the two `deny`
   failures open on 2026-11-20 (RUSTSEC-2026-0543 `chrono` unmaintained,
-  RUSTSEC-2026-0555 in event-service). NWS-A2.
-- [ ] **NW-10 (S)** CI: licence-check front-end npm dependencies,
+  RUSTSEC-2026-0555 in event-service). NWS-A2. **Done 2026-12-02:**
+  wrote [spec/nhs-wales-supplier-assurance/patch-sla.md](spec/nhs-wales-supplier-assurance/patch-sla.md)
+  (Critical ≤ 14 d, High ≤ 30 d, Medium ≤ 90 d, Low/Unmaintained ≤ 180 d)
+  and machine-readable [`ci/advisory-register.json`](ci/advisory-register.json)
+  recording all 15 tracked advisories (covering `RUSTSEC-2026-0543`,
+  `RUSTSEC-2026-0555`, every active `deny.toml` ignore, and git-verified
+  time-to-patch metrics for `url`, `cookie`, `rustls-webpki`, `rustls`,
+  `h2`, and `rsa`), plus [`scripts/check-patch-sla.py`](scripts/check-patch-sla.py)
+  and [`scripts/test_check_patch_sla.py`](scripts/test_check_patch_sla.py)
+  to enforce SLA windows, waiver `review_by` dates, and complete `deny.toml` /
+  `container-scan-ignore.json` coverage.
+- [x] **NW-10 (S)** CI: licence-check front-end npm dependencies,
   including the Lily packages, against the same allow-list as
-  `deny.toml`. NWS-G5.
-- [ ] **NW-11 (S)** Deployment template for the assurance pack: the
+  `deny.toml`. NWS-G5. **Done 2026-12-02:** added
+  `scripts/check-front-end-licenses.py` (strict SPDX evaluator layered
+  over `person/person-service-with-axum/deny.toml` `[licenses].allow` and
+  `ci/front-end-license-policy.json`, with `tests` in
+  `scripts/test_check_front_end_licenses.py`), wired into `.github/workflows/ci.yml`,
+  `.woodpecker.yml`, and `scripts/ci-local.sh`. Verified across all 12
+  front-ends (including all `@lilydesignsystem/*` packages).
+- [x] **NW-11 (S)** Deployment template for the assurance pack: the
   sub-processor register (from the spec's §2.1) and a UK data-flow /
   tenant-isolation diagram, to be filled in per deployment. NWS-G4.
-- [ ] **NW-12 (S)** Penetration-test brief: the role matrix to attack
+  **Done 2026-12-02:** created fillable template
+  [spec/nhs-wales-supplier-assurance/deployment-assurance-template.md](spec/nhs-wales-supplier-assurance/deployment-assurance-template.md)
+  containing deployment sign-off metadata, the pre-populated sub-processor
+  register covering all 8 §2.1 candidate services + Cloud IaaS/KMS, a Mermaid
+  UK data-flow and single-tenant isolation architecture diagram (`NWS-H1`,
+  `NWS-H4`), a single-tenant isolation checklist, and pre-go-live evidence
+  commands; linked in `spec/nhs-wales-supplier-assurance/index.md` (§2, §7)
+  and guarded against §2.1 sub-processor drift by
+  `test_deployment_assurance_template_covers_all_spec_subprocessors` in
+  `scripts/test_check_nhs_wales_conformance.py`.
+- [x] **NW-12 (S)** Penetration-test brief: the role matrix to attack
   (employee, line manager, HR, occupational health, payroll, supplier
   support admin, machine peer), the ABAC policy under test, and the
-  §6 settings the test instance must carry. NWS-A1.
-- [ ] **NW-13 (M)** Retention and purge: controller-configured rules
+  §6 settings the test instance must carry. NWS-A1. **Done 2026-12-02:**
+  authored [spec/nhs-wales-supplier-assurance/penetration-test-brief.md](spec/nhs-wales-supplier-assurance/penetration-test-brief.md)
+  together with reference [`pentest-abac-policy.json`](spec/nhs-wales-supplier-assurance/pentest-abac-policy.json)
+  and [`pentest-attribute-vocabulary.json`](spec/nhs-wales-supplier-assurance/pentest-attribute-vocabulary.json)
+  covering all 7 roles, mandatory §6 pre-test conformance settings, and
+  targeted attack scenarios; verified role/masking enforcement directly
+  against `Policy::from_json` and `MaskPlan` in
+  `authentication/authentication-verifier-rust-crate/tests/nhs_wales_pentest_policy.rs`
+  and added doc-sync assertions in
+  `scripts/test_check_nhs_wales_conformance.py`.
+- [x] **NW-13 (M)** Retention and purge: controller-configured rules
   that purge records (by age and status) and audit rows past their
   retention, keeping the audit chain verifiable the way Art. 17
-  erasure already does. NWS-A8, NWS-A6.
-- [ ] **NW-14 (M)** worker bulk export (JSONL + CSV), following the
+  erasure already does. NWS-A8, NWS-A6. **Done 2026-12-02:** implemented
+  controller-configured retention & scheduled purge in `worker-service-with-axum`
+  and `person-service-with-axum` (`src/compliance/retention.rs`,
+  `src/tasks/retention_sweep.rs` CLI task with dry-run default / `op:apply`,
+  `ComplianceIdentification.retention` on `GET /api/compliance`, and startup
+  validation/background sweeper in `src/app.rs`) via `<P>_RETENTION_INACTIVE_DAYS`,
+  `<P>_RETENTION_DELETED_DAYS`, `<P>_RETENTION_DECEASED_DAYS`, and
+  `<P>_AUDIT_RETENTION_DAYS`, reusing `erasure::erase_with_basis(..., "retention_schedule", ...)`
+  and redacting expired `audit_log` PII/snapshots while preserving chain hashes/MACs;
+  enforced in [`scripts/check-nhs-wales-conformance.py`](scripts/check-nhs-wales-conformance.py)
+  and verified by unit + live Postgres retention DB tests.
+- [x] **NW-14 (M)** worker bulk export (JSONL + CSV), following the
   [bulk contract](agents/share/bulk-import-export.md) and person's
   streaming reference, masked and audited like single reads, for the
-  whole-workforce exit export. NWS-A9.
-- [ ] **NW-15 (S)** A conformance check for an NHS Wales instance: on
+  whole-workforce exit export. NWS-A9. **Done 2026-12-02:** implemented
+  streaming worker bulk export in `worker-service-with-axum` (`src/bulk/`,
+  migration `2026120200000003_create_bulk_jobs`, `WorkerRepository::list_for_export`,
+  `BulkJobWorker`, `reconcile`, `sweep`, and `bulk_artifact_sweep` task) across
+  JSONL, CSV, and TSV via `POST /api/workers/export`,
+  `GET /api/workers/export/{id}`, `GET /api/workers/bulk-jobs`, and
+  `GET /api/workers/bulk-jobs/{id}`, enforcing default masking, elevated
+  `Action::Destructive` gating for `masking_profile=full` and
+  `include_soft_deleted=true`, per-record ABAC visibility/masking obligations,
+  idempotent submit (`Idempotency-Key`), and delivery-gating `WorkerBulkExport`
+  audit rows (even for zero-row exports); verified by unit tests and live
+  Postgres `tests/bulk_export_http.rs`.
+- [x] **NW-15 (S)** A conformance check for an NHS Wales instance: on
   boot (or as a CLI task), report every spec §6 setting that is at its
   permissive default, so a missing one is visible instead of silent.
-  Depends: NW-1, NW-6.
+  Depends: NW-1, NW-6. *(done 2026-12-01)*
+  Implemented `scripts/check-nhs-wales-conformance.py` (`--service
+  <worker|person|organization|link-graph|authentication|patient-flow>`,
+  optional `--env-file`, `--json`), checking every applicable spec §6
+  control without ever echoing secret values, plus unit tests in
+  `scripts/test_check_nhs_wales_conformance.py` (`python3 -m unittest
+  discover -s scripts -p 'test_*.py' -v`: 5/5 passed).
 
 ## Found 2026-11-21 (measuring case-folder coverage)
 
-- [ ] **CF-X1 (case-folder `spec/tasks.md`) — The folder store does not match thing-service's contract.**
-  *(found 2026-11-21, measuring case-folder coverage)* case-folder keeps
-  folders and volumes as Things, and its thing client writes `thing_type`
-  (`{"Other": "CaseFile"}`), `keywords` (`patient_id=`, `cabinet_path=`,
-  …) and `contained_in_thing`, updates with `PATCH /api/things/{id}`, and
-  reads search results from `{"things": [...]}`. thing-service has none
-  of those fields (its nearest is `additional_type`), routes `GET`/`PUT`/
-  `DELETE` only, and answers search with `{"results": [...], "total": n}`.
-  Against the real service a folder search is silently empty, a created
-  folder loses the fields that make it a folder, and a rename or move is
-  refused. Needs a decision: extend thing-service's model (type, keywords,
-  containment, `PATCH`), or re-model folders on what thing-service holds.
-  The place client had the same envelope drift (`places` vs `results`);
-  that one is fixed, since it changes nothing but the key read.
-  **Also the move log (found the same day).** case-folder records every
-  folder move as an Event, posting `event_type: {"Other": "FolderMove"}`,
-  `event_status: "Scheduled"` and `event_attendance_mode: "Offline"`.
-  event-service's `EventType` is a closed snake_case enum with no variant
-  that carries a string, and its status and attendance values are
-  snake_case, so it answers `422` (checked by posting case-folder's own
-  payload to event-service's router): against the real service no move is
-  ever recorded. The casing is case-folder's to fix; the type has nowhere to
-  go, so this is part of the same decision.
-  The place and patient clients were checked the same way (each posting
-  its own payload to the real router): patient works end to end; place's
-  create sent `"FileCabinet"` / `"RecordsRoom"` as bare strings, which
-  place-service's tagged `PlaceType` refuses with `422`, and now sends them
-  as `{"Other": …}` (fixed, with its search envelope).
+- [x] **CF-X1 (case-folder `spec/tasks.md`) — The folder store does not match thing-service's contract.**
+  *(resolved 2026-12-02)* Re-modeled `case-folder-service-with-rust`'s
+  `main_thing_service::http` and `main_event_service::http` onto the live
+  `thing-service-with-axum` and `event-service-with-axum` contracts with no
+  upstream schema changes: folders/volumes use `additional_type` URLs,
+  `alternate_names` key-value tags (`patient_id=`, `cabinet_id=`, …),
+  `results` envelopes, cursor `Link` pagination, and `GET`+`PUT` updates;
+  move events use snake_case `generic`/`scheduled`/`offline` enums,
+  `"event_type=FolderMove"` in `keywords`, unique `TRANSACTIONID` + move
+  URL, and 100-row paginated `GET /api/events/search`. Verified via loopback
+  mock HTTP tests and live end-to-end runs against `thing-service` and
+  `event-service` (`tests/upstream_contract.rs`).
 
 ## Phase 16 — axa 0.24 upgrade (2026-11-30)
 
@@ -9091,3 +9285,169 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   upgrade one service end to end (clippy, `test`, `test-db`, `msrv`, `fuzz`),
   check the MSRV (`ci/msrv.txt`) against axa's `rust-version`, then roll the
   rest; update `agents/share/axa.md`, which names `axa = "0.20"`.
+
+## Phase 17 — Post-quantum cryptography follow-ups (2026-12-04)
+
+Done 2026-12-04: outbound TLS in 14 crates is on `rustls` + `aws-lc-rs` with
+`prefer-post-quantum`, with a per-crate test, an inventory
+([ci/crypto-inventory.json](ci/crypto-inventory.json)) and a CI check. State and
+gaps: [spec/post-quantum-cryptography/main-x-service.md](spec/post-quantum-cryptography/main-x-service.md).
+
+- [ ] **PQC-1 (M)** Database connections: get an `axa` release that selects
+  `tls-rustls-aws-lc-rs` for `sqlx`, then change every crate's `sqlx` line in
+  the same step (best done with AXA-24). Remove the `sqlx` exception from
+  `scripts/check-crypto-inventory.py`. *Verify:* `cargo tree -e features -i
+  sqlx-core` shows no `ring` TLS feature; a measured connection to a server
+  offering the hybrid negotiates it.
+- [ ] **PQC-2 (S)** Deployment guidance and examples set PostgreSQL
+  `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (OpenSSL 3.5+), in the
+  runbooks and `examples/compose`. *Verify:* `SHOW ssl_groups` on the example.
+- [ ] **PQC-3 (M)** Measure the negotiated group: a test of each outbound client
+  against a local TLS server that records the group, and a deployment check for
+  the ingress. *Verify:* the test fails when the client drops to a classical group.
+- [ ] **PQC-4 (S)** Name an owner and a reviewer, and answer the open questions
+  in the spec page (dates, required against preferred, FIPS 140). *Verify:* the
+  table has answers, not assumptions.
+- [ ] **PQC-5 (L, later)** Signatures: plan token signing beyond Ed25519 once a
+  standard and library exist. Not before PQC-1. *Verify:* written plan.
+- [ ] **PG-IMG (S)** Eight per-crate workflows use an untagged `image: postgres`
+  (care-pathway, link-graph, organization, case, authentication, course, thing,
+  place); pin `postgres:18`. Minimum-version text in the `*-service-schema.sql`
+  headers (15+) and the case-folder service README (14+) should say what is
+  tested. *Verify:* no untagged image under any `.github/workflows`.
+
+## Phase 18 — Audit: Codex, 2026-12-03
+
+All eight findings were confirmed by reading the code; none was reproduced at
+runtime at triage. **Advice:** do AUD-C1, C2, C3, C7 first (they can destroy
+data). C1 and C2 are done; C2 was what blocked enabling scheduled retention. P = `person/person-service-with-axum`,
+W = `worker/worker-service-with-axum`.
+
+- [x] **AUD-C1 (S) P1** The restore drill can overwrite a supplied backup:
+  `scripts/run-restore-drill.py` runs `pg_dump -f` onto `--dump-file` when
+  `--ephemeral`. Refuse that pair, `--source-db-url`/`--restore-db-url` with
+  `--ephemeral`, and output paths that resolve to the dump or MAC key.
+  *Verify:* a sentinel file survives, exit 2, no subprocess started. **Done 2026-12-04:** unit tests cover
+  every refused pair; run in the `docs` stage. The drill itself was not rerun
+  against PostgreSQL.
+- [x] **AUD-C2 (M) P1** Retention can erase a record that has since requalified:
+  candidates are selected unlocked, then scrubbed by id
+  (P and W `src/db/erasure.rs`, `compliance/retention.rs`). Re-check the same
+  predicate under `FOR UPDATE` and count real erasures. Also stop an in-flight
+  update writing onto a tombstone (`apply_update_rows` ignores `deleted_at`),
+  and remove the search document in scheduled and CLI sweeps. *Verify:* a
+  two-connection test. **Done 2026-12-04** in both services
+  (`tests/retention_concurrency_db.rs`; each failure was reproduced first).
+  Seen in passing: both `13-tasks.md` NW-13 entries and `12-compliance.md` rows
+  call the erasure basis `retention_schedule`; the code writes
+  `retention_policy`. Worker has no cross-replica search catch-up, so other
+  replicas keep a purged record's document until rebuilt.
+- [ ] **AUD-C3 (M) P1** Worker key rotation can undo an edit or a withdrawal:
+  `reencrypt_row` rewrites every column from an earlier read
+  (W `src/db/assessments.rs`). Lock and reclassify per row; fix the same race
+  between REST update and delete. *Verify:* two-connection test.
+- [ ] **AUD-C4 (S) P1** Person search catch-up stalls when more than a batch of
+  rows (200) share a 5 s window (P `src/search_sync.rs`). Advance an
+  `(updated_at, id)` cursor within a pass and save the watermark per page. A
+  commit more than 5 s after `updated_at` is also skipped for good while lag
+  reads 0; use a commit-safe sequence, the outbox or a reconcile. *Verify:* 401
+  rows, with a restart, in `tests/search_sync_db.rs`.
+- [ ] **AUD-C5 (M) P2** An archive-only restore drill passes without independent
+  evidence: the checkpoint comes from the restored service itself. Add
+  `--checkpoint-file` and `--manifest`; report UNVERIFIED and exit non-zero when
+  absent; make Markdown and overall verdicts agree. *Verify:* script tests.
+- [ ] **AUD-C6 (L) P2** case-folder history is cut off at 500 events, sometimes
+  sooner. Fetch a single move with `GET /api/events/{id}` first (S); report
+  truncation; a chronological cursor needs an event-service endpoint. *Verify:*
+  a test with more than 500 moves.
+- [ ] **AUD-C7 (S) P1** Key-rotation re-encryption re-examines only the newest
+  10,000 rows, so an operator may destroy a key still in use
+  (W `src/tasks/assessment_reencrypt.rs`). Keyset by id to the end, report
+  remaining rows by key id, exit non-zero. Do with AUD-C3. *Verify:* more rows
+  than one batch.
+- [ ] **AUD-C8 (M) P2** SIEM export counts an OTLP partial rejection as delivered
+  (person, worker and authentication `compliance/siem_export.rs`). Parse
+  `partialSuccess`, record the rejected range, count it, do not replay
+  automatically. *Verify:* a stub collector that rejects some records.
+
+## Phase 19 — Audit: GPT, 2026-12-03
+
+The audit read an older commit. Most findings are already fixed in the working
+tree: FLOW-1, FLOW-2, GRAPH-1, GRAPH-2, PERF-1, the formatting failure and the
+documentation check. **Advice:** run the DB-gated suites before treating those
+as closed, since they were checked by reading only. What remains:
+
+- [ ] **AUD-G1 (S) P1** `scripts/ci-check.sh` calls `if ! run_stage`, which
+  turns off `set -e`, so failures inside a stage can be swallowed in all-crates
+  mode. *Verify:* a shell test with a failing step.
+- [ ] **AUD-G2 (S) P1** No CI stage builds the `fluvio` feature. Add clippy with
+  `--features fluvio` for the ten crates. *Verify:* a broken sink fails CI.
+- [ ] **AUD-G3 (S) P1** Eight matchers (all but person) accept a zero, negative
+  or NaN `proof_bits`, which makes a pair `Proven`. Port person's guard.
+  *Verify:* tests through construction and serde. Labelled-corpus evaluation of
+  match quality stays open (L, P2, needs data governance).
+- [ ] **AUD-G4 (M) P1** Event delivery and graph recovery lack failure tests: a
+  deterministic relay ack failure, a manual real-broker release gate,
+  interrupt/restart/resume in link-graph, and dead-lettering poison records
+  (link-graph T-26). *Verify:* those tests.
+- [ ] **AUD-G5 (M) P1** case-folder returns `201` for a move whose cabinet
+  update failed, only logging it, and no recovery is specified. Also run
+  `upstream_contract.rs` somewhere in CI. *Verify:* spec text and a failure test.
+- [ ] **AUD-G6 (M) P1** Images are checked statically only. Boot each image and
+  call a database route; build every Dockerfile with `--locked`
+  (authentication, care-pathway, case, course, organization lack it).
+  *Verify:* a smoke job.
+- [ ] **AUD-G7 (S) P1** CI discovery can still fail silently: `for fe in $(...)`
+  in `.woodpecker.yml`, the pipelines in `fuzz.yml`, `ci.yml` and
+  `ci-crates.sh`/`ci-front-ends.sh`; `scripts/test_*.py` mostly run in no
+  stage. *Verify:* a failing discovery fails the job.
+- [ ] **AUD-G8 (M) P1** The NHS Wales conformance check passes an unparseable
+  ABAC policy, and kiosk masking is opt-in with `?masked=1`. Give the kiosk its
+  own device identity with a mandatory mask obligation (with PF-T-G3).
+  *Verify:* checker test; a kiosk request is masked without a parameter.
+- [ ] **AUD-G9 (L) P1** Search catch-up exists only for person. Roll out after
+  AUD-C4. *Verify:* per-crate DB test.
+- [ ] **AUD-G10 (M) P1, organisational** The restore drill covers person on a
+  developer machine and is not accepted. Run staging and point-in-time recovery
+  drills and record an accepter. *Verify:* signed record.
+- [ ] **AUD-G11 (S) P2** patient-flow: assert rejected requests write nothing and
+  accepted ones write every row, including outbox rows and an allocate-against-
+  admit race; add link-graph contract fixtures from the real producer.
+  *Verify:* those tests.
+
+## Phase 20 — Audit: Mistral Medium 3.5, 2026-12-03
+
+140 items. **Advice:** treat it as low-value; much of it was out of date or
+generic, and its four "critical" items were already fixed. Triage: 50 already
+done; 4 on a false premise (ENG-QUAL-014, ENG-QUAL-016, MOD-001, CROSS-007);
+17 rejected as contrary to recorded decisions (SEC-006, SEC-011,
+DOC-ONBOARD-004/005, ENG-QUAL-015, MOD-002/004/005/007,
+CROSS-002/003/004/009/010, PERF-002, TEST-002, PKG-001); 51 declined as
+speculative or product choices; 4 already tracked (SEC-015 as NW-12/NWS-A1,
+INFRA-005 as LCI-7, PERF-005 as CUR-1, OBS-005 as observability spec §6.2). The
+real gaps:
+
+- [ ] **AUD-M1 (M) P1** Front-end token exchange looks broken: the eleven
+  non-authentication front-ends' `exchangeToken` send no `X-CSRF-Token`, and
+  their `/verify` routes mint an unrelated token under the same cookie name, so
+  exchange should answer `403` and sign-out fail to revoke. Found by reading,
+  **not reproduced**; reproduce first. *Verify:* an end-to-end sign-in against
+  the real authentication service.
+- [ ] **AUD-M2 (M) P1** No CSRF check in the BFF proxy of care-pathway, case,
+  organization, place and patient-flow
+  (`src/routes/api/proxy/[...path]/+server.ts`), though several specs say it is
+  done. *Verify:* `proxy.test.ts` refuses a mutating request without the token.
+- [ ] **AUD-M3 (M) P2** Cross-service authentication smoke test. *Verify:* a
+  token issued by authentication is accepted by one peer and refused when bad.
+- [ ] **AUD-M4 (M) P2** Front-ends set no CSP or frame headers. *Verify:* header
+  tests.
+- [ ] **AUD-M5 (M) P2** patient-flow and case-folder services have no
+  Dockerfile. *Verify:* images build and boot.
+- [ ] **AUD-M6 (M) P2** No outbox depth, age or send-failure metrics (the
+  event-bus outage runbook needs them). *Verify:* scrape shows them.
+- [ ] **AUD-M7 (S) P2** Root `index.md` shows a bare `@agents/share/overview.md`
+  include to readers. *Verify:* it renders as text with a link.
+- [ ] **AUD-M8 (M) P3** Down migrations are never run; no `cargo doc -D
+  warnings`; no secret scanning; OTLP missing in authentication and
+  patient-flow; `/metrics.prom` missing in case-folder; no alert rules.
+  *Verify:* each added to CI or the service.

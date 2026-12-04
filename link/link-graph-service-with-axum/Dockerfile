@@ -8,7 +8,7 @@
 # crate's own directory. This crate's Cargo.toml (like every crate in
 # the family — there is no root Cargo.toml, so no shared vendor/lock
 # step) depends on sibling crates by path: `integrity-mac`,
-# `authentication-verifier`, `entity-ref`. Those live outside
+# `authentication-verifier`, `entity-ref`, `person-matcher`. Those live outside
 # `link/link-graph-service-with-axum/`, so a build context scoped to
 # this directory alone cannot resolve them. Build with:
 #
@@ -40,6 +40,7 @@ WORKDIR /app
 COPY integrity/integrity-mac-rust-crate integrity/integrity-mac-rust-crate
 COPY authentication/authentication-verifier-rust-crate authentication/authentication-verifier-rust-crate
 COPY link/entity-ref-rust-crate link/entity-ref-rust-crate
+COPY person/person-matcher-rust-crate person/person-matcher-rust-crate
 
 # This crate itself: manifests first (better layer caching), then the
 # plain-SQL migrations `sqlx::migrate!` embeds, then the `.sqlx/` query
@@ -58,7 +59,7 @@ WORKDIR /app/link/link-graph-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin link-graph-service
+RUN cargo build --release --locked --bin link-graph-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

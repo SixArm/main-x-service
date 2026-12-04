@@ -370,13 +370,30 @@ pub struct MatchConfig {
     /// thousand). Must be finite and positive. Does not affect `score`,
     /// `is_match` or `confidence`. See `agents/share/match-evidence.md`
     /// §4 and spec §12.7.
-    #[serde(default = "default_proof_bits")]
+    #[serde(
+        default = "default_proof_bits",
+        deserialize_with = "deserialize_proof_bits"
+    )]
     pub proof_bits: f64,
 }
 
 /// Serde default for [`MatchConfig::proof_bits`].
 fn default_proof_bits() -> f64 {
     crate::evidence::DEFAULT_PROOF_BITS
+}
+
+/// Deserializer for [`MatchConfig::proof_bits`]: enforces finite and positive.
+fn deserialize_proof_bits<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = f64::deserialize(deserializer)?;
+    if !v.is_finite() || v <= 0.0 {
+        return Err(serde::de::Error::custom(
+            "proof_bits must be finite and positive",
+        ));
+    }
+    Ok(v)
 }
 
 impl Default for MatchConfig {
@@ -499,6 +516,25 @@ impl MatchConfig {
             use_phonetic_matching: true,
             ..Default::default()
         }
+    }
+
+    /// Validate that configuration invariants hold.
+    ///
+    /// Currently enforces that [`Self::proof_bits`] is finite and strictly
+    /// positive (`> 0.0`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::MatchingError::InvalidConfig`] when `proof_bits` is
+    /// zero, negative, `NaN`, or infinite.
+    pub fn validate(&self) -> crate::Result<()> {
+        if !self.proof_bits.is_finite() || self.proof_bits <= 0.0 {
+            return Err(crate::MatchingError::InvalidConfig(format!(
+                "proof_bits must be finite and positive, got {}",
+                self.proof_bits
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -855,6 +891,11 @@ pub struct MatchingEngine {
 impl MatchingEngine {
     /// Construct an engine with the given configuration.
     ///
+    /// Infallible and panic-free even if `config` is constructed directly as a
+    /// Rust struct with an invalid `proof_bits` (in which case evidence
+    /// classification fails closed and never produces `Proven`). Use
+    /// [`Self::try_new`] when configuration errors should fail fast.
+    ///
     /// ```
     /// use person_matcher::{MatchConfig, MatchingEngine};
     /// let engine = MatchingEngine::new(MatchConfig::lenient());
@@ -863,6 +904,17 @@ impl MatchingEngine {
     #[must_use]
     pub fn new(config: MatchConfig) -> Self {
         Self { config }
+    }
+
+    /// Validate `config` and construct an engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::MatchingError::InvalidConfig`] if `config.validate()`
+    /// fails (for example, non-finite or non-positive `proof_bits`).
+    pub fn try_new(config: MatchConfig) -> crate::Result<Self> {
+        config.validate()?;
+        Ok(Self { config })
     }
 
     /// Construct an engine with [`MatchConfig::default`].
@@ -4484,5 +4536,72 @@ mod tests {
             .match_persons_with_frequencies(&p, &p, &family_name_table(0.01))
             .evidence;
         assert_eq!(e.strength, MatchStrength::Consistent);
+    }
+
+    #[test]
+    fn deserializing_non_positive_proof_bits_fails() {
+        for bad in ["0.0", "-0.0", "-5.0"] {
+            let mut v = serde_json::to_value(MatchConfig::default()).unwrap();
+            v.as_object_mut().unwrap().insert(
+                "proof_bits".to_string(),
+                serde_json::from_str::<serde_json::Value>(bad).unwrap(),
+            );
+            let err = serde_json::from_value::<MatchConfig>(v).unwrap_err();
+            assert!(
+                err.to_string().contains("proof_bits"),
+                "expected proof_bits error for {bad}, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn match_config_validate_and_try_new_enforce_finite_positive_proof_bits() {
+        assert!(MatchConfig::default().validate().is_ok());
+        assert!(MatchingEngine::try_new(MatchConfig::strict()).is_ok());
+        assert!(MatchingEngine::try_new(MatchConfig::lenient()).is_ok());
+
+        for bad in [0.0, -0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let cfg = MatchConfig {
+                proof_bits: bad,
+                ..MatchConfig::default()
+            };
+            assert!(
+                matches!(cfg.validate(), Err(crate::MatchingError::InvalidConfig(_))),
+                "validate should reject {bad}"
+            );
+            assert!(
+                matches!(
+                    MatchingEngine::try_new(cfg),
+                    Err(crate::MatchingError::InvalidConfig(_))
+                ),
+                "try_new should reject {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_construction_with_invalid_proof_bits_never_proves_zero_evidence() {
+        let empty_a = Person::builder().build();
+        let empty_b = Person::builder().build();
+        let matched = sparse_person();
+
+        for bad in [0.0, -0.0, -5.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let engine = MatchingEngine::new(MatchConfig {
+                proof_bits: bad,
+                ..MatchConfig::default()
+            });
+            let empty_res = engine.match_persons(&empty_a, &empty_b);
+            assert_eq!(
+                empty_res.evidence.strength,
+                MatchStrength::NonMatch,
+                "zero evidence with proof_bits={bad} must not be Proven"
+            );
+            let matched_res = engine.match_persons(&matched, &matched);
+            assert_ne!(
+                matched_res.evidence.strength,
+                MatchStrength::Proven,
+                "invalid proof_bits={bad} must fail closed for Proven"
+            );
+        }
     }
 }

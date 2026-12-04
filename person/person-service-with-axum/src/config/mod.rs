@@ -61,6 +61,10 @@ pub struct SearchConfig {
     pub index_path: String,
     /// Tantivy reader/writer cache budget in megabytes.
     pub cache_size_mb: usize,
+    /// Interval in milliseconds for background replica catch-up from PostgreSQL (`0` disables).
+    pub sync_interval_ms: u64,
+    /// Maximum rows fetched per catch-up synchronization pass.
+    pub sync_batch_size: u64,
 }
 
 /// Matching-engine thresholds and scores.
@@ -113,6 +117,8 @@ impl Default for Config {
             search: SearchConfig {
                 index_path: "./data/search_index".to_string(),
                 cache_size_mb: 512,
+                sync_interval_ms: 1000,
+                sync_batch_size: 200,
             },
             matching: MatchingConfig {
                 threshold_score: 0.85,
@@ -153,6 +159,8 @@ impl Config {
     /// | `GRPC_PORT` | `server.grpc_port` | `u16` |
     /// | `SEARCH_INDEX_PATH` | `search.index_path` | string |
     /// | `SEARCH_CACHE_SIZE_MB` | `search.cache_size_mb` | `usize` |
+    /// | `SEARCH_SYNC_INTERVAL_MS` | `search.sync_interval_ms` | `u64` |
+    /// | `SEARCH_SYNC_BATCH_SIZE` | `search.sync_batch_size` | `u64` |
     /// | `MATCHING_THRESHOLD` | `matching.threshold_score` | `f64` |
     /// | `OTLP_SERVICE_NAME` | `observability.service_name` | string |
     /// | `OTLP_ENDPOINT` | `observability.otlp_endpoint` | string |
@@ -223,6 +231,21 @@ impl Config {
             parse_setting::<usize>("SEARCH_CACHE_SIZE_MB", get("SEARCH_CACHE_SIZE_MB"))?
         {
             config.search.cache_size_mb = v;
+        }
+        if let Some(v) =
+            parse_setting::<u64>("SEARCH_SYNC_INTERVAL_MS", get("SEARCH_SYNC_INTERVAL_MS"))?
+        {
+            config.search.sync_interval_ms = v;
+        }
+        if let Some(v) =
+            parse_setting::<u64>("SEARCH_SYNC_BATCH_SIZE", get("SEARCH_SYNC_BATCH_SIZE"))?
+        {
+            if v == 0 {
+                return Err(crate::Error::Config(
+                    "SEARCH_SYNC_BATCH_SIZE=0: must be at least 1".to_string(),
+                ));
+            }
+            config.search.sync_batch_size = v;
         }
 
         if let Some(v) = parse_setting::<f64>("MATCHING_THRESHOLD", get("MATCHING_THRESHOLD"))? {
@@ -299,6 +322,14 @@ mod tests {
         assert_eq!(config.server.host, defaults.server.host);
         assert_eq!(config.server.port, defaults.server.port);
         assert_eq!(config.search.index_path, defaults.search.index_path);
+        assert_eq!(
+            config.search.sync_interval_ms,
+            defaults.search.sync_interval_ms
+        );
+        assert_eq!(
+            config.search.sync_batch_size,
+            defaults.search.sync_batch_size
+        );
         assert!(
             (config.matching.threshold_score - defaults.matching.threshold_score).abs()
                 < f64::EPSILON
@@ -322,6 +353,8 @@ mod tests {
             ("GRPC_PORT", "50100"),
             ("SEARCH_INDEX_PATH", "/var/lib/index"),
             ("SEARCH_CACHE_SIZE_MB", "256"),
+            ("SEARCH_SYNC_INTERVAL_MS", "2500"),
+            ("SEARCH_SYNC_BATCH_SIZE", "500"),
             ("MATCHING_THRESHOLD", "0.42"),
             ("OTLP_SERVICE_NAME", "svc-under-test"),
             ("OTLP_ENDPOINT", "http://collector:4317"),
@@ -339,6 +372,8 @@ mod tests {
         assert_eq!(config.server.grpc_port, 50100);
         assert_eq!(config.search.index_path, "/var/lib/index");
         assert_eq!(config.search.cache_size_mb, 256);
+        assert_eq!(config.search.sync_interval_ms, 2500);
+        assert_eq!(config.search.sync_batch_size, 500);
         assert!((config.matching.threshold_score - 0.42).abs() < f64::EPSILON);
         assert_eq!(config.observability.service_name, "svc-under-test");
         assert_eq!(config.observability.otlp_endpoint, "http://collector:4317");
@@ -387,6 +422,10 @@ mod tests {
         assert!(
             Config::from_source(source(&[("MATCHING_THRESHOLD", "high")])).is_err(),
             "a non-numeric threshold is refused"
+        );
+        assert!(
+            Config::from_source(source(&[("SEARCH_SYNC_BATCH_SIZE", "0")])).is_err(),
+            "a zero catch-up batch size is refused"
         );
     }
 

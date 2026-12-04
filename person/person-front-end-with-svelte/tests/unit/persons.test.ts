@@ -138,9 +138,9 @@ describe("PersonRepository", () => {
     expect(result.id).toBe("p1");
   });
 
-  // Pins: a bare-array search payload is normalized to {items, total} with
-  // total derived from the array length.
-  it("normalises bare-array search responses to {items, total}", async () => {
+  // Pins: a bare-array search payload is normalized to {items, total, next}
+  // with total derived from the array length.
+  it("normalises bare-array search responses to {items, total, next}", async () => {
     const client = new ApiClient({
       baseUrl: "http://test",
       fetch: mockFetch(async () => jsonResponse([samplePerson])),
@@ -149,6 +149,7 @@ describe("PersonRepository", () => {
     const result = await repo.search({ q: "Smith" });
     expect(result.items).toHaveLength(1);
     expect(result.total).toBe(1);
+    expect(result.next).toBeNull();
   });
 
   // Pins: an {items,total} payload preserves the server-supplied total
@@ -163,6 +164,75 @@ describe("PersonRepository", () => {
     const repo = new PersonRepository(client);
     const result = await repo.search({ q: "Smith" });
     expect(result.total).toBe(42);
+    expect(result.next).toBeNull();
+  });
+
+  it("list() and nextPage() follow Link rel=next without offset", async () => {
+    const capturedUrls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        const url = String(input);
+        capturedUrls.push(url);
+        if (capturedUrls.length === 1) {
+          return new Response(JSON.stringify([samplePerson]), {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              link: '</api/persons?limit=1&cursor=tok1>; rel="next"',
+            },
+          });
+        }
+        return jsonResponse([{ ...samplePerson, id: "p2" }]);
+      }),
+    });
+    const repo = new PersonRepository(client);
+    const first = await repo.list({ limit: 1 });
+    expect(first.items).toHaveLength(1);
+    expect(first.next).toBe("/api/persons?limit=1&cursor=tok1");
+    expect(capturedUrls[0]).toBe("http://test/api/persons?limit=1");
+
+    const second = await repo.nextPage(first.next!);
+    expect(second.items[0]?.id).toBe("p2");
+    expect(second.next).toBeNull();
+    expect(capturedUrls[1]).toBe(
+      "http://test/api/persons?limit=1&cursor=tok1",
+    );
+  });
+
+  it("listReviewQueuePage() and nextReviewQueuePage() expose Link rel=next", async () => {
+    const capturedUrls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        capturedUrls.push(String(input));
+        if (capturedUrls.length === 1) {
+          return new Response(
+            JSON.stringify({ items: [sampleReviewItem], total: 2 }),
+            {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                link: '</api/persons/review-queue?limit=1&cursor=rq1>; rel="next"',
+              },
+            },
+          );
+        }
+        return jsonResponse({
+          items: [{ ...sampleReviewItem, id: "r2" }],
+          total: 2,
+        });
+      }),
+    });
+    const repo = new PersonRepository(client);
+    const page1 = await repo.listReviewQueuePage({ limit: 1 });
+    expect(page1.next).toBe("/api/persons/review-queue?limit=1&cursor=rq1");
+    const page2 = await repo.nextReviewQueuePage(page1.next!);
+    expect(page2.items[0]?.id).toBe("r2");
+    expect(page2.next).toBeNull();
+    expect(capturedUrls[1]).toBe(
+      "http://test/api/persons/review-queue?limit=1&cursor=rq1",
+    );
   });
 
   // ─── Match / duplicate detection ───────────────────────────────

@@ -11,6 +11,7 @@ use authentication_verifier::Verifier;
 use sqlx::PgPool;
 use std::sync::Arc;
 
+use crate::bulk::store::{ArtifactStore, LocalFsArtifactStore};
 use crate::config::Config;
 use crate::db::{AuditLogRepository, PgWorkerRepository, WorkerRepository};
 use crate::matching::{FrequencyCache, ProbabilisticMatcher, WorkerMatcher};
@@ -45,6 +46,9 @@ pub struct AppState {
     /// (`agents/share/match-evidence.md` §7), rebuilt in the background
     /// when older than ten minutes.
     pub frequencies: Arc<FrequencyCache>,
+
+    /// Confined artifact store for bulk export jobs (`NW-14`).
+    pub bulk_store: Arc<dyn ArtifactStore>,
 }
 
 impl AppState {
@@ -78,6 +82,7 @@ impl AppState {
         ) as Arc<dyn WorkerRepository>;
 
         let worker_matcher = Arc::new(matcher) as Arc<dyn WorkerMatcher>;
+        let bulk_store = Arc::new(LocalFsArtifactStore::from_env()) as Arc<dyn ArtifactStore>;
 
         Self {
             db,
@@ -88,7 +93,15 @@ impl AppState {
             matcher: worker_matcher,
             config: Arc::new(config),
             frequencies: Arc::new(FrequencyCache::new()),
+            bulk_store,
         }
+    }
+
+    /// Replace the bulk artifact store (used by `App::shared_state` with config from env).
+    #[must_use]
+    pub fn with_bulk_store(mut self, bulk_store: Arc<dyn ArtifactStore>) -> Self {
+        self.bulk_store = bulk_store;
+        self
     }
 
     /// The value frequencies a request path scores with. Starts a

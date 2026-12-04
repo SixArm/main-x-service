@@ -1,0 +1,1 @@
+ALTER TABLE pathway_instances ADD COLUMN IF NOT EXISTS tier TEXT;

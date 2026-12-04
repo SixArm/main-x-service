@@ -100,15 +100,13 @@ mimalloc = "0.1.52"
 # sink. Optional and behind the `fluvio` feature below so the default
 # dependency tree (and every existing deployment's build) is unchanged —
 # the relay's `LoggingSink` covers dev/CI with no broker at all.
-# fluvio's default `rustls-aws` feature selects aws-lc-rs; `rustls-ring` keeps
-# its TLS on the family's one crypto backend. (fluvio-future still enables
-# futures-rustls' own default aws-lc-rs feature unconditionally, so the
-# crate remains in a `--features fluvio` build; see `src/bin/main.rs`.)
-fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-ring"] }
-# The process-wide rustls provider, installed explicitly in `main` because a
-# `fluvio` build has both ring and aws-lc-rs compiled in and rustls will not
-# guess between them.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+# `rustls-aws` is fluvio's aws-lc-rs backend with `prefer-post-quantum`
+# (spec/post-quantum-cryptography/main-x-service.md).
+fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-aws"] }
+# The process-wide TLS provider, installed explicitly in `main`: `aws-lc-rs`,
+# which offers the post-quantum hybrid `X25519MLKEM768` first. `sqlx` brings
+# `ring` as well, so rustls cannot guess between them.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 
 [features]
 # PASETO bearer verification (the family default): `Verifier`, the boot key
@@ -122,11 +120,11 @@ keycloak = ["authentication-verifier/keycloak"]
 # Off by default. The relay's `EventSink` seam (src/relay.rs) needs no
 # feature to build or test; only `FluvioSink` — the real-broker producer
 # — lives behind this.
-fluvio = ["dep:fluvio", "dep:rustls"]
+fluvio = ["dep:fluvio"]
 
 [dev-dependencies]
 # reqwest's `rustls-no-provider` needs a process-default provider in tests.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 axa-test = "0.11"
 axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access

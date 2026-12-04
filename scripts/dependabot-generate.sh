@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Regenerate .github/dependabot.yml from the live tree.
 #
@@ -31,17 +31,17 @@
 # repo-wide. There is currently no config-level fix for this; affected
 # PRs need a manual Cargo.toml bump alongside the lockfile change, or
 # closing so a later Dependabot run can retry.
-set -euo pipefail
+set -eu
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${ROOT}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "${ROOT}" || exit 1
 
 cargo_dirs="$(
   find . \
        \( -name target -o -name node_modules -o -name .svelte-kit -o -name .git \) -prune \
        -o -name Cargo.toml -print \
-    | xargs -n1 dirname \
-    | sed 's|^\.$|/|; s|^\./|/|' \
+    | sed 's|^\./||; s|/Cargo\.toml$|/|; s|^Cargo\.toml$|/|; s|^|/|; s|^//|/|; s|/$||' \
+    | sed 's|^$|/|' \
     | sort -u
 )"
 
@@ -49,8 +49,8 @@ npm_dirs="$(
   find . \
        \( -name target -o -name node_modules -o -name .svelte-kit -o -name .git \) -prune \
        -o -name package.json -print \
-    | xargs -n1 dirname \
-    | sed 's|^\.$|/|; s|^\./|/|' \
+    | sed 's|^\./||; s|/package\.json$||; s|^package\.json$|.|' \
+    | sed 's|^\.$|/|; s|^[^/]|/&|' \
     | sort -u
 )"
 
@@ -68,7 +68,7 @@ updates:
 HEADER
 
 while IFS= read -r dir; do
-  [[ -z "${dir}" ]] && continue
+  [ -z "${dir}" ] && continue
   cat <<ENTRY
   - package-ecosystem: "cargo"
     directory: "${dir}"
@@ -85,10 +85,12 @@ while IFS= read -r dir; do
           - "minor"
           - "patch"
 ENTRY
-done <<< "${cargo_dirs}"
+done <<EOF_CARGO
+${cargo_dirs}
+EOF_CARGO
 
 while IFS= read -r dir; do
-  [[ -z "${dir}" ]] && continue
+  [ -z "${dir}" ] && continue
   cat <<ENTRY
   - package-ecosystem: "npm"
     directory: "${dir}"
@@ -105,7 +107,9 @@ while IFS= read -r dir; do
           - "minor"
           - "patch"
 ENTRY
-done <<< "${npm_dirs}"
+done <<EOF_NPM
+${npm_dirs}
+EOF_NPM
 
 cat <<'FOOTER'
   - package-ecosystem: "github-actions"

@@ -5,7 +5,9 @@ The front-end binds 1:1 to the Person Service REST surface (see [`person-service
 | Endpoint | Used by |
 | --- | --- |
 | `GET /api/health` | Dashboard |
-| `GET /api/persons/search` | `/persons` list |
+| `GET /api/persons` | `/persons` list (initial browse + `Link: rel="next"` cursor paging) |
+| `GET /api/persons/search` | `/persons` list (non-empty search + `Link: rel="next"` cursor paging) |
+| `GET /api/persons/review-queue` | `/review` (cursor-paged via `Link: rel="next"`) |
 | `GET /api/persons/{id}` | `/persons/[id]`, `/persons/[id]/edit`, merge preview |
 | `POST /api/persons` | `/persons/new` |
 | `PUT /api/persons/{id}` | `/persons/[id]/edit` |

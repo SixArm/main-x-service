@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_log\n           SET old_values = NULL,\n               new_values = NULL,\n               user_id = NULL,\n               ip_address = NULL,\n               ip_salt = NULL,\n               user_agent = NULL,\n               context = NULL,\n               redacted_at = $2\n           WHERE \"timestamp\" < $1 AND redacted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba3bb0aca78cd2ac994fdd933a3e55c20b0fc67b3f96618d26fc5b5ca8242053"
+}

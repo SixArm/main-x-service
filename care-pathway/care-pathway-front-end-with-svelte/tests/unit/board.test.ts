@@ -42,8 +42,23 @@ const INSTANCE = {
 
 type Call = { path: string; method: string; body: unknown };
 
+const IPAT_INSTRUMENT = {
+  id: "ipat",
+  name: "Intensive care Psychological Assessment Tool (IPAT)",
+  category: "mental_health",
+  administration: "clinician",
+  min: 0,
+  max: 20,
+  screen_at: 7,
+  citation: "Wade DM et al. Crit Care 2014;18:519",
+  licence: "unconfirmed",
+  licence_note: "Published in an open-access journal.",
+  loinc: null,
+};
+
 /** Reassigned per test; the stubbed global `fetch` always delegates here. */
 let calls: Call[] = [];
+let measureOverride: ((body: unknown) => Response) | null = null;
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -52,7 +67,7 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/** Answers the page's boot calls (refs, caseload, instances) plus the two new POSTs. */
+/** Answers the page's boot calls (refs, caseload, instruments, instances) plus segment & measure POSTs. */
 async function defaultHandler(
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -68,6 +83,12 @@ async function defaultHandler(
   if (path.endsWith("/api/proxy/api/instances/caseload")) {
     return jsonResponse({ note: "derived", total: 1 });
   }
+  if (path.endsWith("/api/proxy/api/instances/instruments") && method === "GET") {
+    return jsonResponse({
+      note: "A screen is not a diagnosis.",
+      instruments: [IPAT_INSTRUMENT],
+    });
+  }
   if (path.endsWith(`/api/proxy/api/care-pathways/${PATHWAY_PID}/instances`)) {
     return jsonResponse([INSTANCE]);
   }
@@ -82,6 +103,24 @@ async function defaultHandler(
     method === "POST"
   ) {
     return jsonResponse({ ok: true });
+  }
+  if (
+    path.endsWith(`/api/proxy/api/instances/${INSTANCE_PID}/measures`) &&
+    method === "POST"
+  ) {
+    if (measureOverride) return measureOverride(body);
+    const payload = body as { value_numeric: number; instrument?: string };
+    return jsonResponse({
+      id: 1,
+      instance_pid: INSTANCE_PID,
+      name: IPAT_INSTRUMENT.name,
+      value_numeric: payload.value_numeric,
+      value_text: null,
+      unit: null,
+      recorded_on: "2026-06-15",
+      instrument: payload.instrument ?? null,
+      screen_positive: payload.value_numeric >= 7,
+    });
   }
   return new Response(JSON.stringify({ error: "unhandled" }), { status: 404 });
 }
@@ -106,6 +145,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   calls = [];
+  measureOverride = null;
 });
 
 /** Render the page and wait for `onMount`'s instance fetch to land. */
@@ -248,5 +288,93 @@ describe("/board record-segment panel", () => {
     );
     expect(posted?.method).toBe("POST");
     expect(posted?.body).toEqual({ event: "start" });
+  });
+});
+
+describe("/board record-measure instrument picker (TI-5)", () => {
+  it("renders instrument metadata and refuses out-of-range scores client-side without POSTing", async () => {
+    const { container, getByTestId } = await renderBoard();
+
+    await fireEvent.change(getByTestId("measure-instance"), {
+      target: { value: INSTANCE_PID },
+    });
+    await fireEvent.change(getByTestId("measure-instrument"), {
+      target: { value: "ipat" },
+    });
+
+    expect(getByTestId("instrument-meta").textContent).toContain("0–20");
+    expect(getByTestId("instrument-meta").textContent).toContain("7");
+
+    await fireEvent.input(getByTestId("measure-score"), {
+      target: { value: "25" },
+    });
+    await fireEvent.submit(
+      container.querySelector('[data-testid="measure-form"]')!,
+    );
+
+    expect(getByTestId("measure-error").textContent).toContain("0–20");
+    expect(
+      calls.filter((c) => c.path.endsWith("/measures")),
+    ).toHaveLength(0);
+  });
+
+  it("posts an in-range instrument score and displays server-derived screen_positive", async () => {
+    const { container, getByTestId } = await renderBoard();
+
+    await fireEvent.change(getByTestId("measure-instance"), {
+      target: { value: INSTANCE_PID },
+    });
+    await fireEvent.change(getByTestId("measure-instrument"), {
+      target: { value: "ipat" },
+    });
+    await fireEvent.input(getByTestId("measure-score"), {
+      target: { value: "12" },
+    });
+    await fireEvent.submit(
+      container.querySelector('[data-testid="measure-form"]')!,
+    );
+
+    await waitFor(() =>
+      expect(getByTestId("measure-success").textContent).toContain(
+        "Screen positive",
+      ),
+    );
+    const posted = calls.find((c) => c.path.endsWith("/measures"));
+    expect(posted?.method).toBe("POST");
+    expect(posted?.body).toMatchObject({
+      instrument: "ipat",
+      value_numeric: 12,
+    });
+  });
+
+  it("surfaces a server 422 refusal verbatim while staying server-authoritative", async () => {
+    measureOverride = () =>
+      new Response(
+        JSON.stringify({
+          title: "unprocessable_entity",
+          detail: "instrument `ipat` rejected by policy",
+        }),
+        { status: 422, headers: { "content-type": "application/problem+json" } },
+      );
+
+    const { container, getByTestId } = await renderBoard();
+    await fireEvent.change(getByTestId("measure-instance"), {
+      target: { value: INSTANCE_PID },
+    });
+    await fireEvent.change(getByTestId("measure-instrument"), {
+      target: { value: "ipat" },
+    });
+    await fireEvent.input(getByTestId("measure-score"), {
+      target: { value: "9" },
+    });
+    await fireEvent.submit(
+      container.querySelector('[data-testid="measure-form"]')!,
+    );
+
+    await waitFor(() =>
+      expect(getByTestId("measure-error").textContent).toContain(
+        "rejected by policy",
+      ),
+    );
   });
 });

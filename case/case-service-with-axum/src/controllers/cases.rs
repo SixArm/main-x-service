@@ -382,18 +382,30 @@ async fn get_one(
 /// `GET /api/cases/{pid}/masked`. Returns `200` with the record redacted
 /// per [`mask_case`] — involved-party `subjects`, external
 /// `identifiers`, `same_as` URLs, and the agency `case_number` —
-/// regardless of the caller's policy. `404` for an unknown pid.
+/// when record-level ABAC allows reading the case; `403` when denied
+/// under enforcement; `404` for an unknown pid.
 ///
 /// Distinct from the `mask` obligation on `GET /{pid}`: that one is the
 /// deployment deciding what a caller may see, while this endpoint is a
 /// caller *asking* for the redacted form (a screen share, a support
 /// call, an export preview).
 #[debug_handler]
-async fn get_masked(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn get_masked(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     let model = CaseModel::find_by_pid(&ctx.db, &pid)
         .await
         .map_err(super::model_not_found)?;
-    format::json(mask_case(&model.to_case()?))
+    let case = model.to_case()?;
+    crate::auth::authorize_record(
+        &caller,
+        Action::Read,
+        &crate::auth::case_resource_attrs(&case),
+    )
+    .map_err(record_rejection)?;
+    format::json(mask_case(&case))
 }
 
 /// Build the GDPR right-of-access payload for one case.
@@ -1003,7 +1015,22 @@ async fn merge(
         .await
         .map_err(super::model_not_found)?;
 
-    let outcome = merge_cases(&main.to_case()?, &duplicate.to_case()?);
+    let main_case = main.to_case()?;
+    let duplicate_case = duplicate.to_case()?;
+    crate::auth::authorize_record(
+        &caller,
+        Action::Destructive,
+        &crate::auth::case_resource_attrs(&main_case),
+    )
+    .map_err(record_rejection)?;
+    crate::auth::authorize_record(
+        &caller,
+        Action::Destructive,
+        &crate::auth::case_resource_attrs(&duplicate_case),
+    )
+    .map_err(record_rejection)?;
+
+    let outcome = merge_cases(&main_case, &duplicate_case);
 
     // Update the survivor + retire the duplicate + emit the `Merged` /
     // `Deleted` pair in one transaction that locks both rows and
@@ -1063,16 +1090,47 @@ async fn recent_audit(State(ctx): State<AppContext>) -> Result<Response> {
 /// Audit trail for a single case. `GET /api/cases/{pid}/audit`.
 /// Responds `200` with the case's audit rows, newest first.
 ///
+/// When `CASE_REQUIRE_AUTH` is on, takes a record-level read decision
+/// against the live case (`403` when denied); if no live case exists
+/// (soft-deleted, erased, or unknown), fails closed unless the caller is
+/// permitted `Action::Destructive`.
+///
 /// # Errors
 ///
-/// `400` when `pid` is not a UUID; a DB error when the query fails.
+/// `400` when `pid` is not a UUID; `403` when denied by record-level
+/// policy under enforcement; a DB error when the query fails.
 #[debug_handler]
-async fn entity_audit(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn entity_audit(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     // Parse the path pid up front so a malformed id is a clean 400 rather
     // than an empty result set.
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    if crate::auth::require_auth() {
+        match CaseModel::find_by_pid(&ctx.db, &pid).await {
+            Ok(model) => {
+                let case = model.to_case()?;
+                crate::auth::authorize_record(
+                    &caller,
+                    Action::Read,
+                    &crate::auth::case_resource_attrs(&case),
+                )
+                .map_err(record_rejection)?;
+            }
+            Err(_) => {
+                crate::auth::authorize_record(
+                    &caller,
+                    Action::Destructive,
+                    &std::collections::BTreeMap::new(),
+                )
+                .map_err(record_rejection)?;
+            }
+        }
+    }
     let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
     format::json(rows)
 }
@@ -1236,6 +1294,14 @@ async fn erase(
         return bad_request("invalid pid");
     };
     let found = CaseModel::find_by_pid(&ctx.db, &pid).await;
+    if let Ok(ref model) = found {
+        crate::auth::authorize_record(
+            &caller,
+            Action::Destructive,
+            &crate::auth::case_resource_attrs(&model.to_case()?),
+        )
+        .map_err(record_rejection)?;
+    }
     // CS-G1: one transaction for every step, so a failure part-way leaves
     // the case exactly as it was rather than half erased (tombstoned with
     // its `subject_of` edge still standing, or redacted with no `erased`

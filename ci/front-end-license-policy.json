@@ -1,0 +1,23 @@
+{
+  "deny_toml": "person/person-service-with-axum/deny.toml",
+  "extra_allow": {
+    "MIT-0": "MIT No Attribution (OSI-approved permissive npm dependency license, e.g. @csstools/color-helpers).",
+    "BlueOak-1.0.0": "Blue Oak Model License 1.0.0 (permissive npm dependency license, e.g. lru-cache).",
+    "Python-2.0": "Python Software Foundation License 2.0 (OSI-approved permissive npm dependency license, e.g. argparse)."
+  },
+  "package_clarifications": {
+    "@fortawesome/free-solid-svg-icons": {
+      "extra_allow": ["CC-BY-4.0"],
+      "rationale": "Declares '(CC-BY-4.0 AND MIT)': SVG icon artwork uses CC-BY-4.0 (attribution) and code uses MIT; neither imposes copyleft or source-disclosure obligations (NW-10 / NWS-G5)."
+    },
+    "@svar-ui/svelte-editor": {
+      "see_license_file": "license.txt",
+      "require_substrings": [
+        "MIT License",
+        "Permission is hereby granted, free of charge"
+      ],
+      "resolved_spdx": "MIT",
+      "rationale": "Declares 'SEE LICENSE IN license.txt'; the bundled license.txt is verified at check time to contain the standard MIT License."
+    }
+  }
+}

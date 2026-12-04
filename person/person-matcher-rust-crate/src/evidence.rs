@@ -631,10 +631,11 @@ fn evidence_with_shares(
     }
 
     let weight_bits: f64 = components.iter().map(|c| c.bits).sum();
+    let valid_proof_bits = proof_bits.is_finite() && proof_bits > 0.0;
 
     let strength = if !contradictions.is_empty() {
         MatchStrength::Contradicted
-    } else if weight_bits >= proof_bits {
+    } else if valid_proof_bits && weight_bits >= proof_bits {
         MatchStrength::Proven
     } else if is_match {
         MatchStrength::Consistent
@@ -775,5 +776,27 @@ mod tests {
         );
         let back: MatchStrength = serde_json::from_str("\"proven\"").unwrap();
         assert_eq!(back, MatchStrength::Proven);
+    }
+
+    #[test]
+    fn non_finite_or_non_positive_proof_bits_fails_closed() {
+        let blank = crate::Person::builder().build();
+        let empty = crate::MatchingEngine::default_config()
+            .match_persons(&blank, &blank)
+            .breakdown;
+        for bad in [0.0, -0.0, -10.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let e = evidence_from_breakdown(&empty, false, bad);
+            assert_eq!(
+                e.strength,
+                MatchStrength::NonMatch,
+                "zero evidence with proof_bits={bad} must be NonMatch"
+            );
+            let e_match = evidence_from_breakdown(&empty, true, bad);
+            assert_eq!(
+                e_match.strength,
+                MatchStrength::Consistent,
+                "is_match=true with invalid proof_bits={bad} must fall back to Consistent, not Proven"
+            );
+        }
     }
 }

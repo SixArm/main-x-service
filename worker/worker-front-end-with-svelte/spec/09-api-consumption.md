@@ -5,7 +5,8 @@ The front-end binds 1:1 to the Worker Service REST surface (see [`worker-service
 | Endpoint | Used by |
 | --- | --- |
 | `GET /api/health` | Dashboard |
-| `GET /api/workers/search` | `/workers` list |
+| `GET /api/workers` | `/workers` list (initial browse + `Link: rel="next"` cursor paging) |
+| `GET /api/workers/search` | `/workers` list (non-empty search + `Link: rel="next"` cursor paging) |
 | `GET /api/workers/{id}` | `/workers/[id]`, `/workers/[id]/edit`, merge preview |
 | `POST /api/workers` | `/workers/new` |
 | `PUT /api/workers/{id}` | `/workers/[id]/edit` |

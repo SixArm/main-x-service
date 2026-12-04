@@ -36,7 +36,6 @@ use crate::api::rest::AppState;
 use crate::api::rest::auth::{
     MaybeAuthUser, audit_context_of, authorize_record, person_resource_attrs, read_visibility,
 };
-use crate::api::rest::handlers::{ResultDisposition, search_result_disposition};
 use crate::compliance::disclosure::{self, AccessContext};
 use authentication_verifier::Action;
 
@@ -177,11 +176,8 @@ async fn read_resource(
                     {
                         return audit_unavailable();
                     }
-                    let shown = if obligations.iter().any(|o| o == "mask") {
-                        crate::privacy::mask_person(&person)
-                    } else {
-                        person
-                    };
+                    let shown =
+                        crate::privacy::mask_person_with_obligations(&person, &obligations, false);
                     fhir_json(StatusCode::OK, &render(&shown, resource_type))
                 }
                 Err((status, reason)) => {
@@ -311,6 +307,9 @@ pub async fn create_fhir_patient(
     match state.person_repository.create(&person, &ctx).await {
         Ok(created) => {
             if let Err(e) = state.search_engine.index_person(&created) {
+                crate::metrics::METRICS
+                    .person_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to index person in search engine: {}", e);
             }
             let pid = created.id.to_string();
@@ -372,6 +371,9 @@ pub async fn update_fhir_patient(
     match state.person_repository.update(&person, &ctx).await {
         Ok(updated) => {
             if let Err(e) = state.search_engine.index_person(&updated) {
+                crate::metrics::METRICS
+                    .person_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to update person in search engine: {}", e);
             }
             let resource = to_fhir_patient(&updated);
@@ -500,17 +502,18 @@ async fn search_resource(
         };
         match state.person_repository.get_by_id(&id).await {
             Ok(Some(person)) => {
-                let visibility = read_visibility(caller, &person);
-                let shown = match search_result_disposition(visibility.as_deref(), false) {
-                    ResultDisposition::Omit => continue,
-                    ResultDisposition::Full => person,
-                    ResultDisposition::Masked => {
-                        let masked = crate::privacy::mask_person(&person);
-                        if query_touches_masked_value(query, &person, &masked) {
-                            continue;
-                        }
-                        masked
+                let Some(obligations) = read_visibility(caller, &person) else {
+                    continue;
+                };
+                let plan = authentication_verifier::MaskPlan::from_obligations(&obligations);
+                let shown = if plan.is_empty() {
+                    person
+                } else {
+                    let masked = crate::privacy::mask_person_with_plan(&person, &plan);
+                    if query_touches_masked_value(query, &person, &masked) {
+                        continue;
                     }
+                    masked
                 };
                 let resource = render(&shown, resource_type);
                 entries.push(serde_json::json!({

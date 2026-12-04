@@ -14,7 +14,7 @@ service.
 ## 2. Scope
 
 In scope: the routes (`/`, `/new`, `/[pid]`, `/[pid]/edit`, `/insights`,
-`/board`, `/gantt`, `/sequence`, `/time`, `/signin`, `/verify`), the API client,
+`/board`, `/gantt`, `/sequence`, `/time`, `/screening`, `/signin`, `/verify`), the API client,
 the care-pathway form, the SVAR **DataGrid + FilterBar** registry (`/`),
 the five read-only **insights** lenses, the **instances** layer (the
 detail page's instances section, the SVAR **Kanban** board, and the SVAR
@@ -49,6 +49,7 @@ Clinical informaticians and pathway authors.
 /gantt       instance timeline Gantt (one pathway)
 /sequence    intervention-sequence Gantt (one pathway template)
 /time        time-based analysis (cohort + journey + T-14 analytics views)
+/screening   screening reach, positive share, and T-15d run chart (TI-5)
 /bulk        native bulk import/export (CPFE-T7)
 /review-queue duplicate review queue: list + confirm/reject (CPFE-T8)
 ```
@@ -218,6 +219,27 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
     action, §6 item 7), because that is where the operator picks which
     side survives — a choice this list has no basis to make on their
     behalf.
+18. Screening & measure instrument picker (`/board` measure form and
+    `/screening`, TI-5, landed 2026-12-03, service spec §13 T-15b/c/d):
+    `/board` adds a "Record a measure" panel backed by
+    `GET /api/instances/instruments` and
+    `POST /api/instances/{pid}/measures` with an instrument `<select>`
+    showing valid min–max range, threshold, administration, licence
+    status/note, and citation; client-side validation checks range and
+    required fields immediately (`src/lib/screening.ts`), while the
+    service stays authoritative and any `422` refusal surfaces verbatim.
+    The `/screening` route displays screening reach (`screened` vs
+    `unscreened` over the enrolled denominator), positive share,
+    time-to-first-screen percentiles, CONSORT attrition, and the T-15d
+    enrolment-period Shewhart p-chart run chart
+    (`GET /api/care-pathways/{pid}/screening` and
+    `.../screening/run-chart`), supporting `status`, `within_days`,
+    `period` (`month`/`quarter`), `timepoint`, `split_on`, and T-14f
+    `contains`/`excludes` splits. The study-design label
+    (`uncontrolled_before_after`) stays visible even when a cohort is
+    withheld or an instrument has no `screen_at` threshold, suppressed
+    cells never plot as `0%`, and co-occurring drops in response rate and
+    positive share render the attrition-bias alert.
 
 ## 7. Non-functional requirements
 
@@ -260,6 +282,8 @@ fields (incl. `in_language` as "Languages").
 | `/[pid]/edit` | `PUT /api/care-pathways/{pid}` |
 | `/insights` (5 lenses) | `GET /api/care-pathways/insights/{directory,coverage,variants,providers,languages}` |
 | `/board` instance move | `POST /api/instances/{pid}/status` (`{to}`) |
+| `/board` measures (item 18, TI-5) | `GET /api/instances/instruments`, `POST /api/instances/{pid}/measures` |
+| `/screening` (item 18, TI-5) | `GET /api/care-pathways/{pid}/screening`, `GET /api/care-pathways/{pid}/screening/run-chart` |
 | `/gantt` | `GET /api/care-pathways/{pid}/instances` |
 | `/time` cohort + journey (item 14, TBA-8) | `GET /api/care-pathways/{pid}/time-analysis?standard=`, `.../constraints`, `GET /api/instances/time-standards`, `GET /api/instances/flow?window_days=&pathway=`, `GET /api/instances/{pid}/timeline`, `.../time-analysis` |
 | `/time` T-14 extensions (item 15, T-14l) | `GET /api/care-pathways/{pid}/process-map`, `.../variants`, `GET /api/instances/stalled?idle_days=`; `?contains=&excludes=&compare=` added to the cohort/journey row's `time-analysis`/`constraints` calls; `GET .../export/event-log?format=jsonl` (dotted chart, opt-in only — see item 15's own scope decision) |
@@ -432,6 +456,24 @@ for any access/audit requirements.
   - **Resolved.** A `try`/`catch` around the call, a new `"serviceUnavailable"` error variant, and its message in `+page.svelte`.
   - **Acceptance:** `tests/unit/verify.test.ts` (new) unit-tests the `load` function directly — pinning `missingToken`, the new `serviceUnavailable` (fetch rejects), and `invalidToken` (non-ok response) branches — verified to fail with the `try`/`catch` reverted and pass with it restored. Three-part change: spec (here) + code + test.
 
+- [x] **CPFE-T9 (TI-5): measure instrument picker (`/board`) and screening
+  reach + T-15d run-chart view (`/screening`), landed 2026-12-03.** See
+  §6 item 18 and service spec `13-tasks.md` T-15b/c/d.
+  - `src/lib/api/tba.ts`: `Instrument`, `InstrumentCatalogue`,
+    `MeasurePayload`, `MeasureView`, `ScreeningReachResponse`,
+    `ScreeningRunChartResponse` + `TbaRepository.{instruments,
+    recordMeasure, screeningReach, screeningRunChart}`.
+  - `src/lib/screening.ts`: pure `validateMeasureDraft`,
+    `designLabelText`, and `runChartGeometry`.
+  - `src/routes/board/+page.svelte`: "Record a measure" panel with
+    instrument `<select>`, metadata banner, client-side range check,
+    server `screen_positive` & `422` display.
+  - `src/lib/components/ScreeningRunChart.svelte` +
+    `src/routes/screening/{+page.ts,+page.svelte}` + `nav.screening` and
+    `screening.*` i18n keys across all 8 locales.
+  - Tests: `tests/unit/{tba,screening,board}.test.ts` and
+    `tests/e2e/{smoke,screening}.spec.ts`.
+
 - [x] **CPFE-T8: duplicate review-queue UI (`/review-queue`), mirroring
   service spec `13-tasks.md` T-10, landed 2026-09-13.** See §6 item 17
   for the full description and its own scope decision (no merge
@@ -544,9 +586,9 @@ for any access/audit requirements.
 
 ## 14. Implementation status
 
-Done: all twelve routes (`/`, `/new`, `/[pid]`, `/[pid]/edit`,
-`/insights`, `/board`, `/gantt`, `/sequence`, `/time`, `/bulk`,
-`/review-queue`, `/signin`+`/verify`); lean client; repository (CRUD +
+Done: all thirteen routes (`/`, `/new`, `/[pid]`, `/[pid]/edit`,
+`/insights`, `/board`, `/gantt`, `/sequence`, `/time`, `/screening`,
+`/bulk`, `/review-queue`, `/signin`+`/verify`); lean client; repository (CRUD +
 `checkDuplicates` + `merge` + `audit` + the five `insights*` lenses +
 `listInstances`/`getInstance`/`setInstanceStatus`/`caseload` +
 time-based-analysis/T-14 analytics reads + the native bulk

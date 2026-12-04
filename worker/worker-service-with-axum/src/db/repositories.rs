@@ -399,7 +399,9 @@ async fn delete_children(conn: &mut PgConnection, id: Uuid) -> Result<()> {
 /// child row for the worker, then re-inserts them from the domain model.
 /// Runs on the caller's transaction so it shares that commit boundary.
 ///
-/// An id that matches no row is an error.
+/// An id that matches no live row is an error: a soft-deleted or erased
+/// record takes no further writes, so an update or merge that was in flight
+/// cannot put personal data back onto a tombstone (`tasks.md` AUD-C2).
 async fn apply_update_rows(conn: &mut PgConnection, worker: &Worker) -> Result<()> {
     let done = sqlx::query!(
         "UPDATE workers
@@ -407,7 +409,7 @@ async fn apply_update_rows(conn: &mut PgConnection, worker: &Worker) -> Result<(
              deceased = $7, deceased_datetime = $8, marital_status = $9,
              multiple_birth = $10, managing_organization_id = $11, updated_at = $12,
              updated_by = NULL
-         WHERE id = $1",
+         WHERE id = $1 AND deleted_at IS NULL",
         worker.id,
         worker.active,
         worker_type_tag(worker),
@@ -829,6 +831,20 @@ pub trait WorkerRepository: Send + Sync {
     ///
     /// Returns an error if a database query fails.
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Worker>>;
+
+    /// Returns a deterministic page of workers for bulk export (`NW-14`),
+    /// optionally including inactive and soft-deleted records while still
+    /// omitting GDPR-erased tombstones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a database query fails.
+    async fn list_for_export(
+        &self,
+        include_soft_deleted: bool,
+        limit: u64,
+        offset: u64,
+    ) -> Result<Vec<Worker>>;
 }
 
 /// `PostgreSQL` implementation of [`WorkerRepository`] over sqlx.
@@ -1438,6 +1454,48 @@ impl WorkerRepository for PgWorkerRepository {
             }
         }
 
+        Ok(workers)
+    }
+
+    async fn list_for_export(
+        &self,
+        include_soft_deleted: bool,
+        limit: u64,
+        offset: u64,
+    ) -> Result<Vec<Worker>> {
+        if !include_soft_deleted {
+            return self.list_active(limit, offset).await;
+        }
+        let ids = sqlx::query_scalar!(
+            "SELECT w.id
+             FROM workers w
+             WHERE NOT (
+                 w.deleted_at IS NOT NULL
+                 AND w.active = FALSE
+                 AND w.gender = 'unknown'
+                 AND w.content_hash IS NULL
+                 AND EXISTS (
+                     SELECT 1 FROM worker_names n
+                     WHERE n.worker_id = w.id
+                       AND n.family = '(erased)'
+                       AND n.is_primary = TRUE
+                 )
+             )
+             ORDER BY w.id ASC
+             LIMIT $1 OFFSET $2",
+            to_i64(limit),
+            to_i64(offset),
+        )
+        .fetch_all(&self.db)
+        .await?;
+
+        let mut workers = Vec::with_capacity(ids.len());
+        let mut conn = self.db.acquire().await?;
+        for id in ids {
+            if let Some(worker) = read_worker(&mut conn, id, true).await? {
+                workers.push(worker);
+            }
+        }
         Ok(workers)
     }
 }

@@ -74,7 +74,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::models::{stays, wards};
+use crate::models::{bed_requests, stays, wards};
 use authentication_verifier::{Action, Claims, Policy, ReloadablePolicy};
 #[cfg(feature = "paseto")]
 use authentication_verifier::{ReloadableVerifier, Verifier};
@@ -548,14 +548,128 @@ pub fn stay_resource_attrs(stay: &stays::Model) -> BTreeMap<String, Vec<String>>
 
 /// Record-level resource attributes of a **ward** (the whiteboard
 /// read): `resource.ward` (pid), `resource.ward_code` (lowercased
-/// display code), `resource.kind`.
+/// display code), `resource.kind`, and (when non-blank)
+/// `resource.specialty` (lowercased).
 #[must_use]
 pub fn ward_resource_attrs(ward: &wards::Model) -> BTreeMap<String, Vec<String>> {
     let mut attrs = BTreeMap::new();
     attrs.insert("ward".to_string(), vec![ward.pid.to_string()]);
     attrs.insert("ward_code".to_string(), vec![ward.code.to_lowercase()]);
     attrs.insert("kind".to_string(), vec![ward.kind.clone()]);
+    if let Some(spec) = normalized_specialty(ward.specialty.as_deref()) {
+        attrs.insert("specialty".to_string(), vec![spec]);
+    }
     attrs
+}
+
+/// Normalise an optional ward/request specialty token to lowercase if
+/// non-blank. Returns `None` when absent or whitespace-only; never
+/// guesses a sensitivity flag from free text.
+fn normalized_specialty(specialty: Option<&str>) -> Option<String> {
+    specialty
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+}
+
+/// Record-level resource attributes of a **stay** enriched with its
+/// loaded ward's attributes (`resource.ward_code`, `resource.kind`,
+/// `resource.specialty`) so ward- or specialty-scoped policies reach
+/// every stay operation.
+#[must_use]
+pub fn stay_resource_attrs_with_ward(
+    stay: &stays::Model,
+    ward: Option<&wards::Model>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut attrs = stay_resource_attrs(stay);
+    if let Some(ward) = ward {
+        merge_ward_attrs(&mut attrs, ward);
+    }
+    attrs
+}
+
+/// Record-level resource attributes of a **bed request**: `ward`
+/// (`target_ward_pid`, when set), `specialty` (lowercased, when set),
+/// `status`, `priority`, and `origin`.
+#[must_use]
+pub fn bed_request_resource_attrs(request: &bed_requests::Model) -> BTreeMap<String, Vec<String>> {
+    let mut attrs = BTreeMap::new();
+    if let Some(ward_pid) = request.target_ward_pid {
+        attrs.insert("ward".to_string(), vec![ward_pid.to_string()]);
+    }
+    if let Some(spec) = normalized_specialty(request.specialty.as_deref()) {
+        attrs.insert("specialty".to_string(), vec![spec]);
+    }
+    attrs.insert("status".to_string(), vec![request.status.clone()]);
+    attrs.insert("priority".to_string(), vec![request.priority.clone()]);
+    attrs.insert("origin".to_string(), vec![request.origin.clone()]);
+    attrs
+}
+
+/// Record-level resource attributes of a **bed request** enriched with
+/// its target ward's attributes (`ward_code`, `kind`, `specialty`), so a
+/// policy keying on `resource.specialty` matches a request targeting a
+/// ward of that specialty even when the request left its own
+/// `specialty` field blank.
+#[must_use]
+pub fn bed_request_resource_attrs_with_ward(
+    request: &bed_requests::Model,
+    ward: Option<&wards::Model>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut attrs = bed_request_resource_attrs(request);
+    if let Some(ward) = ward {
+        merge_ward_attrs(&mut attrs, ward);
+    }
+    attrs
+}
+
+/// Merge a loaded ward's identity/kind/specialty tokens into an
+/// existing resource attribute map without dropping already-present
+/// request attributes.
+fn merge_ward_attrs(attrs: &mut BTreeMap<String, Vec<String>>, ward: &wards::Model) {
+    attrs
+        .entry("ward".to_string())
+        .or_insert_with(|| vec![ward.pid.to_string()]);
+    attrs.insert("ward_code".to_string(), vec![ward.code.to_lowercase()]);
+    attrs.insert("kind".to_string(), vec![ward.kind.clone()]);
+    if let Some(spec) = normalized_specialty(ward.specialty.as_deref()) {
+        let entry = attrs.entry("specialty".to_string()).or_default();
+        if !entry.contains(&spec) {
+            entry.push(spec);
+        }
+    }
+}
+
+/// Enforce that a record-level `Action::Write` decision does not carry a
+/// `mask` obligation (a masked caller may read redacted views, never
+/// mutate protected records).
+fn refuse_masked_write(obligations: &[String]) -> Result<(), (StatusCode, String)> {
+    if obligations.iter().any(|o| o == "mask") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "masked caller may not write".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Record-level write authorization for a handler modifying an
+/// operational record (`stays`, `bed_requests`, `beds`,
+/// `infection_flags`, `red_green_days`): evaluates `Action::Write`
+/// against `resource` and refuses callers under a `mask` obligation.
+/// A no-op when `PATIENT_FLOW_REQUIRE_AUTH` is off.
+///
+/// # Errors
+///
+/// `401` when enforcement is on and no valid bearer token was presented;
+/// `403` when the policy denies the write or imposes the `mask`
+/// obligation on it.
+pub fn authorize_record_write(
+    caller: &MaybeAuthUser,
+    resource: &BTreeMap<String, Vec<String>>,
+) -> Result<(), (StatusCode, String)> {
+    let obligations = authorize_record(caller, Action::Write, resource)?;
+    refuse_masked_write(&obligations)
 }
 
 /// The placeholder shown for a redacted patient name under the `mask`
@@ -1614,5 +1728,111 @@ mod tests {
         assert!(masked.home_location_note.is_none());
         assert_eq!(masked.ward_pid, Some(ward));
         assert!(masked.person_ref.starts_with("person:"));
+    }
+
+    fn a_ward(pid: uuid::Uuid, code: &str, specialty: Option<&str>) -> wards::Model {
+        let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+        wards::Model {
+            created_at: now,
+            updated_at: now,
+            id: 1,
+            pid,
+            site_pid: uuid::Uuid::new_v4(),
+            name: format!("Ward {code}"),
+            code: code.to_string(),
+            kind: "inpatient".to_string(),
+            specialty: specialty.map(ToString::to_string),
+            open: true,
+            escalation: false,
+            closed_to_admissions: false,
+            place_ref: None,
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn ward_resource_attrs_includes_lowercased_specialty() {
+        let ward_pid = uuid::Uuid::new_v4();
+        let ward = a_ward(ward_pid, "MH1", Some("  Mental_Health "));
+        let attrs = ward_resource_attrs(&ward);
+        assert_eq!(attrs["ward"], vec![ward_pid.to_string()]);
+        assert_eq!(attrs["ward_code"], vec!["mh1".to_string()]);
+        assert_eq!(attrs["kind"], vec!["inpatient".to_string()]);
+        assert_eq!(attrs["specialty"], vec!["mental_health".to_string()]);
+
+        let blank_spec = a_ward(ward_pid, "GEN", Some("   "));
+        assert!(!ward_resource_attrs(&blank_spec).contains_key("specialty"));
+    }
+
+    #[test]
+    fn stay_resource_attrs_with_ward_propagates_specialty_and_kind() {
+        let ward_pid = uuid::Uuid::new_v4();
+        let stay = a_stay(Some(ward_pid), "admitted");
+        let ward = a_ward(ward_pid, "MH1", Some("Mental_Health"));
+        let attrs = stay_resource_attrs_with_ward(&stay, Some(&ward));
+        assert_eq!(attrs["ward"], vec![ward_pid.to_string()]);
+        assert_eq!(attrs["ward_code"], vec!["mh1".to_string()]);
+        assert_eq!(attrs["kind"], vec!["inpatient".to_string()]);
+        assert_eq!(attrs["specialty"], vec!["mental_health".to_string()]);
+        assert_eq!(attrs["status"], vec!["admitted".to_string()]);
+    }
+
+    #[test]
+    fn bed_request_resource_attrs_with_ward_inherits_ward_specialty() {
+        let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+        let ward_pid = uuid::Uuid::new_v4();
+        let ward = a_ward(ward_pid, "MH1", Some("Mental_Health"));
+        let req = bed_requests::Model {
+            created_at: now,
+            updated_at: now,
+            id: 1,
+            pid: uuid::Uuid::new_v4(),
+            person_ref: "person:11111111-1111-1111-1111-111111111111".to_string(),
+            origin: "ed".to_string(),
+            target_ward_pid: Some(ward_pid),
+            specialty: None,
+            priority: "urgent".to_string(),
+            requirements: serde_json::json!({}),
+            status: "open".to_string(),
+            allocated_bed_pid: None,
+            requested_at: now,
+            resolved_at: None,
+            deleted_at: None,
+        };
+        let attrs = bed_request_resource_attrs_with_ward(&req, Some(&ward));
+        assert_eq!(attrs["ward"], vec![ward_pid.to_string()]);
+        assert_eq!(attrs["specialty"], vec!["mental_health".to_string()]);
+        assert_eq!(attrs["kind"], vec!["inpatient".to_string()]);
+        assert_eq!(attrs["status"], vec!["open".to_string()]);
+        assert_eq!(attrs["priority"], vec!["urgent".to_string()]);
+    }
+
+    #[test]
+    fn masked_write_policy_obligation_is_refused() {
+        let policy = Policy::from_json(
+            r#"{ "rules": [
+                { "effect": "allow", "actions": ["write"], "when": { "resource.specialty": ["mental_health"] }, "obligations": ["mask"] },
+                { "effect": "allow", "actions": ["write"], "when": {} }
+            ] }"#,
+        )
+        .expect("policy parses");
+        let caller = claims_with_attrs(&[]);
+        let mh = BTreeMap::from([("specialty".to_string(), vec!["mental_health".to_string()])]);
+        let decision =
+            policy.evaluate_with_context(&caller, Action::Write, ENTITY, &mh, &env_attrs_at(10));
+        assert!(decision.allowed);
+        let refused = refuse_masked_write(&decision.obligations);
+        assert_eq!(
+            refused,
+            Err((
+                StatusCode::FORBIDDEN,
+                "masked caller may not write".to_string()
+            ))
+        );
+
+        let ortho = BTreeMap::from([("specialty".to_string(), vec!["orthopaedics".to_string()])]);
+        let ok_decision =
+            policy.evaluate_with_context(&caller, Action::Write, ENTITY, &ortho, &env_attrs_at(10));
+        assert!(refuse_masked_write(&ok_decision.obligations).is_ok());
     }
 }

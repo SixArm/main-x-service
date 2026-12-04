@@ -1,0 +1,82 @@
+name: Container image scan
+
+# Build and vulnerability-scan every service container image (NW-8 / NWS-A2).
+# Keeps the cargo-deny / rustsec surface covered by ci.yml separate from the
+# Debian runtime base-layer & image-assembly scan here: building all 11
+# multi-stage Rust images takes longer than the normal PR check matrix, and a
+# daily schedule catches new Debian CVEs even when no commit lands.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Daily 04:00 UTC so upstream Debian base-layer advisories surface promptly.
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: discover service images
+    runs-on: ubuntu-latest
+    outputs:
+      docker-crates: ${{ steps.list.outputs.docker-crates }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: list
+        env:
+          CI_CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "docker-crates=$(scripts/ci-crates.sh --json --docker)" >> "$GITHUB_OUTPUT"
+
+  scan:
+    name: image · ${{ matrix.crate }}
+    needs: discover
+    if: needs.discover.outputs.docker-crates != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJson(needs.discover.outputs.docker-crates) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: free disk space (drop preinstalled runner bloat this repo never touches)
+        run: |
+          echo "before:"; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /usr/local/share/boost /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL "${AGENT_TOOLSDIRECTORY:-}" \
+            2>/dev/null || true
+          echo "after:"; df -h /
+      - name: install Trivy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml wget apt-transport-https gnupg
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
+            | gpg --dearmor \
+            | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+            | sudo tee /etc/apt/sources.list.d/trivy.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends trivy
+      - name: build and scan image (fail on Critical)
+        env:
+          CONTAINER_SCAN_MODE: image
+          CONTAINER_SCAN_REPORT_DIR: ${{ runner.temp }}/trivy
+        run: scripts/ci-check.sh container-scan '${{ matrix.crate }}'
+      - name: upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/trivy/
+          if-no-files-found: ignore
+      - name: prune Docker build cache
+        if: always()
+        run: docker builder prune -af || true

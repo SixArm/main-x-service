@@ -436,3 +436,181 @@ async fn screening_reach_counts_the_unscreened_and_withholds_a_small_cell() {
     })
     .await;
 }
+
+/// Stepped-care tier (spec §13 T-15e): audited transitions record
+/// `tier_stepped_up` / `tier_stepped_down` into `event_log`, caseload/cohort
+/// views count `by_tier`, and terminal instances refuse further changes.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn stepped_care_tier_transitions_audit_caseload_and_event_log() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let tpl: Value = request
+            .post("/api/care-pathways")
+            .json(&json!({ "name": "Trauma Stepped Care", "care_setting": "Outpatient" }))
+            .await
+            .json();
+        let pathway = tpl["pid"].as_str().unwrap().to_string();
+
+        let enrolled: Value = request
+            .post(&format!("/api/care-pathways/{pathway}/instances"))
+            .json(&json!({
+                "subject_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                "tier": "universal",
+            }))
+            .await
+            .json();
+        assert_eq!(enrolled["tier"], "universal");
+        let pid = enrolled["pid"].as_str().unwrap().to_string();
+
+        for to in ["targeted", "specialist", "targeted"] {
+            let moved = request
+                .post(&format!("/api/instances/{pid}/tier"))
+                .json(&json!({ "to": to }))
+                .await;
+            moved.assert_status_ok();
+            assert_eq!(moved.json::<Value>()["tier"], to);
+        }
+
+        let caseload: Value = request.get("/api/instances/caseload").await.json();
+        assert!(
+            caseload["by_tier"]["targeted"]
+                .as_u64()
+                .is_some_and(|n| n >= 1),
+            "{caseload}"
+        );
+        let cohort: Value = request
+            .get(&format!("/api/care-pathways/{pathway}/cohort"))
+            .await
+            .json();
+        assert_eq!(cohort["by_tier"]["targeted"], 1);
+
+        let audit: Value = request
+            .get(&format!("/api/care-pathways/{pid}/audit"))
+            .await
+            .json();
+        let tier_audits = audit
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["action"] == "instance_tier_changed")
+            .count();
+        assert_eq!(tier_audits, 3);
+
+        let event_log = request
+            .get(&format!("/api/care-pathways/{pathway}/export/event-log"))
+            .await
+            .text();
+        assert!(event_log.contains("event:tier_stepped_up"), "{event_log}");
+        assert!(event_log.contains("event:tier_stepped_down"), "{event_log}");
+
+        // Close instance: further tier changes are refused with 422.
+        request
+            .post(&format!("/api/instances/{pid}/status"))
+            .json(&json!({ "to": "completed", "outcome": "improved" }))
+            .await
+            .assert_status_ok();
+        let closed_resp = request
+            .post(&format!("/api/instances/{pid}/tier"))
+            .json(&json!({ "to": "specialist" }))
+            .await;
+        assert_eq!(closed_resp.status_code(), 422);
+    })
+    .await;
+}
+
+/// Follow-up screening run chart (spec §13 T-15d): flags falling response
+/// rate alongside falling positive share, suppresses small periods, always
+/// labels `design = "uncontrolled_before_after"`, and never computes a
+/// causal reduction.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn screening_run_chart_flags_attrition_bias_suppresses_small_periods_and_labels_design() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let tpl: Value = request
+            .post("/api/care-pathways")
+            .json(&json!({ "name": "Follow-up Cohort", "care_setting": "Outpatient" }))
+            .await
+            .json();
+        let pathway = tpl["pid"].as_str().unwrap().to_string();
+
+        // Month 1 (2026-01): 12 eligible, 12 measured (100% RR), 6 positive (50%).
+        for i in 0..12 {
+            let inst: Value = request
+                .post(&format!("/api/care-pathways/{pathway}/instances"))
+                .json(&json!({
+                    "subject_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                    "enrolled_on": "2026-01-10",
+                }))
+                .await
+                .json();
+            let pid = inst["pid"].as_str().unwrap();
+            request
+                .post(&format!("/api/instances/{pid}/measures"))
+                .json(&json!({ "name": "follow_up", "instrument": "phq9", "value_numeric": if i < 6 { 14 } else { 4 } }))
+                .await
+                .assert_status_ok();
+        }
+        // Month 2 (2026-02): small period (3 eligible -> suppressed).
+        for _ in 0..3 {
+            let inst: Value = request
+                .post(&format!("/api/care-pathways/{pathway}/instances"))
+                .json(&json!({
+                    "subject_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                    "enrolled_on": "2026-02-10",
+                }))
+                .await
+                .json();
+            let pid = inst["pid"].as_str().unwrap();
+            request
+                .post(&format!("/api/instances/{pid}/measures"))
+                .json(&json!({ "name": "follow_up", "instrument": "phq9", "value_numeric": 15 }))
+                .await
+                .assert_status_ok();
+        }
+        // Month 3 (2026-03): 25 eligible, 15 measured (60% RR), 5 positive (33.3% pos).
+        for i in 0..25 {
+            let inst: Value = request
+                .post(&format!("/api/care-pathways/{pathway}/instances"))
+                .json(&json!({
+                    "subject_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                    "enrolled_on": "2026-03-10",
+                }))
+                .await
+                .json();
+            if i < 15 {
+                let pid = inst["pid"].as_str().unwrap();
+                request
+                    .post(&format!("/api/instances/{pid}/measures"))
+                    .json(&json!({ "name": "follow_up", "instrument": "phq9", "value_numeric": if i < 5 { 14 } else { 4 } }))
+                    .await
+                    .assert_status_ok();
+            }
+        }
+
+        let resp = request
+            .get(&format!(
+                "/api/care-pathways/{pathway}/screening/run-chart?instrument=phq9&timepoint=follow_up&split_on=2026-03-01"
+            ))
+            .await;
+        resp.assert_status_ok();
+        let body: Value = resp.json();
+        assert_eq!(body["design"], "uncontrolled_before_after");
+        let periods = body["run_chart"]["periods"].as_array().unwrap();
+        assert_eq!(periods.len(), 3);
+        assert_eq!(periods[0]["suppressed"], false);
+        assert_eq!(periods[1]["suppressed"], true);
+        assert!(periods[1].get("eligible").is_none());
+        assert_eq!(periods[2]["suppressed"], false);
+        assert_eq!(periods[2]["attrition_bias_flag"], true);
+        assert!(periods[2]["ucl"].as_f64().is_some());
+        assert!(periods[2]["lcl"].as_f64().is_some());
+        assert!(body["run_chart"]["center_line"].as_f64().is_some());
+        assert_eq!(body["split"]["mode"], "enrolled_on");
+        assert!(body["split"].get("reduction").is_none());
+    })
+    .await;
+}

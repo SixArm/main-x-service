@@ -166,15 +166,24 @@ valid token                    → evaluate policy on (attrs, action, entity)
   claim.
 - Attribute **assignment** is an operator action, **delivered on two
   surfaces**: the `user_attributes` CLI task
-  (`src/tasks/attributes.rs`: `op:show|set|unset|clear` over one user's
-  `users.attributes`, selected by `email:`/`pid:`) and the admin HTTP
-  API (`GET`/`PUT /api/auth/admin/users/{pid}/attributes`,
+  (`src/tasks/attributes.rs`: `op:show|set|unset|clear|sweep` over one
+  user's `users.attributes` and time-bound `attribute_grants`, selected
+  by `email:`/`pid:`) and the admin HTTP API (`GET`/`PUT`
+  `/api/auth/admin/users/{pid}/attributes`, `POST`
+  `/api/auth/admin/users/{pid}/attribute-grants`, `DELETE`
+  `/api/auth/admin/users/{pid}/attribute-grants/{grant_id}`,
   `src/controllers/admin.rs`, gated by an `access=admin` caller — the
   bootstrap admin is assigned via the CLI). Both validate keys/values
   as short lowercase tokens (reserved `sub`/`email`/`entity` refused)
-  and write an `attributes_assigned` `auth_events` **audit row**. Until
-  assigned, users have `{}` (read-only under the default policy).
-  Machine peers get `svc=true` tokens from ops.
+  and write an `attributes_assigned` `auth_events` **audit row**.
+  Time-bound grants (`NW-4`, 2026-12-02) store `expires_at`,
+  `approver`, and `reason` in `attribute_grants` and record them on the
+  audit detail, clamp issued session/PASETO lifetimes to the grant's
+  expiry, and trigger session revocation on creation, early revocation,
+  and background expiry sweeps (`AUTH_ADMIN_REQUIRE_EXPIRY=true` blocks
+  standing `access=admin` grants). Until assigned, users have `{}`
+  (read-only under the default policy). Machine peers get `svc=true`
+  tokens from ops.
 
 ## 7. Tests (per crate, DB-free, extending the guard's matrix)
 
@@ -251,16 +260,36 @@ also express **ownership** (`resource.owner: ["$sub"]`).
 
 An allow decision can carry **obligations** — advisory instructions the
 enforcement point must honour on allow, e.g. `"mask"` (return the masked
-view) or `"audit"` (write an audit record). A rule attaches them
-(`{ "effect": "allow", …, "obligations": ["mask"] }`); the engine
-(verifier 0.6) surfaces the deciding allow rule's obligations on
+view), `"mask:<group>"` (mask a specific field group; NW-3, 2026-12-02),
+or `"audit"` (write an audit record). A rule attaches them
+(`{ "effect": "allow", …, "obligations": ["mask:assessments"] }`); the
+engine (verifier 0.6+) surfaces the deciding allow rule's obligations on
 `Decision.obligations` (empty on a deny or the default) with
-`Decision::requires("mask")` as the check. The engine **carries but does
-not interpret** them — the service acts on them. The **case service is
-the reference**: `auth::authorize_record` returns the obligations and
-`GET /api/cases/{pid}` honours `mask` by returning a redacted case, so a
-policy can grant a *masked* read (e.g. cross-department) without a
-separate endpoint. This makes ABAC the driver for per-record masking.
+`Decision::requires("mask")`, `Decision::mask_plan()`,
+`Decision::masks_group(group)`, `MaskPlan`, and
+`mask_json_object_fields` as helpers. Malformed empty `"mask:"`
+obligations escalate fail-closed to `mask_all`, and
+`mask_json_object_fields` hides unassigned JSON object fields (`None`
+group) under any active mask obligation. The engine **carries and parses**
+the mask plan without knowing domain schemas — each service maps its
+fields to canonical groups and enforces the plan across REST, FHIR,
+gRPC, and match-candidate read paths:
+
+- **Worker service canonical groups (`mask_worker_with_plan`):**
+  `identity`, `identifiers`, `documents`, `contacts`,
+  `emergency_contacts`, `addresses`, `demographics`, `photos`, `links`,
+  `metadata`, plus `"assessments"` on `/api/workers/{id}/assessments`
+  and `/assessments/export`.
+- **Person service canonical groups (`mask_person_with_plan`):**
+  `identity`, `identifiers`, `documents`, `contacts`,
+  `emergency_contacts`, `addresses`, `demographics`, `photos`, `links`,
+  `metadata`.
+- **Legacy `"mask"`:** sets `MaskPlan::mask_all`, preserving existing
+  redacted views (`***-**-6789` etc.). Both `worker-service` and
+  `person-service` destructure their record structs exhaustively and
+  test that every serialized JSON field maps to a group.
+- **Case service:** remains an all-or-nothing `"mask"` reference on
+  `GET /api/cases/{pid}` (`auth::authorize_record`).
 
 ## 12. Policy lifecycle & attribute vocabulary (delivered)
 

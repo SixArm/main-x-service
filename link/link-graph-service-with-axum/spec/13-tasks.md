@@ -940,7 +940,15 @@ unblocked.
   and exercises the four read endpoints (projection, canonicalisation,
   status lifecycle, single-view, unlink, freshness, `400`s).
 - [ ] T-26: Bus-gated round-trip + replay-rebuild suite (§11.3), feature
-  `fluvio`.
+  `fluvio` — extended to cover **GRAPH-1** (top-level `merged_from` from
+  person/worker alongside backwards-compatible `data.merged_from`,
+  rejecting conflicting representations) and **GRAPH-2** (single-transaction
+  atomic `processed_events::try_claim` + projection + governed audit +
+  freshness commit, manual Fluvio offset commit/flush only after commit,
+  observable `link_graph_events_malformed_total` disposition for poison
+  pills, and reconnect/retry without advancing offset on DB failure).
+  The DB-gated idempotency/merge/audit contract tests now live in
+  `tests/idempotency.rs`; live-broker Fluvio round-trip remains open here.
 - [x] T-27: Governance tests — no-leak + audit (§11.4). *(resolved
   2026-09-05.)* `tests/concealment.rs` covered only `/api/edges`, but
   §11.4 requires no-leak proof across `/edges`, `/neighbors`, **and**

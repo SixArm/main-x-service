@@ -213,12 +213,12 @@ fn admin_paths() -> Value {
             "/api/auth/admin/users/{pid}/attributes": {
                 "get": {
                     "tags": ["admin"],
-                    "summary": "Show a user's ABAC subject attributes",
-                    "description": "Returns the user's current ABAC attribute map (the string→strings map minted into the PASETO attrs claim). Requires a bearer whose own attributes include access=admin.",
+                    "summary": "Show a user's effective ABAC subject attributes and active grants",
+                    "description": "Returns the user's current effective ABAC attribute map (users.attributes plus active time-bound grants) and active attribute grants. Requires a bearer whose own attributes include access=admin.",
                     "security": [{ "bearer": [] }],
                     "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "responses": {
-                        "200": { "description": "The user's attribute map", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserAttributes" } } } },
+                        "200": { "description": "The user's effective attribute map and active grants", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserAttributes" } } } },
                         "401": { "description": "Missing/invalid bearer token" },
                         "403": { "description": "Valid token but the caller is not an admin (access=admin required)" },
                         "404": { "description": "No such (live) user" }
@@ -226,17 +226,52 @@ fn admin_paths() -> Value {
                 },
                 "put": {
                     "tags": ["admin"],
-                    "summary": "Replace a user's ABAC subject attributes",
-                    "description": "Replaces the user's entire ABAC attribute map. Keys and values must be short lowercase tokens; the reserved pseudo-attributes sub/email/entity are refused, and no key may map to an empty value list (send {} to clear). Requires access=admin. Writes an attributes_assigned auth_events audit row (actor = the admin's pid).",
+                    "summary": "Replace a user's permanent ABAC subject attributes",
+                    "description": "Replaces the user's permanent ABAC attribute map (and revokes active grants when clearing to {}). Keys and values must be short lowercase tokens; the reserved pseudo-attributes sub/email/entity are refused, and no key may map to an empty value list. Standing access=admin is refused when AUTH_ADMIN_REQUIRE_EXPIRY=true. Requires access=admin. Writes an attributes_assigned auth_events audit row (actor = the admin's pid).",
                     "security": [{ "bearer": [] }],
                     "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReplaceUserAttributes" } } } },
                     "responses": {
-                        "200": { "description": "The updated attribute map", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserAttributes" } } } },
+                        "200": { "description": "The updated effective attribute map and active grants", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserAttributes" } } } },
                         "401": { "description": "Missing/invalid bearer token" },
                         "403": { "description": "Valid token but the caller is not an admin (access=admin required)" },
                         "404": { "description": "No such (live) user" },
-                        "422": { "description": "Invalid attribute key or value" }
+                        "422": { "description": "Invalid attribute key/value or standing access=admin prohibited" }
+                    }
+                }
+            },
+            "/api/auth/admin/users/{pid}/attribute-grants": {
+                "post": {
+                    "tags": ["admin"],
+                    "summary": "Issue a time-bound ABAC attribute grant",
+                    "description": "Grants a temporary attribute key/values pair with mandatory expiry (`expires_in` or `expires_at`), `approver`, and `reason`. Revokes active sessions so new tokens carry the grant and cap lifetime to its expiry. Requires access=admin.",
+                    "security": [{ "bearer": [] }],
+                    "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAttributeGrant" } } } },
+                    "responses": {
+                        "201": { "description": "Grant created and effective attributes returned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAttributeGrantResponse" } } } },
+                        "401": { "description": "Missing/invalid bearer token" },
+                        "403": { "description": "Valid token but the caller is not an admin (access=admin required)" },
+                        "404": { "description": "No such (live) user" },
+                        "422": { "description": "Invalid key, values, approver, reason, or expiry" }
+                    }
+                }
+            },
+            "/api/auth/admin/users/{pid}/attribute-grants/{grant_id}": {
+                "delete": {
+                    "tags": ["admin"],
+                    "summary": "Revoke an active time-bound ABAC attribute grant",
+                    "description": "Revokes an active grant before expiry and revokes all live sessions for the target user. Requires access=admin.",
+                    "security": [{ "bearer": [] }],
+                    "parameters": [
+                        { "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "grant_id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "Grant revoked and updated effective attributes returned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserAttributes" } } } },
+                        "401": { "description": "Missing/invalid bearer token" },
+                        "403": { "description": "Valid token but the caller is not an admin (access=admin required)" },
+                        "404": { "description": "No such live user or active grant" }
                     }
                 }
             }
@@ -302,11 +337,12 @@ fn components() -> Value {
     })
 }
 
-/// The `components.schemas` object, assembled from [`core_schemas`] and
-/// [`compliance_schemas`] so each stays under the pedantic line budget.
+/// The `components.schemas` object, assembled from [`core_schemas`],
+/// [`admin_schemas`], and [`compliance_schemas`] so each stays under the
+/// pedantic line budget.
 fn schemas() -> Value {
     let mut schemas = serde_json::Map::new();
-    for group in [core_schemas(), compliance_schemas()] {
+    for group in [core_schemas(), admin_schemas(), compliance_schemas()] {
         if let Value::Object(map) = group {
             schemas.extend(map);
         }
@@ -402,20 +438,58 @@ fn core_schemas() -> Value {
                     "user": { "$ref": "#/components/schemas/AccountUserExport" },
                     "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/AccountSessionExport" } },
                     "auth_events": { "type": "array", "items": { "$ref": "#/components/schemas/AccountAuditExport" } } } },
-                "UserAttributes": { "type": "object",
-                    "description": "A user's ABAC subject attributes (the string→strings map minted into the PASETO attrs claim).",
-                    "required": ["pid", "email", "attributes"], "properties": {
-                    "pid": { "type": "string", "format": "uuid" },
-                    "email": { "type": "string", "format": "email" },
-                    "attributes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } },
-                        "description": "e.g. { \"access\": [\"write\"], \"dept\": [\"cardiology\"] }." } } },
-                "ReplaceUserAttributes": { "type": "object",
-                    "description": "Full replacement ABAC attribute map. Keys/values are short lowercase tokens; sub/email/entity are reserved; no key may map to an empty list (send {} to clear).",
-                    "required": ["attributes"], "properties": {
-                    "attributes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } } } },
                 "Error": { "type": "object", "properties": {
                     "error": { "type": "string", "description": "Machine-readable error code, e.g. rate_limited." },
                     "description": { "type": "string" } } }
+    })
+}
+
+/// Admin ABAC attribute and time-bound grant schemas, split out of
+/// [`core_schemas`] to stay under the pedantic line budget.
+fn admin_schemas() -> Value {
+    json!({
+                "UserAttributes": { "type": "object",
+                    "description": "A user's effective ABAC subject attributes and active time-bound grants.",
+                    "required": ["pid", "email", "attributes", "grants"], "properties": {
+                    "pid": { "type": "string", "format": "uuid" },
+                    "email": { "type": "string", "format": "email" },
+                    "attributes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } },
+                        "description": "e.g. { \"access\": [\"write\"], \"dept\": [\"cardiology\"] }." },
+                    "grants": { "type": "array", "items": { "$ref": "#/components/schemas/AttributeGrant" } } } },
+                "ReplaceUserAttributes": { "type": "object",
+                    "description": "Full replacement permanent ABAC attribute map. Keys/values are short lowercase tokens; sub/email/entity are reserved; no key may map to an empty list (send {} to clear). Optional approver and reason ride onto the attributes_assigned audit event.",
+                    "required": ["attributes"], "properties": {
+                    "attributes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+                    "approver": { "type": "string" },
+                    "reason": { "type": "string" } } },
+                "AttributeGrant": { "type": "object",
+                    "description": "An active time-bound ABAC attribute grant (NW-4).",
+                    "required": ["id", "key", "values", "expires_at", "approver", "reason", "granted_by", "created_at"], "properties": {
+                    "id": { "type": "integer", "format": "int64" },
+                    "key": { "type": "string" },
+                    "values": { "type": "array", "items": { "type": "string" } },
+                    "expires_at": { "type": "string", "format": "date-time" },
+                    "approver": { "type": "string" },
+                    "reason": { "type": "string" },
+                    "granted_by": { "type": "string" },
+                    "created_at": { "type": "string", "format": "date-time" } } },
+                "CreateAttributeGrant": { "type": "object",
+                    "description": "Create one time-bound attribute grant (provide either expires_in or expires_at, plus approver and reason).",
+                    "required": ["key", "values", "approver", "reason"], "properties": {
+                    "key": { "type": "string" },
+                    "values": { "type": "array", "items": { "type": "string" } },
+                    "expires_in": { "type": "string", "description": "Relative duration e.g. 2h, 30m." },
+                    "expires_at": { "type": "string", "format": "date-time" },
+                    "approver": { "type": "string" },
+                    "reason": { "type": "string" } } },
+                "CreateAttributeGrantResponse": { "type": "object",
+                    "description": "Created time-bound grant alongside updated effective attributes and active grants.",
+                    "required": ["grant", "pid", "email", "attributes", "grants"], "properties": {
+                    "grant": { "$ref": "#/components/schemas/AttributeGrant" },
+                    "pid": { "type": "string", "format": "uuid" },
+                    "email": { "type": "string", "format": "email" },
+                    "attributes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+                    "grants": { "type": "array", "items": { "$ref": "#/components/schemas/AttributeGrant" } } } }
     })
 }
 
@@ -511,10 +585,26 @@ mod tests {
         // The referenced schemas exist.
         let schemas = &s["components"]["schemas"];
         assert!(schemas["UserAttributes"]["properties"]["attributes"].is_object());
+        assert!(schemas["UserAttributes"]["properties"]["grants"].is_object());
         assert_eq!(
             schemas["ReplaceUserAttributes"]["required"][0],
             "attributes"
         );
+        let grants_ep = &s["paths"]["/api/auth/admin/users/{pid}/attribute-grants"];
+        assert_eq!(
+            grants_ep["post"]["security"][0]["bearer"],
+            serde_json::json!([])
+        );
+        assert!(grants_ep["post"]["responses"]["201"].is_object());
+        assert!(grants_ep["post"]["responses"]["422"].is_object());
+        let revoke_ep = &s["paths"]["/api/auth/admin/users/{pid}/attribute-grants/{grant_id}"];
+        assert_eq!(
+            revoke_ep["delete"]["security"][0]["bearer"],
+            serde_json::json!([])
+        );
+        assert!(revoke_ep["delete"]["responses"]["200"].is_object());
+        assert!(schemas["AttributeGrant"]["properties"]["approver"].is_object());
+        assert!(schemas["CreateAttributeGrant"]["properties"]["reason"].is_object());
     }
 
     #[test]

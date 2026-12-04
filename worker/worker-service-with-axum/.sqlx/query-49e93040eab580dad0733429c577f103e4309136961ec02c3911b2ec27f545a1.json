@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO worker_names (id, worker_id, family, given, prefix, suffix, is_primary)\n                 VALUES ($1, $2, $3, ARRAY['Alex']::text[], ARRAY[]::text[], ARRAY[]::text[], TRUE)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Varchar"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49e93040eab580dad0733429c577f103e4309136961ec02c3911b2ec27f545a1"
+}

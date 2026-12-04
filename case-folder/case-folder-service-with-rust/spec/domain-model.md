@@ -11,16 +11,20 @@ _none_ of it:
 
 - **Patient records** live in the **Main Patient Service**. Folders
   reference a `patient_id` (opaque UUID) plus NHS Number / name
-  snapshots in their `keywords` + `identifiers`.
+  snapshots in `alternate_names` (`patient_id=…`, `patient_name=…`) and
+  `identifiers`.
 - **Places (buildings, rooms, cabinets)** live in the **Main Place
-  Service**. Folders reference a cabinet UUID via the Thing's
-  `contained_in_thing` field plus a `cabinet_path` keyword snapshot.
+  Service**. Folders reference a cabinet UUID and path snapshot in
+  `Thing.alternate_names` (`cabinet_id=…`, `cabinet_path=…`).
 - **Workers** live in the **Main Worker Service**. Move events reference
   a `worker_id` (opaque UUID) plus name + role snapshots.
 - **Folders** live in the **Main Thing Service** as `Thing` records with
-  `thing_type = Other("CaseFile")`.
+  `additional_type = "https://main-x-service.nhs.uk/types/case-file"`
+  (and volumes with `…/volume`).
 - **Move audit events** live in the **Main Event Service** as `Event`
-  records with `event_type = Other("FolderMove")`.
+  records with `event_type = "generic"`, `event_status = "scheduled"`,
+  `event_attendance_mode = "offline"`, keyword `"event_type=FolderMove"`,
+  and a unique `TRANSACTIONID` + `url` per move.
 
 ```
    ┌────── Main Patient Service ──────┐ ┌────── Main Place Service ──────┐
@@ -29,32 +33,36 @@ _none_ of it:
                 ▲ patient_id            └────────────────────────────────┘
                 │                                ▲ cabinet_id
                 │                                │
-                ┌─────── Main Thing Service ─────────┐
-                │ Folder = Thing {                   │
-                │   thing_type = Other("CaseFile"),  │
-                │   contained_in_thing = cabinet_id, │
-                │   identifiers = [NHS Number],      │
-                │   keywords = [patient_id=…,        │
-                │               patient_name=…,      │
-                │               cabinet_path=…],     │
-                │ }                                  │
-                └────────────────────────────────────┘
+                ┌─────── Main Thing Service ─────────────────────────────┐
+                │ Folder = Thing {                                       │
+                │   additional_type = "https://…/types/case-file",       │
+                │   identifiers = [NHS Number],                          │
+                │   alternate_names = [patient_id=…,                     │
+                │                      patient_name=…,                   │
+                │                      cabinet_id=…,                     │
+                │                      cabinet_path=…],                  │
+                │ }                                                      │
+                └────────────────────────────────────────────────────────┘
                               ▲ folder_id
                               │
-                ┌─────── Main Event Service ─────────┐
-                │ MoveEvent = Event {                │
-                │   event_type = Other("FolderMove"),│
-                │   start_date = moved_at,           │
-                │   name = folder_title,             │
-                │   description = reason,            │
-                │   keywords = [folder_id=…,         │
-                │               patient_id=…,        │
-                │               nhs_number=…,        │
-                │               from/to_cabinet_*=…, │
-                │               worker_id=…,         │
-                │               worker_role=…],      │
-                │ }                                  │
-                └────────────────────────────────────┘
+                ┌─────── Main Event Service ─────────────────────────────┐
+                │ MoveEvent = Event {                                    │
+                │   event_type = "generic",                              │
+                │   event_status = "scheduled",                          │
+                │   event_attendance_mode = "offline",                   │
+                │   start_date = moved_at,                               │
+                │   name = folder_title,                                 │
+                │   description = reason,                                │
+                │   identifiers = [TRANSACTIONID(move_id)],              │
+                │   keywords = [event_type=FolderMove,                   │
+                │               folder_id=…,                             │
+                │               patient_id=…,                            │
+                │               nhs_number=…,                            │
+                │               from/to_cabinet_*=…,                     │
+                │               worker_id=…,                             │
+                │               worker_role=…],                          │
+                │ }                                                      │
+                └────────────────────────────────────────────────────────┘
 ```
 
 ## Tables
@@ -123,22 +131,24 @@ pub trait Client: Send + Sync {
 The `Folder` projection mirrors the legacy tracker schema:
 `{ id, title, patient_id, nhs_number_snapshot, patient_name_snapshot,
 cabinet_id, cabinet_path_snapshot, notes, volume_id, volume_title_snapshot }`.
-The HTTP client packs these into the upstream `Thing` shape with
-`thing_type = Other("CaseFile")`, storing NHS Number as a
-`ThingIdentifier { property_id: Custom("nhs-number"), value }` and
-patient/cabinet/volume snapshots as `keywords` entries
-(`volume_id=…`, `volume_title=…`). See `main_thing_service::http` for the
-full mapping table.
+The HTTP client packs these into `thing-service`'s live `Thing` shape with
+`additional_type = "https://main-x-service.nhs.uk/types/case-file"`, storing
+NHS Number as a `ThingIdentifier { property_id: Custom("nhs-number"), value }`,
+and patient/cabinet/volume references and snapshots in `alternate_names`
+(`patient_id=…`, `cabinet_id=…`, `volume_id=…`, …), reading the `results`
+search/list envelope with cursor `Link` pagination and updating via
+`GET` + `PUT /api/things/{id}`. See `main_thing_service::http` for the full
+mapping table.
 
-### Volumes (Thing `thing_type = Other("Volume")`)
+### Volumes (`additional_type = "…/types/volume"`)
 
 A **volume** is a movable bundle of one patient's folders (see
 [root domain-model](../../spec/domain-model.md)). It is stored in the same
-Main Thing Service as a `Thing` with `thing_type = Other("Volume")`, with a
-`Volume` projection `{ id, title, patient_id, nhs_number_snapshot,
+Main Thing Service as a `Thing` with `additional_type = "https://main-x-service.nhs.uk/types/volume"`,
+with a `Volume` projection `{ id, title, patient_id, nhs_number_snapshot,
 patient_name_snapshot, cabinet_id, cabinet_path_snapshot }`. A folder points
-at its volume via the `volume_id` keyword; a volume's members are the folders
-whose `volume_id` matches. The Thing `Client` trait gains:
+at its volume via `alternate_names` (`volume_id=…`); a volume's members are
+the folders whose `volume_id` matches. The Thing `Client` trait gains:
 
 ```rust
 async fn create_volume(&self, input: NewVolume)            -> Result<Volume, Error>;

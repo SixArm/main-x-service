@@ -8,7 +8,7 @@
 | **Audit log**     | The append-only sequence of `MoveEvent`s held by the Main Event Service, exposed via `/api/moves`. |
 | **Cabinet**       | A physical file cabinet that holds folders. A `Place` in the Place Service.                    |
 | **Building / Room** | The parent levels of the place hierarchy: building → room → cabinet.                        |
-| **Folder**        | A paper case-note file for one patient. A `Thing` with `thing_type = "CaseFile"`.              |
+| **Folder**        | A paper case-note file for one patient. A `Thing` with `additional_type = "https://main-x-service.nhs.uk/types/case-file"`. |
 | **Main-X-Service** | The five upstream HTTP services (Patient, Place, Worker, Thing, Event) the tracker proxies.   |
 | **MoveEvent**     | An append-only record of a folder changing location, with snapshots of all referenced labels.  |
 | **Modulus 11**    | The check-digit algorithm used to validate NHS Numbers. See [nhs-number.md](nhs-number.md).    |

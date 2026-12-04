@@ -118,11 +118,11 @@ async fn review_queue_round_trip() {
     assert_eq!(rows[0].status, "confirmed");
 
     // List + status filter.
-    let all = review_queue::list(&db, None, 100).await.expect("list");
+    let all = review_queue::list(&db, None, 0, 100).await.expect("list");
     let listed = all.iter().find(|r| r.id == id).expect("listed");
     assert!(listed.evidence.is_some(), "the list returns the evidence");
     assert!(
-        review_queue::list(&db, Some("pending"), 100)
+        review_queue::list(&db, Some("pending"), 0, 100)
             .await
             .expect("filtered")
             .iter()

@@ -51,6 +51,7 @@ steps:
   - name: docs
     image: *rust_image
     commands:
+      - command -v python3 || (apt-get update && apt-get install -y --no-install-recommends python3)
       - scripts/ci-check.sh docs
 
   # The sixteen SvelteKit front-ends (tasks.md WEB-2), byte-identical
@@ -62,7 +63,7 @@ steps:
   - name: front-end
     image: 'node:26-bookworm'
     commands:
-      - apt-get update && apt-get install -y --no-install-recommends git
+      - apt-get update && apt-get install -y --no-install-recommends git python3 python3-yaml
       # Pinned exact (matching the GitHub pipeline's pnpm/action-setup),
       # not a floating major — see ci.yml's identical comment: a newer
       # 11.x enforces a `minimumReleaseAge` supply-chain policy that
@@ -71,10 +72,12 @@ steps:
       - '[ -z "${CI_COMMIT_PULL_REQUEST}" ] || git fetch --no-tags origin "${CI_COMMIT_TARGET_BRANCH}"'
       - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
       - |
+        root="${PWD}"
         for fe in $(scripts/ci-front-ends.sh); do
           echo "=== ${fe} ==="
           ( cd "${fe}" \
             && pnpm install --frozen-lockfile \
+            && python3 "${root}/scripts/check-front-end-licenses.py" "${root}/${fe}" \
             && pnpm run check \
             && pnpm exec vitest run \
             && pnpm run build \
@@ -167,3 +170,21 @@ steps:
       - cargo install cargo-fuzz --locked
       - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
       - scripts/ci-check.sh fuzz
+
+  # Container base-layer vulnerability scan (NW-8 / NWS-A2): hosted Woodpecker
+  # steps have no Docker daemon, so this installs Trivy and runs `ci-check.sh
+  # container-scan` in `base-image` mode to scan each affected service's
+  # final-stage Debian base layer remotely and fail on Critical CVEs. Full
+  # built-image scans (multi-stage build + apt runtime packages + binary) run
+  # on GitHub Actions in `.github/workflows/container-scan.yml`.
+  - name: container-scan
+    image: *rust_image
+    commands:
+      - apt-get update && apt-get install -y --no-install-recommends python3 python3-yaml wget apt-transport-https gnupg ca-certificates
+      - wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor -o /usr/share/keyrings/trivy.gpg
+      - echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" > /etc/apt/sources.list.d/trivy.list
+      - apt-get update && apt-get install -y --no-install-recommends trivy
+      - '[ -z "${CI_COMMIT_PULL_REQUEST}" ] || git fetch --no-tags origin "${CI_COMMIT_TARGET_BRANCH}" || true'
+      - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
+      - export CONTAINER_SCAN_MODE=base-image
+      - scripts/ci-check.sh container-scan

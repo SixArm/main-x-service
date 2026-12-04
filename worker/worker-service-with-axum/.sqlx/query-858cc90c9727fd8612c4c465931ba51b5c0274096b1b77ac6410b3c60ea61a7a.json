@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT family FROM worker_names WHERE worker_id = $1 AND is_primary = TRUE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "family",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "worker_names",
+            "name": "family"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "858cc90c9727fd8612c4c465931ba51b5c0274096b1b77ac6410b3c60ea61a7a"
+}

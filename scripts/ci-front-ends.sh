@@ -1,15 +1,15 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # List every SvelteKit front-end project in the repository.
 #
 # Mirrors scripts/ci-crates.sh's shape for the Rust side (tasks.md WEB-2):
 # a front-end has no root `package.json` linking it to any other, so
-# nothing can discover the sixteen `*-front-end-with-svelte` projects
-# except a directory scan. Unlike the Rust crates, front-ends do not
-# depend on each other through any local path — each depends only on the
-# Lily Design System's published npm packages (agents/share/
-# svelte-front-end-stack.md) — so there is no path-dependency graph to
-# walk here, just direct-change detection.
+# nothing can discover the `*-front-end-with-svelte` projects except a
+# directory scan. Unlike the Rust crates, front-ends do not depend on each
+# other through any local path — each depends only on the Lily Design
+# System's published npm packages (agents/share/svelte-front-end-stack.md)
+# — so there is no path-dependency graph to walk here, just direct-change
+# detection.
 #
 # Usage:
 #   scripts/ci-front-ends.sh            # newline-separated paths
@@ -29,25 +29,25 @@
 # Unset or empty (a push to main, workflow_dispatch, a local run) lists
 # every front-end, exactly as before. If the ref cannot be resolved the
 # script fails OPEN — every front-end, with a note on stderr — same
-# reasoning as ci-crates.sh: "ran too much" is recoverable, "ran
-# nothing" is not.
+# reasoning as ci-crates.sh: "ran too much" is recoverable, "ran nothing"
+# is not.
 #
 # A directory qualifies when it matches `*/*-front-end-with-svelte` and
 # holds a `package.json`. `main-x-service.github.io/` is deliberately
-# excluded — it is a public documentation site, not one of the sixteen
-# entity/consumer front-ends, and does not share their Lily chrome
-# pattern (agents/share/svelte-front-end-stack.md).
+# excluded — it is a public documentation site, not one of the entity/
+# consumer front-ends, and does not share their Lily chrome pattern
+# (agents/share/svelte-front-end-stack.md).
 #
-set -euo pipefail
+set -eu
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 
 front_ends="$(
   find . -maxdepth 2 -type d -name '*-front-end-with-svelte' \
     | sed 's|^\./||' \
     | while IFS= read -r d; do
-        [[ -f "${d}/package.json" ]] && printf '%s\n' "${d}"
+        [ -f "${d}/package.json" ] && printf '%s\n' "${d}"
       done \
     | sort -u
 )"
@@ -61,11 +61,16 @@ for arg in "$@"; do
   esac
 done
 
-inside() { [[ "${1}" == "${2}" || "${1}" == "${2}/"* ]]; }
+inside() {
+  case "$1" in
+    "$2"|"$2"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-if [[ -n "${CI_CHANGED_SINCE:-}" ]]; then
+if [ -n "${CI_CHANGED_SINCE:-}" ]; then
   if base="$(git merge-base "${CI_CHANGED_SINCE}" HEAD 2>/dev/null)"; then
-    if [[ -n "${CI_INCLUDE_WORKTREE:-}" ]]; then
+    if [ -n "${CI_INCLUDE_WORKTREE:-}" ]; then
       # Local runs (scripts/ci-local.sh): also select uncommitted edits, so a
       # dirty tree cannot pass by hiding its own changes. Hosted CI leaves
       # this unset and keeps merge-base..HEAD.
@@ -75,40 +80,50 @@ if [[ -n "${CI_CHANGED_SINCE:-}" ]]; then
     fi
     run_everything=0
     while IFS= read -r f; do
-      [[ -z "${f}" ]] && continue
+      [ -z "${f}" ] && continue
       case "${f}" in
         ci/*|scripts/*|.github/*|.woodpecker.yml|agents/share/svelte-front-end-stack.md)
           run_everything=1 ;;
       esac
-    done <<< "${changed}"
+    done <<EOF
+${changed}
+EOF
 
-    if [[ "${run_everything}" == 0 ]]; then
-      declare -A affected=()
-      while IFS= read -r fe; do
-        [[ -z "${fe}" ]] && continue
-        while IFS= read -r f; do
-          [[ -z "${f}" ]] && continue
-          if inside "${f}" "${fe}"; then affected["${fe}"]=1; break; fi
-        done <<< "${changed}"
-      done <<< "${front_ends}"
-      front_ends="$(printf '%s\n' "${!affected[@]}" | sort -u)"
+    if [ "${run_everything}" = 0 ]; then
+      front_ends="$(
+        while IFS= read -r fe; do
+          [ -z "${fe}" ] && continue
+          while IFS= read -r f; do
+            [ -z "${f}" ] && continue
+            if inside "${f}" "${fe}"; then printf '%s\n' "${fe}"; break; fi
+          done <<EOF_INNER
+${changed}
+EOF_INNER
+        done <<EOF_OUTER | sort -u
+${front_ends}
+EOF_OUTER
+      )"
     fi
   else
     echo "ci-front-ends.sh: cannot resolve CI_CHANGED_SINCE='${CI_CHANGED_SINCE}'; listing every front-end" >&2
   fi
 fi
 
-if [[ "${json}" == 1 ]]; then
+if [ "${json}" = 1 ]; then
   printf '['
   first=1
   while IFS= read -r fe; do
-    [[ -z "${fe}" ]] && continue
-    [[ "${first}" == 1 ]] || printf ','
+    [ -z "${fe}" ] && continue
+    [ "${first}" = 1 ] || printf ','
     printf '"%s"' "${fe}"
     first=0
-  done <<< "${front_ends}"
+  done <<EOF_JSON
+${front_ends}
+EOF_JSON
   printf ']\n'
 else
-  [[ -n "${front_ends}" ]] && printf '%s\n' "${front_ends}"
+  if [ -n "${front_ends}" ]; then
+    printf '%s\n' "${front_ends}"
+  fi
   exit 0
 fi

@@ -85,15 +85,13 @@ reqwest = { version = "0.13", default-features = false, features = [
 # Optional and behind the `fluvio` feature below, so a default build's
 # dependency tree and boot behaviour are unchanged — lazy verify-on-read
 # and reconciliation remain the integrity path with no broker configured.
-# fluvio's default `rustls-aws` feature selects aws-lc-rs; `rustls-ring` keeps
-# its TLS on the family's one crypto backend. (fluvio-future still enables
-# futures-rustls' own default aws-lc-rs feature unconditionally, so the
-# crate remains in a `--features fluvio` build; see `src/bin/main.rs`.)
-fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-ring"] }
-# The process-wide rustls provider, installed explicitly in `main` because a
-# `fluvio` build has both ring and aws-lc-rs compiled in and rustls will not
-# guess between them.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# `rustls-aws` is fluvio's aws-lc-rs backend with `prefer-post-quantum`
+# (spec/post-quantum-cryptography/main-x-service.md).
+fluvio = { version = "0.50", optional = true, default-features = false, features = ["rustls", "compress", "rustls-aws"] }
+# The process-wide TLS provider, installed explicitly in `main`: `aws-lc-rs`,
+# which offers the post-quantum hybrid `X25519MLKEM768` first. `sqlx` brings
+# `ring` as well, so rustls cannot guess between them.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 # `StreamExt::next()` over a Fluvio `ConsumerStream`.
 futures-util = { version = "0.3", optional = true, default-features = false, features = [
   "std",

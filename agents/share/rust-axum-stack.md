@@ -24,6 +24,7 @@
 | **Timestamps**       | jiff, jiff-sqlx                                     | Dates, times, durations                     |
 | **Error Handling**   | thiserror, anyhow                                 | Typed and contextual error handling         |
 | **Security**         | argon2                                            | Password hashing                            |
+| **TLS**              | rustls on aws-lc-rs, `prefer-post-quantum`        | Hybrid `X25519MLKEM768` first; never `ring` for TLS ([spec](../../spec/post-quantum-cryptography/main-x-service.md)) |
 | **Authentication**   | rusty_paseto, authentication-verifier             | PASETO v4.public cross-service tokens (offline verification); cookie sessions for humans |
 | **Testing**          | assertables, tokio-test                           | Unit testing, integration                   |
 | **Mock Testing**     | mockall, tempfile                                 | Mock testing                                |

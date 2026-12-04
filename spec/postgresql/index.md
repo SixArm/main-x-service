@@ -65,6 +65,12 @@ The older Axum services read the same values from environment
 is what enables horizontal scaling (see
 [availability](../availability/index.md)).
 
+**Post-quantum key exchange.** PostgreSQL 18 offers
+`X25519:prime256v1` by default. A server linked to OpenSSL 3.5 or later
+SHOULD set `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`. The services
+do not offer the hybrid to the database yet (see
+[post-quantum cryptography](../post-quantum-cryptography/main-x-service.md)).
+
 ## 4. Two persistence styles
 
 The repo deliberately runs two schema styles; know which one a service uses

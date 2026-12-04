@@ -9,6 +9,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added — instrument picker on measures and `/screening` run chart (TI-5)
+
+- `/board` now loads `GET /api/instances/instruments` and adds a "Record a measure" panel (`POST /api/instances/{pid}/measures`) with a catalogued instrument picker showing valid score bounds, thresholds, citations, and licence notes, client-side range checking (`src/lib/screening.ts`), and verbatim display of server `422` errors and derived `screen_positive` flags.
+- Added `/screening` (`src/routes/screening/+page.svelte` and `src/lib/components/ScreeningRunChart.svelte`) displaying screening reach (`screened` vs `unscreened`), positive share, small-cell suppression notes, CONSORT attrition, and the T-15d Shewhart p-chart run chart with `uncontrolled_before_after` always labelled and attrition-bias alerts surfaced; added `nav.screening` and `screening.*` i18n keys across all 8 locales.
+
 ### Changed
 
 - The dashboard list follows the service's cursor pages: `getPage`

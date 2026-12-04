@@ -2,11 +2,16 @@
     import type { ActionData } from "./$types";
     import { enhance } from "$app/forms";
     import { i18n, t } from "#lib/i18n.svelte.js";
-    import { PUBLIC_OIDC_SIGNIN_ENABLED } from "$app/env/public";
+    import {
+        PUBLIC_MAGIC_LINK_SIGNIN_ENABLED,
+        PUBLIC_OIDC_SIGNIN_ENABLED,
+    } from "$app/env/public";
+    import { magicLinkEnabled } from "#lib/magic-link.js";
 
     let { form }: { form: ActionData } = $props();
     // Opt-in SSO (EV-2): a plain <a> browser navigation, not a form action.
     const ssoEnabled = PUBLIC_OIDC_SIGNIN_ENABLED === "true";
+    const emailEnabled = magicLinkEnabled(PUBLIC_MAGIC_LINK_SIGNIN_ENABLED);
 </script>
 
 <!--
@@ -23,19 +28,26 @@
 {#if form?.sent}
     <p class="banner">Check your email for a sign-in link.</p>
 {:else}
-    <form class="stack" method="POST" use:enhance>
-        <label>
-            Email
-            <input type="email" name="email" required autocomplete="email" />
-        </label>
-        <input type="hidden" name="locale" value={i18n.locale} />
-        <button class="button" type="submit">Send magic link</button>
-        {#if form?.error}
-            <p class="banner" role="alert">
-                Could not send the sign-in link. Please try again.
-            </p>
-        {/if}
-    </form>
+    {#if emailEnabled}
+        <form class="stack" method="POST" use:enhance>
+            <label>
+                Email
+                <input
+                    type="email"
+                    name="email"
+                    required
+                    autocomplete="email"
+                />
+            </label>
+            <input type="hidden" name="locale" value={i18n.locale} />
+            <button class="button" type="submit">Send magic link</button>
+            {#if form?.error}
+                <p class="banner" role="alert">
+                    Could not send the sign-in link. Please try again.
+                </p>
+            {/if}
+        </form>
+    {/if}
     {#if ssoEnabled}
         <p>
             <a class="button" href="/signin/sso">{t("signin.sso")}</a>

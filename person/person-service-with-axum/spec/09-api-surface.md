@@ -134,8 +134,8 @@ machinery (filter = one `pid`).
 > constraint, so a re-scan upserts in place: score columns refresh,
 > decided rows keep their decision, and item ids are stable across
 > scans — the scan response reports the stored rows). Two endpoints:
-> `GET /api/persons/review-queue[?status=&limit=]` lists the stored
-> queue (newest first, limit cap 500; unknown status token → `422`),
+> `GET /api/persons/review-queue[?status=&limit=&cursor=]` lists the stored
+> queue (newest first, default 100, `MAX_LIMIT = 500`, signed cursor paging via `Link: rel="next"`; unknown status token / bad limit or cursor → `422`),
 > and `POST /api/persons/review-queue/{id}/decision` with
 > `{"status": "confirmed" | "rejected"}` decides a `pending` item —
 > the transition guard is first-writer-wins in SQL (`404` unknown id,

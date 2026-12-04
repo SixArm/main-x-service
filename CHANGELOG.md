@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/run-restore-drill.py` could overwrite the backup it was given:
+  `--ephemeral` with `--dump-file` ran `pg_dump -f` onto that file. It now
+  exits 2 before starting anything for that pair, for
+  `--source-db-url`/`--restore-db-url` with `--ephemeral`, and for a report
+  path that is the archive or the MAC key (`tasks.md` AUD-C1). Its unit tests
+  now run in the `docs` CI stage.
+
 ### Added
 
 - course-service, place-service, and thing-service: real OpenTelemetry

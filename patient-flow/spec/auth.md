@@ -32,18 +32,35 @@ the shared policy engine. Patient-flow-specific notes:
 - **Suggested deployment vocabulary** (policy config, not code):
   `access = write` for ward staff actions (bed states, stays,
   red2green), `access = admin` for topology changes (wards/bays/
-  beds), closures, and deletes; `ward` / `dept` attributes to scope
-  staff to their wards via `resource.ward` record-level rules.
-- **Record-level checks + masking**: `GET /api/locate/*`, stay
-  detail, and whiteboard responses derive `resource.ward` and honour
-  the `mask` obligation by redacting patient display names and
-  alerts (bed states remain visible — a domestic team member can see
-  a bed needs cleaning without seeing who was in it).
+  beds), closures, and deletes; `ward` / `dept` / `specialty` attributes
+  to scope staff to their wards or clinical specialties via
+  `resource.ward`, `resource.ward_code`, `resource.kind`, and
+  `resource.specialty` record-level rules.
+- **Record-level checks + masking across the operational layer (TI-2)**:
+  whiteboard, locate, stay detail, stay time-analysis, all stay lifecycle
+  mutations (`admit`, `PUT`, `transfer` source + destination ward,
+  `discharge-ready`, `discharge`, `red-green`, `infection-flags` add/clear),
+  bed-request operations (`create`, `list` concealment, `eligible`, `allocate`,
+  `cancel`), `POST /api/beds/{pid}/state`, ward handover
+  (`GET /api/audits?ward=`), and per-entity audits (`GET /api/audits/{pid}`)
+  take record-level ABAC decisions against the ward/stay/bed-request
+  attributes (`stay_resource_attrs_with_ward`,
+  `bed_request_resource_attrs_with_ward`, `ward_resource_attrs`). Under the
+  `mask` obligation, whiteboard and stay detail redact patient display names,
+  alerts, `home_location_note`, `infection.organism`, and `red_green.note`
+  (bed states and infection precaution classes remain visible for domestic and
+  IPC safety), and masked callers are refused operational writes
+  (`authorize_record_write`).
 
 ## Sensitivity
 
-An inpatient stay reveals that a person is in hospital — that is
-**health-adjacent personal data**. Consequences, mirrored in
+An inpatient stay reveals that a person is in hospital — and ward specialty,
+infection organisms, and free-text notes can carry special-category clinical
+detail — that is **health-adjacent personal data**. No boolean sensitivity
+flag is guessed from free text; policies scope directly on
+`resource.specialty` (propagated from target/current wards to stays and bed
+requests), `resource.ward`, and `resource.kind` per
+[privacy.md](../../agents/share/privacy.md). Consequences, mirrored in
 [audit.md](audit.md) and [regulatory.md](regulatory.md):
 
 - locate and stay reads are audited (who looked up whom, when);

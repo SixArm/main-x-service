@@ -1,13 +1,15 @@
 <script lang="ts">
   import type { ActionData } from "./$types";
   import { enhance } from "$app/forms";
-  import { PUBLIC_OIDC_SIGNIN_ENABLED } from '$app/env/public';
+  import { PUBLIC_MAGIC_LINK_SIGNIN_ENABLED, PUBLIC_OIDC_SIGNIN_ENABLED } from '$app/env/public';
+  import { magicLinkEnabled } from "#lib/magic-link.js";
   import { t } from "#lib/i18n.svelte.js";
 
   let { form }: { form: ActionData } = $props();
   // Opt-in SSO (EV-2): a plain <a> browser navigation to /signin/sso,
   // not a form action or fetch. Magic link stays the default.
   const ssoEnabled = PUBLIC_OIDC_SIGNIN_ENABLED === "true";
+  const emailEnabled = magicLinkEnabled(PUBLIC_MAGIC_LINK_SIGNIN_ENABLED);
 </script>
 
 <!--
@@ -26,17 +28,19 @@
   </div>
 {:else}
   <div class="panel">
-    <form class="row" method="POST" use:enhance>
-      <label>
-        Email
-        <input type="email" name="email" required autocomplete="email" />
-      </label>
-      <button class="primary" type="submit">Send magic link</button>
-    </form>
-    {#if form?.error}
-      <p class="error" role="alert">
-        Could not send the sign-in link. Please try again.
-      </p>
+    {#if emailEnabled}
+      <form class="row" method="POST" use:enhance>
+        <label>
+          Email
+          <input type="email" name="email" required autocomplete="email" />
+        </label>
+        <button class="primary" type="submit">Send magic link</button>
+      </form>
+      {#if form?.error}
+        <p class="error" role="alert">
+          Could not send the sign-in link. Please try again.
+        </p>
+      {/if}
     {/if}
     {#if ssoEnabled}
       <p>

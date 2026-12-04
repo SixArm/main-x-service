@@ -2,13 +2,16 @@
 //! `bed-management.md`; PF-D7: the allocator advises, the operator
 //! decides).
 
+use std::collections::BTreeMap;
+
+use authentication_verifier::Action;
 use axa::extract::{Json, Path, Query};
 use axa::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ensure_valid, unprocessable};
-use crate::auth::MaybeAuthUser;
+use super::{ensure_valid, record_rejection, unprocessable};
+use crate::auth::{self, MaybeAuthUser};
 use crate::flow::allocation::{self, BedFacts, Overrides, Requirements};
 use crate::flow::bed_state::{BedState, Transition};
 use crate::flow::tokens;
@@ -78,54 +81,93 @@ fn validate_request(p: &RequestPayload) -> Vec<String> {
     problems.into_vec()
 }
 
-/// Assemble [`BedFacts`] for every active bed, joined to its bay and
-/// ward, against one request. Returns `(bed, bay, ward, facts)`.
-async fn all_bed_facts(
-    db: &sqlx::PgPool,
+/// Construct [`BedFacts`] for one `(bed, bay, ward)` against one request.
+/// Returns `None` if `bed.state` is not a recognised token.
+fn bed_facts_for(
     request: &bed_requests::Model,
-) -> Result<Vec<(beds::Model, bays::Model, wards::Model, BedFacts)>> {
-    let requirements: Requirements =
-        serde_json::from_value(request.requirements.clone()).unwrap_or_default();
-    let _ = &requirements; // facts are requirement-independent; kept for clarity
-    let ward_rows = wards::Model::all_active(db).await?;
-    let bay_rows = bays::Model::all_active(db).await?;
-    let bed_rows = beds::Model::all_active(db).await?;
-    let mut out = Vec::new();
-    for bed in bed_rows {
-        let Some(bay) = bay_rows.iter().find(|b| b.pid == bed.bay_pid) else {
-            continue;
-        };
-        let Some(ward) = ward_rows.iter().find(|w| w.pid == bay.ward_pid) else {
-            continue;
-        };
-        let Ok(state) = BedState::parse(&bed.state) else {
-            continue;
-        };
-        let ward_matches_target = request
-            .target_ward_pid
-            .is_none_or(|target| target == ward.pid);
-        let specialty_matches = match (&request.specialty, &ward.specialty) {
-            (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
-            (None, _) => true,
-            (Some(_), None) => false,
-        };
-        let facts = BedFacts {
-            state,
-            ward_open: ward.open,
-            ward_closed_to_admissions: ward.closed_to_admissions,
-            bay_closed_to_admissions: bay.closed_to_admissions,
-            bay_sex_designation: bay.sex_designation.clone(),
-            side_room: bay.side_room,
-            isolation_capable: bed.isolation_capable,
-            oxygen: bed.oxygen,
-            bariatric: bed.bariatric,
-            ward_matches_target,
-            specialty_matches,
-            is_virtual: bed.is_virtual,
-        };
-        out.push((bed, bay.clone(), ward.clone(), facts));
+    bed: &beds::Model,
+    bay: &bays::Model,
+    ward: &wards::Model,
+) -> Option<BedFacts> {
+    let state = BedState::parse(&bed.state).ok()?;
+    let ward_matches_target = request
+        .target_ward_pid
+        .is_none_or(|target| target == ward.pid);
+    let specialty_matches = match (&request.specialty, &ward.specialty) {
+        (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
+    Some(BedFacts {
+        state,
+        ward_open: ward.open,
+        ward_closed_to_admissions: ward.closed_to_admissions,
+        bay_closed_to_admissions: bay.closed_to_admissions,
+        bay_sex_designation: bay.sex_designation.clone(),
+        side_room: bay.side_room,
+        isolation_capable: bed.isolation_capable,
+        oxygen: bed.oxygen,
+        bariatric: bed.bariatric,
+        ward_matches_target,
+        specialty_matches,
+        is_virtual: bed.is_virtual,
+    })
+}
+
+/// Active topology snapshot loaded once for board/eligibility scans so
+/// the demand board does not re-query wards, bays, and beds per request.
+struct TopologySnapshot {
+    wards: Vec<wards::Model>,
+    bays: Vec<bays::Model>,
+    beds: Vec<beds::Model>,
+}
+
+impl TopologySnapshot {
+    async fn load(db: &sqlx::PgPool) -> Result<Self> {
+        let wards = wards::Model::all_active(db).await?;
+        let bays = bays::Model::all_active(db).await?;
+        let beds = beds::Model::all_active(db).await?;
+        Ok(Self { wards, bays, beds })
     }
-    Ok(out)
+
+    fn bed_facts_for(
+        &self,
+        request: &bed_requests::Model,
+    ) -> Vec<(beds::Model, bays::Model, wards::Model, BedFacts)> {
+        let mut out = Vec::new();
+        for bed in &self.beds {
+            let Some(bay) = self.bays.iter().find(|b| b.pid == bed.bay_pid) else {
+                continue;
+            };
+            let Some(ward) = self.wards.iter().find(|w| w.pid == bay.ward_pid) else {
+                continue;
+            };
+            let Some(facts) = bed_facts_for(request, bed, bay, ward) else {
+                continue;
+            };
+            out.push((bed.clone(), bay.clone(), ward.clone(), facts));
+        }
+        out
+    }
+
+    fn eligible_count(&self, request: &bed_requests::Model) -> usize {
+        let requirements: Requirements =
+            serde_json::from_value(request.requirements.clone()).unwrap_or_default();
+        self.beds
+            .iter()
+            .filter(|bed| {
+                let Some(bay) = self.bays.iter().find(|b| b.pid == bed.bay_pid) else {
+                    return false;
+                };
+                let Some(ward) = self.wards.iter().find(|w| w.pid == bay.ward_pid) else {
+                    return false;
+                };
+                bed_facts_for(request, bed, bay, ward).is_some_and(|facts| {
+                    allocation::breaches(&facts, &requirements, Overrides::default()).is_empty()
+                })
+            })
+            .count()
+    }
 }
 
 /// The ranked eligible beds for a request (no overrides applied —
@@ -136,8 +178,9 @@ async fn eligible_for(
 ) -> Result<Vec<EligibleBed>> {
     let requirements: Requirements =
         serde_json::from_value(request.requirements.clone()).unwrap_or_default();
-    let mut hits: Vec<_> = all_bed_facts(db, request)
-        .await?
+    let topology = TopologySnapshot::load(db).await?;
+    let mut hits: Vec<_> = topology
+        .bed_facts_for(request)
         .into_iter()
         .filter(|(_, _, _, facts)| {
             allocation::breaches(facts, &requirements, Overrides::default()).is_empty()
@@ -158,6 +201,76 @@ async fn eligible_for(
         .collect())
 }
 
+/// Resource attributes for an existing bed request together with its
+/// optional target ward.
+async fn request_attrs(
+    db: &sqlx::PgPool,
+    request: &bed_requests::Model,
+) -> BTreeMap<String, Vec<String>> {
+    if !auth::require_auth() {
+        return BTreeMap::new();
+    }
+    let ward = match request.target_ward_pid {
+        Some(ward_pid) => wards::Model::find_active(db, ward_pid).await.ok(),
+        None => None,
+    };
+    auth::bed_request_resource_attrs_with_ward(request, ward.as_ref())
+}
+
+/// Resource attributes for an inbound `POST /api/bed-requests` payload.
+fn create_request_attrs(
+    payload: &RequestPayload,
+    ward: Option<&wards::Model>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut attrs = ward.map_or_else(BTreeMap::new, auth::ward_resource_attrs);
+    if let Some(spec) = payload
+        .specialty
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let spec = spec.to_ascii_lowercase();
+        let entry = attrs.entry("specialty".to_string()).or_default();
+        if !entry.contains(&spec) {
+            entry.push(spec);
+        }
+    }
+    attrs.insert("status".to_string(), vec!["open".to_string()]);
+    attrs.insert("priority".to_string(), vec![payload.priority.clone()]);
+    attrs.insert("origin".to_string(), vec![payload.origin.clone()]);
+    attrs
+}
+
+/// Authorize allocation against both the bed request's target ward and
+/// the destination ward.
+async fn authorize_allocate(
+    txn: &mut sqlx::PgConnection,
+    caller: &MaybeAuthUser,
+    request: &bed_requests::Model,
+    ward: &wards::Model,
+) -> Result<()> {
+    if !auth::require_auth() {
+        return Ok(());
+    }
+    let loaded_target = match request.target_ward_pid {
+        Some(tw) if tw != ward.pid => wards::Model::find_active(&mut *txn, tw).await.ok(),
+        _ => None,
+    };
+    let target_ward = match request.target_ward_pid {
+        Some(tw) if tw == ward.pid => Some(ward),
+        Some(_) => loaded_target.as_ref(),
+        None => None,
+    };
+    auth::authorize_record_write(
+        caller,
+        &auth::bed_request_resource_attrs_with_ward(request, target_ward),
+    )
+    .map_err(record_rejection)?;
+    auth::authorize_record_write(caller, &auth::ward_resource_attrs(ward))
+        .map_err(record_rejection)?;
+    Ok(())
+}
+
 /// `POST /api/bed-requests`.
 #[debug_handler]
 async fn create(
@@ -166,8 +279,13 @@ async fn create(
     Json(payload): Json<RequestPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_request(&payload))?;
-    if let Some(ward_pid) = payload.target_ward_pid {
-        records::find_ward(&ctx.db, ward_pid).await?;
+    let target_ward = match payload.target_ward_pid {
+        Some(ward_pid) => Some(records::find_ward(&ctx.db, ward_pid).await?),
+        None => None,
+    };
+    if auth::require_auth() {
+        let attrs = create_request_attrs(&payload, target_ward.as_ref());
+        auth::authorize_record_write(&caller, &attrs).map_err(record_rejection)?;
     }
     let mut txn = ctx.db.begin().await?;
     let row = bed_requests::Model::insert(
@@ -217,13 +335,47 @@ struct ListParams {
 }
 
 #[debug_handler]
-async fn list(State(ctx): State<AppContext>, Query(params): Query<ListParams>) -> Result<Response> {
+async fn list(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Query(params): Query<ListParams>,
+) -> Result<Response> {
     let status = params.status.unwrap_or_else(|| "open".to_string());
-    let rows = bed_requests::Model::with_status(&ctx.db, &status).await?;
+    let mut rows = bed_requests::Model::with_status(&ctx.db, &status).await?;
+    let topology = if rows.iter().any(|r| r.status == "open") {
+        Some(TopologySnapshot::load(&ctx.db).await?)
+    } else {
+        None
+    };
+    if auth::require_auth() && !rows.is_empty() {
+        let ward_list = if topology.is_some() {
+            None
+        } else {
+            Some(wards::Model::all_active(&ctx.db).await?)
+        };
+        let wards_slice = topology
+            .as_ref()
+            .map(|snap| snap.wards.as_slice())
+            .or(ward_list.as_deref())
+            .unwrap_or(&[]);
+        rows.retain(|request| {
+            let ward = request
+                .target_ward_pid
+                .and_then(|wp| wards_slice.iter().find(|w| w.pid == wp));
+            auth::authorize_record(
+                &caller,
+                Action::Read,
+                &auth::bed_request_resource_attrs_with_ward(request, ward),
+            )
+            .is_ok()
+        });
+    }
     let mut views = Vec::with_capacity(rows.len());
     for request in rows {
         let eligible = if request.status == "open" {
-            eligible_for(&ctx.db, &request).await?.len()
+            topology
+                .as_ref()
+                .map_or(0, |snap| snap.eligible_count(&request))
         } else {
             0
         };
@@ -248,8 +400,18 @@ async fn list(State(ctx): State<AppContext>, Query(params): Query<ListParams>) -
 
 /// `GET /api/bed-requests/{pid}/eligible` — the ranked advisory list.
 #[debug_handler]
-async fn eligible(State(ctx): State<AppContext>, Path(pid): Path<String>) -> Result<Response> {
+async fn eligible(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
     let request = records::find_bed_request(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record(
+        &caller,
+        Action::Read,
+        &request_attrs(&ctx.db, &request).await,
+    )
+    .map_err(record_rejection)?;
     if request.status != "open" {
         return Err(unprocessable(&format!("request is {}", request.status)));
     }
@@ -276,36 +438,40 @@ async fn allocate(
             "override_reason is required when overriding a rule",
         ));
     }
-    let request = records::find_bed_request(&ctx.db, records::parse_pid(&pid)?).await?;
+    let request_pid = records::parse_pid(&pid)?;
+    let mut txn = ctx.db.begin().await?;
+    // Canonical lock order: lock `bed_requests` first, then `beds`.
+    // Re-read status and placement facts inside the transaction so two
+    // concurrent allocations of one request cannot both reserve a bed.
+    let request = bed_requests::Model::lock_active(&mut *txn, request_pid)
+        .await?
+        .ok_or(Error::NotFound)?;
     if request.status != "open" {
         return Err(unprocessable(&format!("request is {}", request.status)));
     }
+    let bed = beds::Model::lock_active(&mut *txn, payload.bed_pid)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let bay = records::find_bay(&mut *txn, bed.bay_pid).await?;
+    let ward = records::find_ward(&mut *txn, bay.ward_pid).await?;
+    authorize_allocate(&mut txn, &caller, &request, &ward).await?;
+    let facts = bed_facts_for(&request, &bed, &bay, &ward)
+        .ok_or_else(|| unprocessable("bed has an invalid state"))?;
     let requirements: Requirements =
         serde_json::from_value(request.requirements.clone()).unwrap_or_default();
-    // Assemble facts for the chosen bed and rule-check it.
-    let chosen = all_bed_facts(&ctx.db, &request)
-        .await?
-        .into_iter()
-        .find(|(bed, _, _, _)| bed.pid == payload.bed_pid)
-        .ok_or(Error::NotFound)?;
-    let (_, _, _, facts) = &chosen;
     let overrides = Overrides {
         sex: payload.override_sex,
         ward_fit: payload.override_ward_fit,
     };
-    let breaches = allocation::breaches(facts, &requirements, overrides);
+    let breaches = allocation::breaches(&facts, &requirements, overrides);
     if !breaches.is_empty() {
         return Err(unprocessable(&format!("bed ineligible: {breaches:?}")));
     }
-    let mut txn = ctx.db.begin().await?;
-    // Lock + re-check the bed, then reserve it.
-    let bed = beds::Model::lock_active(&mut *txn, payload.bed_pid)
-        .await?
-        .ok_or(Error::NotFound)?;
     let outcome = super::topology::apply_transition(&bed, &Transition::Allocate)?;
     super::topology::persist_outcome(&mut txn, bed, &outcome, caller.actor()).await?;
-    let request_pid = request.pid;
-    let row = bed_requests::Model::allocate(&mut *txn, request.id, payload.bed_pid).await?;
+    let row = bed_requests::Model::allocate(&mut *txn, request.id, payload.bed_pid)
+        .await?
+        .ok_or_else(|| unprocessable("request is no longer open"))?;
     let snapshot = serde_json::json!({
         "bed_pid": payload.bed_pid.to_string(),
         "override_sex": payload.override_sex,
@@ -343,11 +509,26 @@ async fn cancel(
     caller: MaybeAuthUser,
     Path(pid): Path<String>,
 ) -> Result<Response> {
-    let request = records::find_bed_request(&ctx.db, records::parse_pid(&pid)?).await?;
+    let request_pid = records::parse_pid(&pid)?;
+    let mut txn = ctx.db.begin().await?;
+    // Canonical lock order: lock `bed_requests` first, then `beds`.
+    let request = bed_requests::Model::lock_active(&mut *txn, request_pid)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if auth::require_auth() {
+        let target_ward = match request.target_ward_pid {
+            Some(tw) => wards::Model::find_active(&mut *txn, tw).await.ok(),
+            None => None,
+        };
+        auth::authorize_record_write(
+            &caller,
+            &auth::bed_request_resource_attrs_with_ward(&request, target_ward.as_ref()),
+        )
+        .map_err(record_rejection)?;
+    }
     if !matches!(request.status.as_str(), "open" | "allocated") {
         return Err(unprocessable(&format!("request is {}", request.status)));
     }
-    let mut txn = ctx.db.begin().await?;
     if let Some(bed_pid) = request.allocated_bed_pid {
         let bed = beds::Model::lock_active(&mut *txn, bed_pid).await?;
         if let Some(bed) = bed
@@ -357,14 +538,14 @@ async fn cancel(
             super::topology::persist_outcome(&mut txn, bed, &outcome, caller.actor()).await?;
         }
     }
-    let request_pid = request.pid;
     let row = bed_requests::Model::resolve(
         &mut *txn,
         request.id,
         "cancelled",
         chrono::Utc::now().into(),
     )
-    .await?;
+    .await?
+    .ok_or_else(|| unprocessable("request can no longer be cancelled"))?;
     Audit::record(
         &mut *txn,
         "bed_request",

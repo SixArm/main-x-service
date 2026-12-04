@@ -23,8 +23,9 @@
 //!
 //! - `LINK_GRAPH_SUGGEST_URL_PERSON` — person's **collection base** URL,
 //!   e.g. `http://127.0.0.1:5150/api/persons`. Doubles as both the fetch
-//!   source (`GET {url}?limit=&offset=`) and the write target
-//!   (`{url}/{id}/links`), since person is this job's sole write target
+//!   source (`GET {url}?limit=`, following signed `Link: rel="next"` cursors)
+//!   and the write target (`{url}/{id}/links`), since person is this job's
+//!   sole write target
 //!   (workers are read-only input — OQ-9's "who writes the edge" already
 //!   settled this on the originating-service side, and the originating
 //!   side of `same_identity` here is always person).
@@ -46,7 +47,7 @@
 //!   scoring work rather than a cheap diff (OQ-9(d)). Same skip-first-tick
 //!   pattern as [`crate::reconcile::run_periodic`].
 //!
-//! ## Why `GET {base_url}?limit=&offset=`, not `search?q=*`
+//! ## Why `GET {base_url}?limit=` (cursor paging), not `search?q=*`
 //!
 //! The first landed version of this job paged `GET
 //! /<plural>/search?q=*&limit=&offset=`, reasoning that the query
@@ -66,8 +67,9 @@
 //! though matching rows exist.
 //!
 //! person's and worker's REST APIs now each carry a genuine,
-//! database-backed `GET /<plural>?limit=&offset=` collection-list
-//! endpoint (`list_persons` / `list_workers`), added specifically to
+//! database-backed `GET /<plural>?limit=&cursor=` collection-list
+//! endpoint (`list_persons` / `list_workers`) paging by signed cursor via
+//! `Link: rel="next"`, added specifically to
 //! give this job — and any future caller with the same "enumerate
 //! everything" need — an answer that is only ever as stale as the
 //! database itself, never as stale as a second, independently
@@ -77,11 +79,8 @@
 //!
 //! ## Scale controls (T-33, OQ-9(d))
 //!
-//! Two configured caps, on top of this job's own non-configurable
-//! [`MAX_FETCH_OFFSET`] (both person's and worker's list endpoints now
-//! bound `offset` themselves — `MAX_SEARCH_OFFSET` / `MAX_LIST_OFFSET`,
-//! both `10_000` — but this job does not rely on a peer enforcing that;
-//! it stops itself either way):
+//! Two configured caps (plus cursor pagination following signed
+//! `Link: rel="next"` URLs up to [`MAX_PAGES`] pages per pass):
 //!
 //! - **`LINK_GRAPH_SUGGEST_MAX_CANDIDATES`** (default `50`, same shape as
 //!   `BatchDeduplicationRequest::max_candidates`) — read by
@@ -195,18 +194,48 @@ pub trait SuggestionSink: Send + Sync {
     async fn post_suggestion(&self, candidate: &IdentityCandidate) -> ModelResult<()>;
 }
 
-/// The page size requested per fetch call — the same `100` both person's
-/// and worker's `list`/`search` handlers clamp `limit` to, so a page
-/// never comes back short of what was actually available.
+/// The page size requested per fetch call (within person's and worker's
+/// `MAX_LIMIT = 500`).
 const PAGE_LIMIT: usize = 100;
 
-/// A defensive cap on the fetch pagination loop's offset, mirroring
-/// person's own SEC-G7 `MAX_SEARCH_OFFSET` (`10_000`, also the bound
-/// person's and worker's `GET /<plural>` list endpoints themselves
-/// enforce). This job applies the same number independent of whatever a
-/// peer enforces, so it never loops without limit even against a peer
-/// that changes its own bound later.
-const MAX_FETCH_OFFSET: usize = 10_000;
+/// Defensive loop ceiling when walking `Link: rel="next"` cursor pages
+/// (~1M records at [`PAGE_LIMIT`] = 100).
+const MAX_PAGES: usize = 10_000;
+
+/// Extract the same-origin path from a `Link: <...>; rel="next"` header.
+/// Returns `None` for missing headers or any cross-origin / scheme-relative URI.
+fn next_link_target(header: Option<&str>) -> Option<&str> {
+    let header = header?;
+    for part in header.split(',') {
+        let Some((url_part, rel_part)) = part.split_once(';') else {
+            continue;
+        };
+        let target = url_part.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let is_next = rel_part
+            .split(';')
+            .map(str::trim)
+            .any(|param| param == r#"rel="next""# || param == "rel=next");
+        if is_next && target.starts_with('/') && !target.starts_with("//") {
+            return Some(target);
+        }
+    }
+    None
+}
+
+/// Join a same-origin path returned in `Link: rel="next"` onto `base_url`'s
+/// `scheme://authority` origin.
+fn resolve_next_url(base_url: &str, target: &str) -> ModelResult<String> {
+    let Some(scheme_end) = base_url.find("://") else {
+        return Err(ModelError::Any(
+            format!("suggest source base URL `{base_url}` has no scheme").into(),
+        ));
+    };
+    let rest = &base_url[scheme_end + 3..];
+    let origin_end = rest
+        .find('/')
+        .map_or(base_url.len(), |i| scheme_end + 3 + i);
+    Ok(format!("{}{target}", &base_url[..origin_end]))
+}
 
 /// The body of `GET /<plural>`: person's field is `persons`,
 /// worker's is `workers` — both alias onto `records` here so one type
@@ -314,11 +343,10 @@ fn probe_from_wire(record: &WireRecord) -> IdentityProbe {
     }
 }
 
-/// The **real** identity source: pages `GET {base_url}?limit=&offset=`,
-/// person's and worker's database-backed collection-list endpoint (see the
-/// module doc's "Why `GET {base_url}?limit=&offset=`, not `search?q=*`"
-/// section), mapping each hit to an `(EntityRef, IdentityProbe)` via
-/// [`probe_from_wire`].
+/// The **real** identity source: pages `GET {base_url}?limit=`, following
+/// signed `Link: rel="next"` cursors across person's and worker's
+/// database-backed collection-list endpoints (see module docs), mapping
+/// each hit to an `(EntityRef, IdentityProbe)` via [`probe_from_wire`].
 pub struct HttpIdentitySource {
     entity_type: EntityType,
     base_url: String,
@@ -348,12 +376,13 @@ impl IdentitySource for HttpIdentitySource {
     async fn fetch_all(&self) -> ModelResult<Vec<(EntityRef, IdentityProbe)>> {
         let client = crate::tls::client();
         let mut out = Vec::new();
-        let mut offset = 0usize;
-        loop {
-            let mut request = client.get(&self.base_url).query(&[
-                ("limit", &PAGE_LIMIT.to_string()),
-                ("offset", &offset.to_string()),
-            ]);
+        let mut next_url = Some(format!(
+            "{}?limit={PAGE_LIMIT}",
+            self.base_url.trim_end_matches('/')
+        ));
+        let mut pages = 0usize;
+        while let Some(url) = next_url.take() {
+            let mut request = client.get(&url);
             if let Some(token) = &self.token {
                 request = request.bearer_auth(token);
             }
@@ -363,30 +392,34 @@ impl IdentitySource for HttpIdentitySource {
                 .map_err(|e| ModelError::Any(Box::new(e)))?
                 .error_for_status()
                 .map_err(|e| ModelError::Any(Box::new(e)))?;
+            let link_header = response
+                .headers()
+                .get(reqwest::header::LINK)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let next_target = next_link_target(link_header.as_deref()).map(str::to_owned);
             let body: ListData = response
                 .json()
                 .await
                 .map_err(|e| ModelError::Any(Box::new(e)))?;
-            let records = body.records;
-            let page_len = records.len();
-            for record in &records {
+            for record in &body.records {
                 out.push((
                     EntityRef::new(self.entity_type, record.id),
                     probe_from_wire(record),
                 ));
             }
-            if page_len < PAGE_LIMIT {
-                break;
-            }
-            offset += PAGE_LIMIT;
-            if offset > MAX_FETCH_OFFSET {
-                tracing::warn!(
-                    entity = self.label(),
-                    offset,
-                    "suggest fetch: stopped at the defensive offset cap; \
-                     some records beyond it were not fetched this run"
-                );
-                break;
+            pages += 1;
+            if let Some(target) = next_target {
+                if pages >= MAX_PAGES {
+                    tracing::warn!(
+                        entity = self.label(),
+                        pages,
+                        "suggest fetch: stopped at defensive page limit; \
+                         some records beyond it were not fetched this run"
+                    );
+                    break;
+                }
+                next_url = Some(resolve_next_url(&self.base_url, &target)?);
             }
         }
         Ok(out)
@@ -1261,6 +1294,37 @@ mod tests {
         assert!(
             !posted_persons.contains(&person_c.0),
             "the lowest-confidence pair (C, same-year-only DOB) must be the one dropped"
+        );
+    }
+
+    #[test]
+    fn next_link_target_and_origin_resolution_accept_only_same_origin_paths() {
+        assert_eq!(next_link_target(None), None);
+        assert_eq!(
+            next_link_target(Some(r#"</api/persons?limit=100&cursor=abc>; rel="next""#)),
+            Some("/api/persons?limit=100&cursor=abc")
+        );
+        assert_eq!(
+            next_link_target(Some(
+                r#"</api/persons?limit=100>; rel="prev", </api/persons?limit=100&cursor=xyz>; rel=next"#
+            )),
+            Some("/api/persons?limit=100&cursor=xyz")
+        );
+        assert_eq!(
+            next_link_target(Some(r#"<https://evil.example/api/persons>; rel="next""#)),
+            None
+        );
+        assert_eq!(
+            next_link_target(Some(r#"<//evil.example/api/persons>; rel="next""#)),
+            None
+        );
+        assert_eq!(
+            resolve_next_url(
+                "http://127.0.0.1:5150/api/persons",
+                "/api/persons?limit=100&cursor=abc"
+            )
+            .unwrap(),
+            "http://127.0.0.1:5150/api/persons?limit=100&cursor=abc"
         );
     }
 }
