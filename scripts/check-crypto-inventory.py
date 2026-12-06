@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Keep the cryptographic inventory honest (spec/post-quantum-cryptography).
 
-Two checks, neither of which needs a build:
+Three checks, none of which needs a build:
 
 1. Every direct dependency that looks cryptographic, in any `Cargo.toml` or
    `package.json`, is named in `ci/crypto-inventory.json` (rule 11: an
    inventory that cannot go stale).
-2. Nothing selects `ring` for TLS again, because `ring` has no post-quantum
-   key exchange and the handshake succeeds without it. The one recorded
-   exception is `sqlx`'s `tls-rustls-ring-webpki`, which `axa` forces.
+2. No manifest or source of ours selects `ring`, for TLS or as a direct
+   dependency: `aws-lc-rs` is the family's one provider, and `ring` has no
+   post-quantum key exchange while its handshakes still succeed. Dependencies
+   that pull `ring` in themselves are not seen here (tasks.md PQC-1, PQC-6).
+3. Every `axa` service binary installs `aws-lc-rs` itself. `axa` 0.21 and
+   later install `ring` when nothing else has, so a missing line would
+   downgrade every connection without any error.
 
 A name the pattern cannot recognise as cryptographic is not caught.
 
@@ -26,6 +30,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 INVENTORY = "ci/crypto-inventory.json"
+INSTALL = "aws_lc_rs::default_provider().install_default()"
 
 CRYPTO_NAME = re.compile(
     r"(rustls|[-_]tls\b|^tls|openssl|boring|^ring$|aws-lc|crypt|cipher"
@@ -40,10 +45,13 @@ CRYPTO_NAME = re.compile(
     re.IGNORECASE,
 )
 
-# Lines that put TLS back on `ring`. Comments are skipped.
+# Lines that select `ring`. Comments are skipped.
 RING_PATTERNS = {
-    ".toml": re.compile(r'"rustls-ring"|"rustls-tls-ring|"tls-ring"|features\s*=\s*\[[^\]]*"ring"'),
-    ".rs": re.compile(r"crypto::ring::default_provider|CryptoMode::Ring\b"),
+    ".toml": re.compile(
+        r'"rustls-ring"|"rustls-tls-ring|"tls-ring"|"tls-rustls-ring|"rustls-tls"|^ring\s*='
+        r'|features\s*=\s*\[[^\]]*"ring"'
+    ),
+    ".rs": re.compile(r"crypto::ring::default_provider|CryptoMode::Ring\b|^\s*use ring::"),
 }
 
 
@@ -74,6 +82,22 @@ def npm_dependencies(manifest: dict[str, Any]) -> Iterator[str]:
         yield from manifest.get(section, {})
 
 
+def silent_ring(root: Path, manifest: Path, files: set[Path]) -> Iterator[str]:
+    """Binaries of an `axa` crate that leave the TLS provider to `axa`."""
+    for main_rs in ("src/bin/main.rs", "src/main.rs"):
+        path = manifest.parent / main_rs
+        if path not in files:
+            continue
+        code = (
+            line
+            for line in path.read_text().splitlines()
+            if not line.lstrip().startswith("//")
+        )
+        if not any(INSTALL in line for line in code):
+            rel = path.relative_to(root).as_posix()
+            yield f"{rel}: does not install aws-lc-rs, so axa would install ring"
+
+
 def check(root: Path, files: list[Path], inventory: dict[str, Any]) -> list[str]:
     """Every violation, as a printable line."""
     problems: list[str] = []
@@ -81,7 +105,10 @@ def check(root: Path, files: list[Path], inventory: dict[str, Any]) -> list[str]
     for path in files:
         rel = path.relative_to(root).as_posix()
         if path.name == "Cargo.toml":
-            kind, names = "cargo", cargo_dependencies(tomllib.loads(path.read_text()))
+            kind = "cargo"
+            names = list(cargo_dependencies(tomllib.loads(path.read_text())))
+            if "axa" in names:
+                problems.extend(silent_ring(root, path, set(files)))
         elif path.name == "package.json":
             kind, names = "npm", npm_dependencies(json.loads(path.read_text()))
         else:
@@ -96,7 +123,7 @@ def check(root: Path, files: list[Path], inventory: dict[str, Any]) -> list[str]
             if line.lstrip().startswith(("#", "//")):
                 continue
             if pattern.search(line):
-                problems.append(f"{rel}:{number}: selects ring for TLS (use aws-lc-rs)")
+                problems.append(f"{rel}:{number}: selects ring (use aws-lc-rs)")
     return problems
 
 
@@ -114,7 +141,7 @@ def main() -> int:
     if problems:
         print("  see spec/post-quantum-cryptography/main-x-service.md", file=sys.stderr)
         return 1
-    print("  ok: every cryptographic dependency is inventoried; no TLS on ring")
+    print("  ok: every cryptographic dependency is inventoried; nothing of ours selects ring")
     return 0
 
 

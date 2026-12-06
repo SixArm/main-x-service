@@ -28,7 +28,7 @@
 //! A bulk export is a **mass read**. The caller's access context is
 //! recorded at kickoff — where the caller and their declared purpose are
 //! known — exactly as for a single read, so an export appears in the audit
-//! trail and in the §164.528 accounting. See [`super::disclosure`].
+//! trail and in the §164.528 accounting. See `super::disclosure`.
 
 use serde::Serialize;
 

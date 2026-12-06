@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, c.change_xid, p.is_deleted\n         FROM place_search_changes c\n         JOIN places p ON p.id = c.place_id\n         WHERE (c.change_xid, c.place_id) > ($1, $2) AND c.change_xid < $3\n         ORDER BY c.change_xid, c.place_id\n         LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "places",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "change_xid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "place_search_changes",
+            "name": "change_xid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_deleted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "places",
+            "name": "is_deleted"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3953c2c4ffe8be8409510479dabd8d4107c50389f56ca39c51181f1cc18a2bf3"
+}

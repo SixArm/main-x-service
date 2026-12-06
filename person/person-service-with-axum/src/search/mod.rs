@@ -1,7 +1,7 @@
 //! Full-text person search backed by the Tantivy index.
 //!
-//! [`SearchEngine`](crate::search::SearchEngine) wraps a [`PersonIndex`](crate::search::index::PersonIndex) and is the only type the
-//! rest of the service touches. It flattens a [`Person`](crate::models::Person) into a Tantivy
+//! `SearchEngine` wraps a `PersonIndex` and is the only type the
+//! rest of the service touches. It flattens a `Person` into a Tantivy
 //! document, supports plain, fuzzy, and name+year ("blocking") queries,
 //! and keeps the reader fresh after each write so create/update/merge
 //! handlers see their own writes immediately.
@@ -16,7 +16,6 @@
 //! see the module test suite for end-to-end usage.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
 use tantivy::{
     collector::TopDocs,
     doc,
@@ -31,8 +30,44 @@ use crate::models::Person;
 pub mod index;
 /// Query-building helpers for the search engine.
 pub mod query;
+mod write_lock;
+
+use write_lock::{WriteGuard, WriteLock};
 
 pub use index::{IndexStats, PersonIndex, PersonIndexSchema};
+
+/// A replacement of the whole index, from [`SearchEngine::rebuild`].
+pub struct Rebuild<'a> {
+    engine: &'a SearchEngine,
+    writer: tantivy::IndexWriter,
+    /// Held while `writer` lives; declared after it, so dropped after it.
+    _lock: WriteGuard,
+}
+
+impl Rebuild<'_> {
+    /// Add one record to the replacement.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the document cannot be added.
+    pub fn add(&mut self, person: &Person) -> Result<()> {
+        let doc = SearchEngine::build_document(self.engine.index.schema(), person);
+        self.writer
+            .add_document(doc)
+            .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
+        Ok(())
+    }
+
+    /// Swap the replacement in.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the commit or reload fails.
+    pub fn commit(mut self) -> Result<()> {
+        self.writer
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("Failed to commit: {e}")))?;
+        self.engine.index.reload()
+    }
+}
 
 /// Full-text search engine over indexed [`Person`] records.
 ///
@@ -45,7 +80,7 @@ pub struct SearchEngine {
     /// The underlying Tantivy index wrapper.
     index: PersonIndex,
     /// Mutex serializing writer acquisition across concurrent tasks.
-    write_lock: Mutex<()>,
+    write_lock: std::sync::Arc<WriteLock>,
 }
 
 impl SearchEngine {
@@ -55,17 +90,13 @@ impl SearchEngine {
     ///
     /// Returns [`crate::Error::Search`] if the index cannot be opened or created at `index_path`.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
-        let index = PersonIndex::create_or_open(index_path)?;
-        Ok(Self {
-            index,
-            write_lock: Mutex::new(()),
-        })
+        let index = PersonIndex::create_or_open(index_path.as_ref())?;
+        let write_lock = WriteLock::for_directory(index_path.as_ref());
+        Ok(Self { index, write_lock })
     }
 
-    fn lock_writer(&self) -> Result<MutexGuard<'_, ()>> {
-        self.write_lock
-            .lock()
-            .map_err(|_| crate::Error::Search("Search writer lock poisoned".to_string()))
+    fn lock_writer(&self) -> WriteGuard {
+        self.write_lock.acquire()
     }
 
     fn build_document(schema: &PersonIndexSchema, person: &Person) -> tantivy::TantivyDocument {
@@ -128,7 +159,7 @@ impl SearchEngine {
     /// created, the document cannot be added, the commit fails, or the
     /// reader reload fails.
     pub fn index_person(&self, person: &Person) -> Result<()> {
-        let _guard = self.lock_writer()?;
+        let _guard = self.lock_writer();
         // 50 MiB write buffer for a single-document write; small but
         // far larger than one document needs.
         let mut writer = self.index.writer(50)?;
@@ -166,7 +197,7 @@ impl SearchEngine {
         if persons.is_empty() {
             return Ok(());
         }
-        let _guard = self.lock_writer()?;
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(100)?;
         let schema = self.index.schema();
 
@@ -198,7 +229,7 @@ impl SearchEngine {
         if upserts.is_empty() && deletes.is_empty() {
             return Ok(());
         }
-        let _guard = self.lock_writer()?;
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(50)?;
         let schema = self.index.schema();
 
@@ -222,6 +253,24 @@ impl SearchEngine {
 
         self.index.reload()?;
         Ok(())
+    }
+
+    /// Start replacing the whole index. Nothing changes for readers until
+    /// [`Rebuild::commit`]; dropping it instead leaves the index as it was.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if another process holds the index.
+    pub fn rebuild(&self) -> Result<Rebuild<'_>> {
+        let lock = self.lock_writer();
+        let writer = self.index.writer(100)?;
+        writer
+            .delete_all_documents()
+            .map_err(|e| crate::Error::Search(format!("Failed to clear: {e}")))?;
+        Ok(Rebuild {
+            engine: self,
+            writer,
+            _lock: lock,
+        })
     }
 
     /// Run a parsed query across name and identifier fields, returning
@@ -433,7 +482,7 @@ impl SearchEngine {
     ///
     /// Returns [`crate::Error::Search`] if the writer cannot be created or the delete commit/reload fails.
     pub fn delete_person(&self, person_id: &str) -> Result<()> {
-        let _guard = self.lock_writer()?;
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(50)?;
         let schema = self.index.schema();
 
@@ -463,7 +512,7 @@ impl SearchEngine {
     ///
     /// Returns [`crate::Error::Search`] if the writer cannot be locked or segment merging fails.
     pub fn optimize(&self) -> Result<()> {
-        let _guard = self.lock_writer()?;
+        let _guard = self.lock_writer();
         self.index.optimize()
     }
 
@@ -480,9 +529,156 @@ impl SearchEngine {
     }
 }
 
+/// [`SearchEngine::index_person`] on the blocking pool. The write waits for
+/// the writer lock and commits to disk, which must not hold a runtime
+/// thread (AUD-M21).
+///
+/// # Errors
+///
+/// As [`SearchEngine::index_person`], or when the blocking task fails.
+pub async fn index_off_runtime(
+    engine: &std::sync::Arc<SearchEngine>,
+    person: &Person,
+) -> Result<()> {
+    let (engine, person) = (std::sync::Arc::clone(engine), person.clone());
+    tokio::task::spawn_blocking(move || engine.index_person(&person))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
+/// [`SearchEngine::delete_person`] on the blocking pool, as
+/// [`index_off_runtime`].
+///
+/// # Errors
+///
+/// As [`SearchEngine::delete_person`], or when the blocking task fails.
+pub async fn delete_off_runtime(engine: &std::sync::Arc<SearchEngine>, id: &str) -> Result<()> {
+    let (engine, id) = (std::sync::Arc::clone(engine), id.to_string());
+    tokio::task::spawn_blocking(move || engine.delete_person(&id))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request-path write waiting for the writer lock must not hold the
+    /// runtime thread (AUD-M21): on this one-thread runtime the timer still
+    /// fires while the write waits.
+    #[tokio::test]
+    async fn a_waiting_index_write_does_not_hold_the_runtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let engine = std::sync::Arc::new(SearchEngine::new(dir.path()).expect("engine"));
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Arc::clone(&engine);
+        let holder = std::thread::spawn(move || {
+            let _guard = held.lock_writer();
+            locked.send(()).expect("signal");
+            // The timeout frees a write that blocked this test's only thread.
+            let _ = released.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        is_locked.recv().expect("locked");
+
+        let record = crate::models::Person::new(
+            crate::models::HumanName {
+                use_type: None,
+                family: "Held".to_string(),
+                given: vec!["Ann".to_string()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            crate::models::Gender::Unknown,
+        );
+        for removing in [false, true] {
+            let write = async {
+                if removing {
+                    delete_off_runtime(&engine, "absent").await
+                } else {
+                    index_off_runtime(&engine, &record).await
+                }
+            };
+            tokio::select! {
+                _ = write => panic!("removing={removing}: the write held the runtime"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+        release.send(()).expect("release");
+        holder.join().expect("holder");
+    }
+
+    /// No request handler, bulk job or retention sweep writes the index on a
+    /// runtime thread (AUD-M21, AUD-M26): they go through the `_off_runtime`
+    /// functions. Test modules, which end their files, are not looked at.
+    #[test]
+    fn async_code_writes_the_index_off_the_runtime() {
+        fn scan(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for path in entries.map(|e| e.expect("entry").path()) {
+                if path.is_dir() {
+                    scan(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source");
+                    let code: String = text.split_whitespace().collect();
+                    let code = code.split("#[cfg(test)]mod").next().unwrap_or_default();
+                    if ["search_engine.", "search."].iter().any(|engine| {
+                        [
+                            "index_person(",
+                            "index_worker(",
+                            "delete_person(",
+                            "delete_worker(",
+                        ]
+                        .iter()
+                        .any(|write| code.contains(&format!("{engine}{write}")))
+                    }) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        scan(&src.join("api"), &mut found);
+        scan(&src.join("controllers"), &mut found);
+        scan(&src.join("bulk"), &mut found);
+        scan(&src.join("compliance"), &mut found);
+        assert!(found.is_empty(), "blocking index writes in {found:?}");
+    }
+
+    /// A rebuild keeps the write lock until it is committed or dropped, so
+    /// a write made meanwhile waits instead of failing (AUD-M13).
+    #[test]
+    fn a_write_during_a_rebuild_waits_for_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let rebuild = first.rebuild().expect("rebuild");
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the write did not wait");
+        rebuild.commit().expect("commit");
+        writing.join().expect("join").expect("write");
+    }
+
+    /// Tantivy allows one writer per directory, so a second engine on the same
+    /// directory has to wait for it rather than fail with `LockBusy`.
+    #[test]
+    fn a_second_engine_on_one_directory_waits_for_the_writer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let held = first.lock_writer();
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the second engine did not wait");
+        drop(held);
+        writing.join().expect("join").expect("write");
+    }
     use crate::models::{Gender, HumanName};
     use chrono::{NaiveDate, Utc};
     use tempfile::TempDir;

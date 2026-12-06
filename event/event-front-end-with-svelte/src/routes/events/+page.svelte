@@ -17,8 +17,9 @@
 
     let query = $state("");
     let events = $state<Event[]>([]);
-    let total = $state(0);
+    let next = $state<string | null>(null);
     let loading = $state(false);
+    let loadingMore = $state(false);
     let error = $state<string | null>(null);
     let dateFrom = $state("");
     let dateTo = $state("");
@@ -34,6 +35,7 @@
     async function runSearch(q: string) {
         loading = true;
         error = null;
+        next = null;
         try {
             const res = await repo.search({
                 q: q || "*",
@@ -45,13 +47,28 @@
                 event_type: typeFilter || undefined,
             });
             events = res.items;
-            total = res.total;
+            next = res.next;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
             events = [];
-            total = 0;
         } finally {
             loading = false;
+        }
+    }
+
+    // Append the page the last response named.
+    async function loadMore() {
+        if (!next || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const res = await repo.nextPage(next);
+            events = [...events, ...res.items];
+            next = res.next;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -116,10 +133,23 @@
             {loading
                 ? t("events.loading")
                 : translate(
-                      total === 1 ? "events.count.one" : "events.count.other",
-                  ).replace("{n}", String(total))}
+                      events.length === 1 && !next
+                          ? "events.count.one"
+                          : "events.count.other",
+                  ).replace("{n}", `${events.length}${next ? "+" : ""}`)}
         </span>
     </div>
     {#if error}<div class="banner error">{error}</div>{/if}
     <EventGrid {events} onselect={openEvent} />
+    {#if next}
+        <div class="row">
+            <button
+                type="button"
+                onclick={() => void loadMore()}
+                disabled={loadingMore}
+            >
+                {loadingMore ? t("events.loading") : t("list.more")}
+            </button>
+        </div>
+    {/if}
 </section>

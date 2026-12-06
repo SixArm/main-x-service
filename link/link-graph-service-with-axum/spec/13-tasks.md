@@ -41,7 +41,7 @@
   shape (design §4.2) + the `created` / `deleted` / `merged` envelope
   (`src/events.rs`). DB-free tests. (`schema_version` switch deferred
   with the durable bus, T-23.)
-- [x] T-6: Per-topic bus consumers (`mxi.<entity>.events`), idempotent
+- [x] T-6: Per-topic bus consumers (`mxi-<entity>-events`), idempotent
   on `event_id` via `processed_events`; per-topic offset + freshness
   watermark to `consumer_offsets` (§6 FR-1/2/3). *(Done 2026-08-03,
   BUS-2.)* One task per entity topic (`src/consumer.rs`,
@@ -967,5 +967,9 @@ unblocked.
   test-db link/link-graph-service-with-axum` all clean (106 lib tests +
   the extended `concealment.rs` test, plus the rest of the DB-gated
   suite, all passing); no `Cargo.lock` churn.
+- [x] T-29: Dead-letter records that can never apply (repo AUD-G4,
+  2026-12-05; §10.3). `tests/dead_letter.rs` also covers an interrupted
+  apply being redelivered. Run through a live broker
+  2026-12-05: a poison record was kept and later records applied.
 - [ ] T-28: Criterion benchmarks for `neighbors` / `edges` /
   `single-view` (§11.6).

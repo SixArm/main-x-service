@@ -47,6 +47,8 @@ pub mod compliance;
 pub mod consumer;
 pub mod controllers;
 pub mod events;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 pub mod graph;
 pub mod metrics;
 pub mod models;

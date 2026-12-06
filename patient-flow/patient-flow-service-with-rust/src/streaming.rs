@@ -4,7 +4,7 @@
 //! Every mutation emits one envelope. The transport is selected by
 //! `PATIENT_FLOW_EVENT_TRANSPORT` (default `memory`):
 //!
-//! - `memory` — an in-process ring buffer ([`InMemoryPublisher`]),
+//! - `memory` — an in-process ring buffer (`InMemoryPublisher`),
 //!   served by `GET /api/events/recent`. Lost on restart; Phase 1.
 //! - `outbox` — a row in `event_outbox` written **on the caller's
 //!   transaction** ([`crate::models::event_outbox::OutboxInsert`]), so
@@ -17,6 +17,7 @@
 //! `created`/`updated`/`deleted`/`bed_state_changed`/`stay_admitted`/
 //! `stay_transferred`/`stay_discharge_ready`/`stay_discharged`/
 //! `bed_request_created`/`bed_request_allocated`/`bed_request_cancelled`/
+//! `bed_request_reopened`/
 //! `infection_flagged`/`infection_cleared`/`red_green_recorded`.
 
 use std::sync::atomic::{AtomicU64, Ordering};

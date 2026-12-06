@@ -1399,11 +1399,11 @@ pub struct KaplanMeier {
     pub censored: usize,
     /// The median event time, or `None` if the curve never reached it.
     pub median_ms: Option<i64>,
-    /// [`CURVE_DID_NOT_REACH`] when `median_ms` is `None`.
+    /// `CURVE_DID_NOT_REACH` when `median_ms` is `None`.
     pub median_note: Option<&'static str>,
     /// The 90th-percentile event time (10% survival), or `None`.
     pub p90_ms: Option<i64>,
-    /// [`CURVE_DID_NOT_REACH`] when `p90_ms` is `None`.
+    /// `CURVE_DID_NOT_REACH` when `p90_ms` is `None`.
     pub p90_note: Option<&'static str>,
 }
 
@@ -1420,7 +1420,7 @@ fn read_off(steps: &[KmStep], level: f64) -> Option<i64> {
 /// (spec T-14e). An empty sample and an all-censored sample both
 /// produce an empty curve — the former has nothing to say, the latter
 /// never actually observed the event — so both read off `None` with
-/// [`CURVE_DID_NOT_REACH`], never a fabricated median.
+/// `CURVE_DID_NOT_REACH`, never a fabricated median.
 #[must_use]
 pub fn kaplan_meier(observations: &[Observation]) -> KaplanMeier {
     let censored = observations.iter().filter(|o| !o.event).count();

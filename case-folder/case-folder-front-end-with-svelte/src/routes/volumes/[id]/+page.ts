@@ -29,6 +29,7 @@ export async function load({ fetch, params }) {
         return {
             detail,
             candidates,
+            historyTruncated: detail.historyTruncated,
             title: `${detail.volume.title} · Case Tracking`,
         };
     } catch (e) {

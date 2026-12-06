@@ -28,7 +28,7 @@ integrity-mac = { path = "../../integrity/integrity-mac-rust-crate" }
 # an advance against one design family does not transfer.
 sha2 = { version = "0.11" }
 sha3 = { version = "0.12" }
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "versioning", "ratelimit"] }
+axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
 tokio = { version = "1.54", default-features = false, features = [
@@ -45,7 +45,7 @@ regex = { version = "1.13" }
 # new database stack. The schema is the plain SQL under `migrations/`.
 # Timestamps map to `chrono`: with sqlx's `time` feature on as well,
 # sqlx 0.9.0's macros warn on every timestamp column.
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate", "uuid", "chrono", "json"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "uuid", "chrono", "json"] }
 # `serde` for the timestamps the account export and the audit feed
 # serialize.
 chrono = { version = "0.4", features = ["serde"] }
@@ -84,13 +84,24 @@ paseto = ["dep:rusty_paseto", "dep:ed25519-dalek"]
 # deployment that does not federate pulls in no extra HTTP/crypto
 # stack — the same posture `authentication-verifier`'s own `fetch`
 # feature takes for its boot-time key-set fetch.
-oidc = ["dep:openidconnect", "dep:url"]
+oidc = ["dep:openidconnect", "dep:oidc-reqwest", "dep:url"]
 
 [dependencies.openidconnect]
 version = "4"
 optional = true
 default-features = false
 features = ["reqwest"]
+
+# openidconnect's `reqwest` feature brings reqwest 0.12 with no TLS at all, so
+# every `https` identity provider was unreachable. This line turns TLS on for
+# that same crate: rustls on the process-default provider, trusting the
+# system's certificates, as this service's other HTTP client does.
+[dependencies.oidc-reqwest]
+package = "reqwest"
+version = "0.12"
+optional = true
+default-features = false
+features = ["rustls-tls-native-roots-no-provider"]
 
 # reqwest's `rustls-no-provider` builds no crypto backend and panics without a
 # process-default provider; `aws-lc-rs` is the family's one, for the post-quantum hybrid (see `http_client`).
@@ -120,14 +131,27 @@ path = "src/bin/main.rs"
 required-features = []
 
 [dev-dependencies]
-axa-test = "0.11"
+# A throwaway certificate for the local TLS server that records which key
+# exchange group a client negotiates (`src/tls_probe.rs`).
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time"] }
+# `tests/otlp_export.rs`: an in-process OTLP/gRPC collector, so the export
+# wiring is proved against a real gRPC listener with nothing `#[ignore]`d.
+opentelemetry-proto = { version = "0.33", default-features = false, features = [
+  "gen-tonic",
+  "trace",
+  "metrics",
+] }
+tonic = "0.14"
+tokio-stream = { version = "0.1", features = ["net"] }
+axa-test = "0.15"
 # The peer-side verifier library (local path — the monorepo's 0.2 PASETO
 # verifier, not the published 0.1). Used by tests/sign_verify_contract.rs
 # to pin the duplicated-by-convention Claims shape and footer-kid contract:
 # this service signs PASETO v4.public, the verifier crate verifies, the
 # claims round-trip.
 authentication-verifier = { path = "../authentication-verifier-rust-crate", default-features = false, features = ["paseto"] }
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "versioning", "ratelimit"] }
+axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
 serial_test = { version = "4.0.1" }
 rstest = { version = "0.28" }
 insta = { version = "1.49", features = ["redactions", "yaml", "filters"] }

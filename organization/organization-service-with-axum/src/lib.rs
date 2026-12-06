@@ -29,9 +29,9 @@ pub mod auth;
 pub mod bulk;
 /// Request limits per client and a lockout after failed authentication.
 pub mod client_limits;
-/// REST controllers: organization CRUD, matching, audit, and the docs endpoints.
 /// Compliance controls: row-level integrity and keyed MACs.
 pub mod compliance;
+/// REST controllers: organization CRUD, matching, audit, and the docs endpoints.
 pub mod controllers;
 /// The secret that signs page cursors (`CURSOR_KEY`).
 pub mod cursor_key;
@@ -39,6 +39,8 @@ pub mod cursor_key;
 /// HL7 FHIR R5 interop (`Organization` resource) — conversions, wire
 /// types, and search-parameter parsing for the mounted `/fhir` endpoints.
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// Value frequencies for the matcher's match evidence
 /// (`agents/share/match-evidence.md` §7): the counted name-share table.
 pub mod frequencies;
@@ -53,14 +55,18 @@ pub mod metrics;
 pub mod models;
 /// Hand-written OpenAPI 3 document served at `/api-docs/openapi.json`.
 pub mod openapi;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 
 /// Field masking + the GDPR right-of-access export.
 pub mod privacy;
 /// Durable event bus Phase 3: the outbox relay (drain → sink → mark
-/// published) + retention purge. See [`agents/share/event-bus.md`].
+/// published) + retention purge. See `agents/share/event-bus.md`.
 pub mod relay;
 /// Tantivy full-text search: index schema, engine, and query surface.
 pub mod search;
+/// Per-replica search catch-up and lag metrics.
+pub mod search_sync;
 /// In-memory event stream published on every CRUD action.
 pub mod streaming;
 /// CLI tasks (`cargo run -- task <name>`).

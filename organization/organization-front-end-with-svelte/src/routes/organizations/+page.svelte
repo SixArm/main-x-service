@@ -115,8 +115,8 @@
     <p>{t("list.empty")}</p>
 {:else}
     <p class="count">{next ? `${items.length}+` : `${items.length}`}</p>
-    <GridTheme>
-      <FilterTheme>
+    <GridTheme fonts={false}>
+      <FilterTheme fonts={false}>
         <div class="filter-wrap">
           <FilterBar
             fields={filterFields}

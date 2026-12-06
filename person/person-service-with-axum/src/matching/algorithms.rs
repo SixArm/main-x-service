@@ -8,13 +8,13 @@
 //!
 //! | Submodule | Compares | Technique |
 //! |-----------|----------|-----------|
-//! | [`name_matching`](crate::matching::algorithms::name_matching) | names | Jaro-Winkler + Levenshtein + Soundex + nickname table |
-//! | [`dob_matching`](crate::matching::algorithms::dob_matching) | birth dates | exact / typo-tolerant proximity |
-//! | [`gender_matching`](crate::matching::algorithms::gender_matching) | gender | exact, with `Unknown` neutral |
-//! | [`address_matching`](crate::matching::algorithms::address_matching) | addresses | weighted postal/city/state/street |
-//! | [`identifier_matching`](crate::matching::algorithms::identifier_matching) | identifiers | type + system + value exact |
-//! | [`tax_id_matching`](crate::matching::algorithms::tax_id_matching) | tax IDs | normalized exact (deterministic) |
-//! | [`document_matching`](crate::matching::algorithms::document_matching) | ID documents | type + number exact |
+//! | [`name_matching`] | names | Jaro-Winkler + Levenshtein + Soundex + nickname table |
+//! | [`dob_matching`] | birth dates | exact / typo-tolerant proximity |
+//! | [`gender_matching`] | gender | exact, with `Unknown` neutral |
+//! | [`address_matching`] | addresses | weighted postal/city/state/street |
+//! | [`identifier_matching`] | identifiers | type + system + value exact |
+//! | [`tax_id_matching`] | tax IDs | normalized exact (deterministic) |
+//! | [`document_matching`] | ID documents | type + number exact |
 //!
 //! All functions here are pure (no I/O), which makes them cheap to unit
 //! test and safe to call from hot matching loops.

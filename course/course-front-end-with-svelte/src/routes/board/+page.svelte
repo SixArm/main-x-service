@@ -80,7 +80,7 @@
     <p class="error" role="alert">{error}</p>
 {:else}
     <div class="board-wrap" data-testid="course-board">
-        <Willow>
+        <Willow fonts={false}>
             <Kanban
                 {cards}
                 {columns}

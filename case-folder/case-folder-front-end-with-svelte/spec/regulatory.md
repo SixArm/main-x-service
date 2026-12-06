@@ -28,8 +28,8 @@ Before deploying anywhere reachable from patient data:
       from `+layout.ts`).
 - [ ] SSO via NHS CIS2 or Azure AD; pass auth headers through the `api.*`
       client.
-- [ ] CSP that disallows inline scripts and restricts font sources
-      (SVAR Grid's `cdn.svar.dev` font preconnect needs IG review).
+- [x] CSP that disallows inline scripts and restricts font sources
+      (the SVAR Grid's fonts are served by the app).
 - [ ] Per-user attribution on `movedBy` from the auth context, not a
       free-text input.
 - [ ] Audit log retention / chained signatures handled by the API side.

@@ -35,7 +35,7 @@
 //!   transaction as the edge under the durable transport.
 //! - **The bulk reconciliation pull is a privileged read.** It surfaces
 //!   every journey edge at once, which is a different disclosure from
-//!   reading one; it is gated as [`Action::Destructive`], which the
+//!   reading one; it is gated as `Action::Destructive`, which the
 //!   built-in default policy grants only to a machine peer (`svc=true`)
 //!   or an admin.
 //!

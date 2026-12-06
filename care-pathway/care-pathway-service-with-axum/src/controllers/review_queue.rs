@@ -10,7 +10,7 @@
 //! own during its own BLK-5) exposes these endpoints; this closes the
 //! same gap for care-pathway. Two writers feed the queue: the bulk-import
 //! pipeline (`crate::bulk::pipeline::create_and_queue_for_review`,
-//! `provenance = "import"`) and, since CP-T1, [`deduplicate`]'s own
+//! `provenance = "import"`) and, since CP-T1, `deduplicate`'s own
 //! pairwise batch scan (`provenance = "operator"`) — the same
 //! stored-pair-upsert primitive either way, so a re-scan refreshes scores
 //! without disturbing a pair a human already decided.
@@ -18,7 +18,7 @@
 //! Every stored pair carries the matcher's match **evidence**
 //! (`agents/share/match-evidence.md`), and the batch scan marks a pair
 //! `automerged` only when its score clears the auto-merge threshold
-//! **and** its evidence is `Proven` ([`initial_status`]). A `Consistent`
+//! **and** its evidence is `Proven` (`initial_status`). A `Consistent`
 //! or `Contradicted` pair is queued `pending` whatever its score. Nothing
 //! here performs a merge: `automerged` is a disposition, as in the
 //! sibling registries, and the merge itself stays `POST /merge`.
@@ -33,7 +33,7 @@ use care_pathway_matcher::{Evidence, MatchConfig, MatchStrength, MatchingEngine}
 use serde::{Deserialize, Serialize};
 
 use crate::auth::MaybeAuthUser;
-use crate::controllers::care_pathways::CHECK_DUPLICATES_SCAN_CAP;
+use crate::controllers::care_pathways::{CHECK_DUPLICATES_SCAN_CAP, candidate_pids};
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::care_pathways::Model as PathwayModel;
 
@@ -140,6 +140,13 @@ struct BatchDeduplicationRequest {
     /// `automerged`. Default [`DEFAULT_AUTO_MERGE_THRESHOLD`].
     #[serde(default = "default_auto_merge_threshold")]
     auto_merge_threshold: f64,
+    /// Most records scanned as probes by this request, 1 to
+    /// [`CHECK_DUPLICATES_SCAN_CAP`] (the default).
+    #[serde(default)]
+    limit: Option<u64>,
+    /// Continue after this record: the previous response's `next_after`.
+    #[serde(default)]
+    after: Option<uuid::Uuid>,
 }
 
 /// Default auto-merge score threshold, the family's (person/worker).
@@ -155,6 +162,8 @@ impl Default for BatchDeduplicationRequest {
         Self {
             threshold: None,
             auto_merge_threshold: DEFAULT_AUTO_MERGE_THRESHOLD,
+            limit: None,
+            after: None,
         }
     }
 }
@@ -176,6 +185,15 @@ fn initial_status(score: f64, evidence: &Evidence, auto_merge_threshold: f64) ->
 struct BatchDeduplicationResponse {
     /// Number of care pathways scanned.
     pathways_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_after: Option<uuid::Uuid>,
     /// Number of duplicate pairs found (stored rows reported).
     duplicates_found: usize,
     /// Stored pairs currently `automerged` (score over the auto-merge
@@ -187,13 +205,34 @@ struct BatchDeduplicationResponse {
     review_items: Vec<ReviewQueueItem>,
 }
 
-/// Batch-scan every active care pathway for likely duplicates.
+/// A `422` saying `why`.
+fn unprocessable(why: &str) -> Error {
+    Error::CustomError(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorDetail::new("unprocessable_entity", why),
+    )
+}
+
+/// A `503`: duplicates cannot be looked for without the search index.
+fn search_unavailable() -> Error {
+    Error::CustomError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorDetail::new(
+            "search_unavailable",
+            "the search index is unavailable, so duplicates cannot be checked",
+        ),
+    )
+}
+
+/// Batch-scan stored care pathways for likely duplicates.
 ///
 /// `POST /api/care-pathways/deduplicate` (a destructive-classed POST
 /// under ABAC, like merge and import —
-/// `crate::auth::DESTRUCTIVE_POST_SUFFIXES`). Loads up to
-/// [`CHECK_DUPLICATES_SCAN_CAP`] active rows, scores each unordered pair
-/// once (upper triangle), and **persists** hits in the stored
+/// `crate::auth::DESTRUCTIVE_POST_SUFFIXES`). Takes up to `limit` active
+/// rows, newest first, from `after`. Every pair among them is scored, and
+/// when the registry holds more, each is also scored against its blocked
+/// candidates elsewhere (as `check-duplicates`), so every record is reached
+/// over successive calls (AUD-M22). Hits are **persisted** in the stored
 /// `review_queue` (normalized-pair upsert: re-scans refresh scores,
 /// decided rows keep their decision, ids stay stable). The response
 /// reports the STORED rows. Does not merge anything — confirming a pair
@@ -202,60 +241,106 @@ struct BatchDeduplicationResponse {
 ///
 /// # Errors
 ///
-/// Propagates DB query, payload-parse, and review-queue-write errors.
+/// `422` for a bad `limit` or `after`; `503` when records lie outside the
+/// page and the search index is unavailable; DB, payload-parse and
+/// review-queue-write errors.
+#[allow(clippy::too_many_lines)] // linear scan + persist + report walk
 async fn deduplicate(
     State(ctx): State<AppContext>,
     Json(req): Json<BatchDeduplicationRequest>,
 ) -> Result<Response> {
-    let engine = MatchingEngine::new(MatchConfig::default());
-    let rows = PathwayModel::list(&ctx.db, CHECK_DUPLICATES_SCAN_CAP).await?;
-    if rows.len() as u64 == CHECK_DUPLICATES_SCAN_CAP {
-        tracing::warn!(
-            cap = CHECK_DUPLICATES_SCAN_CAP,
-            "deduplicate scan hit the row cap; pairs beyond the cap are \
-             silently missed. Batch dedup is inherently a bulk scan; run \
-             it more often, or narrow the corpus."
-        );
+    let limit = req.limit.unwrap_or(CHECK_DUPLICATES_SCAN_CAP);
+    if limit == 0 || limit > CHECK_DUPLICATES_SCAN_CAP {
+        return Err(unprocessable(&format!(
+            "limit must be from 1 to {CHECK_DUPLICATES_SCAN_CAP}"
+        )));
     }
-    let pathways: Vec<(uuid::Uuid, care_pathway_matcher::CarePathway)> = rows
+    let before = match req.after {
+        None => None,
+        Some(pid) => Some(
+            PathwayModel::id_of(&ctx.db, pid)
+                .await?
+                .ok_or_else(|| unprocessable("after names no care pathway"))?,
+        ),
+    };
+    let engine = MatchingEngine::new(MatchConfig::default());
+    // One more than the scan takes, to tell whether any are left.
+    let mut rows = PathwayModel::list_before(&ctx.db, before, limit + 1).await?;
+    let more = rows.len() as u64 > limit;
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_after = if more {
+        rows.last().map(|row| row.pid)
+    } else {
+        None
+    };
+    let all_records_scanned = before.is_none() && !more;
+    let mut pathways: Vec<(uuid::Uuid, care_pathway_matcher::CarePathway)> = rows
         .iter()
         .map(|row| Ok((row.pid, row.to_pathway()?)))
         .collect::<Result<_>>()?;
-
-    // Value frequencies counted over the rows this scan loaded
-    // (match-evidence.md §7); below MIN_FREQUENCY_POPULATION, none.
-    let frequencies =
-        crate::frequencies::from_pathways(pathways.iter().map(|(_, pathway)| pathway));
-
-    let mut new_items = Vec::new();
-    // Upper-triangular pair iteration: j starts at i+1 so each unordered
-    // pair is scored once and no record is compared with itself.
-    for i in 0..pathways.len() {
-        for j in (i + 1)..pathways.len() {
-            let r = engine.match_care_pathways_with_frequencies(
-                &pathways[i].1,
-                &pathways[j].1,
-                &frequencies,
+    let scanned = pathways.len();
+    // With records outside this page, find each probe's likely duplicates
+    // among them through the search index.
+    let mut outside: Vec<(usize, uuid::Uuid)> = Vec::new();
+    if !all_records_scanned {
+        let index = crate::search::engine().ok_or_else(search_unavailable)?;
+        let page: std::collections::HashSet<uuid::Uuid> =
+            pathways.iter().map(|(pid, _)| *pid).collect();
+        for (i, (_, pathway)) in pathways.iter().enumerate() {
+            let pids = candidate_pids(&ctx.db, index, pathway)
+                .await
+                .map_err(|_| search_unavailable())?;
+            outside.extend(
+                pids.into_iter()
+                    .filter(|pid| !page.contains(pid))
+                    .map(|pid| (i, pid)),
             );
-            let is_dup = req.threshold.map_or(r.is_match, |t| r.score >= t);
-            if is_dup {
-                new_items.push(crate::models::review_queue::NewReviewItem {
-                    record_id_a: pathways[i].0,
-                    record_id_b: pathways[j].0,
-                    match_score: r.score,
-                    match_quality: format!("{:?}", r.confidence).to_lowercase(),
-                    detection_method: "batch_deduplication".to_string(),
-                    score_breakdown: serde_json::to_value(&r.breakdown).ok(),
-                    status: review_status_token(initial_status(
-                        r.score,
-                        &r.evidence,
-                        req.auto_merge_threshold,
-                    ))
-                    .to_string(),
-                    provenance: "operator".to_string(),
-                    evidence: serde_json::to_value(&r.evidence).ok(),
-                });
-            }
+            tokio::task::yield_now().await;
+        }
+    }
+    let wanted: Vec<uuid::Uuid> = outside
+        .iter()
+        .map(|(_, pid)| *pid)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut at = std::collections::HashMap::new();
+    for chunk in wanted.chunks(1_000) {
+        for row in PathwayModel::find_by_pids(&ctx.db, chunk).await? {
+            at.insert(row.pid, pathways.len());
+            pathways.push((row.pid, row.to_pathway()?));
+        }
+    }
+    // Value frequencies counted over the records this scan loaded
+    // (match-evidence.md §7); below the population floor, none.
+    let freqs = crate::frequencies::from_pathways(pathways.iter().map(|(_, p)| p));
+    // Upper-triangular over the page, so each unordered pair is scored once
+    // and no record is compared with itself; then the pairs reaching out.
+    let within = (0..scanned).flat_map(|i| (i + 1..scanned).map(move |j| (i, j)));
+    let reaching = outside
+        .iter()
+        .filter_map(|(i, pid)| at.get(pid).map(|j| (*i, *j)));
+    let mut new_items = Vec::new();
+    for (i, j) in within.chain(reaching) {
+        let r = engine.match_care_pathways_with_frequencies(&pathways[i].1, &pathways[j].1, &freqs);
+        let is_dup = req.threshold.map_or(r.is_match, |t| r.score >= t);
+        if is_dup {
+            new_items.push(crate::models::review_queue::NewReviewItem {
+                record_id_a: pathways[i].0,
+                record_id_b: pathways[j].0,
+                match_score: r.score,
+                match_quality: format!("{:?}", r.confidence).to_lowercase(),
+                detection_method: "batch_deduplication".to_string(),
+                score_breakdown: serde_json::to_value(&r.breakdown).ok(),
+                status: review_status_token(initial_status(
+                    r.score,
+                    &r.evidence,
+                    req.auto_merge_threshold,
+                ))
+                .to_string(),
+                provenance: "operator".to_string(),
+                evidence: serde_json::to_value(&r.evidence).ok(),
+            });
         }
     }
     let stored = crate::models::review_queue::upsert(&ctx.db, &new_items).await?;
@@ -269,7 +354,11 @@ async fn deduplicate(
         .filter(|i| i.status == ReviewStatus::AutoMerged)
         .count();
     format::json(BatchDeduplicationResponse {
-        pathways_scanned: pathways.len(),
+        pathways_scanned: scanned,
+        all_records_scanned,
+        // Every pair is scored only when one page held every record.
+        all_pairs_compared: all_records_scanned,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         queued_for_review,

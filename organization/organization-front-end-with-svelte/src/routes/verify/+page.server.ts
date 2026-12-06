@@ -11,6 +11,9 @@ import { redirect } from "@sveltejs/kit";
 import {
   SESSION_COOKIE,
   SESSION_COOKIE_OPTIONS,
+  CSRF_COOKIE,
+  CSRF_COOKIE_OPTIONS,
+  csrfFromResponse,
   sessionIdFromResponse,
 } from "#lib/server/session.js";
 import { verifyMagicLink } from "#lib/server/auth.js";
@@ -50,5 +53,10 @@ export const load: PageServerLoad = async ({ url, fetch, cookies }) => {
     return { error: "noSession" as const, title: TITLE };
   }
   cookies.set(SESSION_COOKIE, sid, SESSION_COOKIE_OPTIONS);
+  // The token exchange requires the session's CSRF token.
+  const csrf = csrfFromResponse(upstream);
+  if (csrf) {
+    cookies.set(CSRF_COOKIE, csrf, CSRF_COOKIE_OPTIONS);
+  }
   redirect(303, "/");
 };

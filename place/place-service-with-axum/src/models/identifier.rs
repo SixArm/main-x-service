@@ -3,7 +3,7 @@
 //! A place can carry many identifiers from different namespaces — a GS1
 //! Global Location Number, a US Census FIPS code, a USGS GNIS feature ID, an
 //! OpenStreetMap ID, or any custom scheme. Each is a
-//! ([`IdentifierType`], value) pair. In matching, an exact type+value match
+//! ([`IdentifierType`](crate::models::identifier::IdentifierType), value) pair. In matching, an exact type+value match
 //! is a strong signal, and a GLN match in particular is treated as
 //! deterministic (short-circuits the score to 1.0).
 //!

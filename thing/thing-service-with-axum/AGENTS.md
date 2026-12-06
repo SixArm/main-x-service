@@ -53,10 +53,10 @@ from case-service's BUS-1 reference) is the real-broker `EventSink`,
 compiled only under this crate's own `fluvio` Cargo feature (off by
 default — `cargo build`/`test`/`clippy` behave identically without
 it). Set `THING_FLUVIO_ENDPOINT` (broker SC address) and optionally
-`THING_EVENT_TOPIC` (default `mxi.thing.events`) to select it; an
+`THING_EVENT_TOPIC` (default `mxi-thing-events`) to select it; an
 endpoint configured without the `fluvio` feature refuses to start the
 relay (logged at `error`) rather than silently falling back to
-`LoggingSink`. `compose.fluvio.yaml` + `Dockerfile.fluvio-cli`
+`LoggingSink`. `compose.fluvio.yaml` + `ci/fluvio/`
 provision a local broker for opt-in manual testing — see the run
 command documented in `tests/fluvio_relay.rs`, not part of any
 automated CI stage.

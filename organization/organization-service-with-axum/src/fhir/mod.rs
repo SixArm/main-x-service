@@ -4,14 +4,14 @@
 //! ([`agents/share/fhir.md`](../../../../agents/share/fhir.md)) — copied by
 //! the other controller-style entity services. It provides the bidirectional
 //! mapping between the stored `organization_matcher::Organization` DTO and
-//! the wire-level [`resources::FhirOrganization`]: [`to_fhir_organization`]
-//! for outbound responses and [`from_fhir_organization`] for inbound
-//! requests. Resource shapes live in [`resources`], search-parameter
+//! the wire-level `resources::FhirOrganization`: [`to_fhir_organization`](crate::fhir::to_fhir_organization)
+//! for outbound responses and [`from_fhir_organization`](crate::fhir::from_fhir_organization) for inbound
+//! requests. Resource shapes live in [`resources`](crate::fhir::resources), search-parameter
 //! parsing in [`search`], and the mounted Axum endpoints in
 //! [`crate::controllers::fhir`].
 //!
 //! Conversions are **lossy where the DTO has no FHIR home** — documented
-//! inline and gathered in [`from_fhir_organization`]'s doc — never silent.
+//! inline and gathered in [`from_fhir_organization`](crate::fhir::from_fhir_organization)'s doc — never silent.
 
 /// FHIR resource + envelope wire types (`Organization`, `OperationOutcome`,
 /// `Bundle`).

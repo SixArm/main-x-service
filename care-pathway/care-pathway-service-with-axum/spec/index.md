@@ -116,7 +116,8 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    carries `evidence` (§6.21).
 8. `POST /api/care-pathways/merge` — fold a duplicate into a survivor
    (union fields, former-title alias, soft-delete the duplicate,
-   `merge_records` history, `Merged` event); `422` equal pids, `404`
+   `merge_records` history, `Merged` event carrying `merged_from`, the
+   duplicate's pid); `422` equal pids, `404`
    unknown. `GET /api/care-pathways/merges/recent` — merge history.
 9. `GET /api/care-pathways/audit/recent` + `/{pid}/audit` — audit-log
    query; `GET /api/care-pathways/events/recent` — in-memory event
@@ -771,10 +772,76 @@ project portfolio:
   100% is what a queueing system looks like just before it stops coping,
   which in a clinical setting is a safety observation.
 
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` records (1 to 1,000, default 1,000) as scan
+probes, newest first, and compares every pair of them. When the registry
+holds more, each probe MUST also be compared with its blocked candidates
+anywhere in the registry (as `check-duplicates`), and the response MUST
+carry `next_after` while records are left, which `after` continues from
+(AUD-M22). Calling until `next_after` is absent takes every
+record active throughout as a probe. A `limit` out of range or an unknown
+`after` is a `422`. A scan that needs the search index when it is unavailable
+is a `503`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).
+
 ## 7. Non-functional requirements
 
 controller-style; Postgres persistence; deterministic matching via the
 embedded library; soft-delete with audit-friendly timestamps.
+
+### Search catch-up (`tasks.md` AUD-G9)
+
+The index write runs on a blocking thread (`spawn_blocking`), never on the
+async runtime, so a slow write cannot hold up a request waiting for a
+database connection.
+A request's own index write (create, update, delete, merge, erasure) does
+the same, and the response waits for it (AUD-M21).
+
+Each replica keeps its own index. A write the replica missed, or one made by
+another replica or in SQL, MUST reach it without a rebuild, normally within
+5 seconds: undeleted care pathways are indexed again and deleted ones removed.
+A change that commits late MUST still be read, and a failed index write MUST
+NOT move the replica's cursor past it. A payload that cannot be read is
+removed from the index, logged and counted, and MUST NOT hold the cursor back.
+
+A trigger records in `care_pathway_search_changes` the writing transaction's
+id and time on every `care_pathways` write. The time is kept there because no
+statement advances `care_pathways.updated_at`. `search_sync::spawn` reads
+changes in `(change_xid, pid)` order and saves its cursor in
+`.search_sync_watermark.json` inside `CARE_PATHWAY_SEARCH_INDEX_PATH`, never
+past the oldest transaction running when the pass began. A cursor ahead of the
+database (a restore or a new cluster) is discarded, and ids carried over by a
+logical restore are re-stamped. A replica with no cursor reads every
+care pathway. `GET /metrics.prom` reports
+`care_pathway_search_index_lag_seconds`,
+`care_pathway_search_index_pending_records`,
+`care_pathway_search_index_failures_total` and
+`care_pathway_search_sync_batches_total`.
+
+`CARE_PATHWAY_SEARCH_SYNC_INTERVAL_MS` (default `1000`; `0` turns catch-up
+off) and `CARE_PATHWAY_SEARCH_SYNC_BATCH_SIZE` (default `200`, at least 1) set
+the pace. An invalid value stops the boot. Erasure reaches other replicas the
+same way, since it writes the row.
+
+### Request metrics
+
+Every answer MUST be counted in `http_requests_total` on
+`GET /metrics.prom`, labelled `method`, `path`, `status`, where `path` is the matched route
+template, or `unmatched`: never a raw path. Refusals, rate limits,
+timeouts and caught panics count too.
+
+### Outbox metrics
+
+`GET /metrics.prom` MUST report the event outbox, whether or not a relay
+runs: `care_pathway_outbox_pending` (unpublished rows, counted up to 100000),
+`care_pathway_outbox_oldest_pending_age_seconds`, `care_pathway_outbox_sample_ok` (0 when
+the backlog could not be read within two seconds) and
+`care_pathway_outbox_send_failures_total` (failed sends by this process's relay).
+A failed read MUST NOT fail the scrape.
 
 ## 8. Architecture
 
@@ -1638,13 +1705,13 @@ the evidence bundle.
   Cargo feature, off by default, so a default build's dependency tree
   and behaviour are unchanged. `spawn()` selects it over `LoggingSink`
   when `CARE_PATHWAY_FLUVIO_ENDPOINT` is set (default topic
-  `mxi.care_pathway.events`, overridable via `CARE_PATHWAY_EVENT_TOPIC`);
+  `mxi-care-pathway-events`, overridable via `CARE_PATHWAY_EVENT_TOPIC`);
   an endpoint configured **without** the `fluvio` feature compiled in is
   a clean refusal to start the relay (logged at `error`), never a
   silent `LoggingSink` fallback that would mark outbox rows published
   without ever reaching a real broker. The initial broker connection
   retries indefinitely rather than falling back. `compose.fluvio.yaml`
-  + `Dockerfile.fluvio-cli` provision a local broker for opt-in manual
+  + `ci/fluvio/` provision a local broker for opt-in manual
   runs (not part of any automated CI stage); `tests/fluvio_relay.rs` is
   a `fluvio`-feature-gated, `#[ignore]`d live round-trip test, verified
   today only by compiling under `--features fluvio` (no broker is stood
@@ -2302,3 +2369,10 @@ terminology-server code-existence checks.
 ## 18. Change control
 
 Update this spec with any behavioural change; bump `CHANGELOG.md`.
+
+### Duplicate candidates among namesakes
+
+Duplicate detection scores up to 200 search candidates. When there are 200 it
+MUST also score every care pathway not deleted with exactly the probe's name,
+ignoring case, up to 1,000, with a warning at that limit. A duplicate check
+returns at most 200 results.

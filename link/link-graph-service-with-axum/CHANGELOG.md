@@ -14,6 +14,49 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Changed (breaking) — a remote Fluvio broker needs TLS (BUS-4)
+
+- Fluvio connections can now use mutual TLS: `LINK_GRAPH_FLUVIO_TLS_DOMAIN`,
+  `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE`. A broker that is not
+  on loopback and has none is refused, and the consumer does not start,
+  unless `LINK_GRAPH_FLUVIO_ALLOW_INSECURE=true`. Before this, events always
+  crossed the network in clear.
+
+### Fixed — a link read after a merge named the retired record (AUD-M25)
+
+- Merges are kept in `merge_redirects` (new migration) and applied to every
+  edge stored later. `edges::Model::apply_linked` returns
+  `Option<Model>`: `None` for an edge that would link a record to itself.
+  Merges consumed before this migration are not recorded; replay the
+  topics to record them.
+
+### Added — producer contract tests (AUD-G11)
+
+- `tests/producer_contract.rs` decodes events under
+  `tests/fixtures/producers/`, which the person, worker, case,
+  care-pathway and organization services check against their own
+  serializers. They found case and care-pathway publishing `merged` events
+  this service refused.
+
+### Fixed — topic names (AUD-G13)
+
+- Consumes `mxi-<entity>-events`; Fluvio refuses the dots used before, so the
+  consumer had never been able to read a topic with its default names.
+
+### Fixed — bus records that cannot apply are kept (AUD-G4)
+
+- A malformed record was counted, acknowledged and lost. It is now stored in
+  the new `dead_letters` table first (migration `2026120500000001`).
+- A record the database always refuses was retried forever, stalling its
+  topic. It is now dead-lettered too.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

@@ -100,7 +100,7 @@ dependency tree and behaviour are unchanged. Both the relay loop
 endpoint configured **without** the `fluvio` feature refuses to start
 the relay (logged at `error`) rather than silently marking rows
 published without reaching a real broker. `compose.fluvio.yaml` +
-`Dockerfile.fluvio-cli` provision a local Fluvio broker for opt-in
+`ci/fluvio/` provision a local Fluvio broker for opt-in
 manual runs — not part of any automated CI stage; run the crate's
 default `cargo test --lib` / `--features fluvio` variants and the
 DB-gated suite as usual, and see `tests/fluvio_relay.rs` for the

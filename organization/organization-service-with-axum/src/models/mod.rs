@@ -7,7 +7,7 @@
 //! checked at compile time against the committed `.sqlx/` data, so a
 //! reviewer reads the whole of the service's SQL in this directory. The
 //! schema itself is the plain SQL under `migrations/`, run by
-//! [`MIGRATOR`].
+//! [`MIGRATOR`](crate::models::MIGRATOR).
 //!
 //! A helper that writes takes an [`axa::postgres_sqlx::Db`], so the caller passes
 //! either the pool or its own open transaction (`&mut *txn`). That is how
@@ -33,6 +33,8 @@ pub mod organizations;
 /// first-writer-wins decide), mirroring the person/worker/place/thing
 /// registries.
 pub mod review_queue;
+/// Reads over `organization_search_changes`, for search catch-up (AUD-G9).
+pub mod search_changes;
 
 /// The schema migrations: the plain SQL files under `migrations/`, one
 /// `<version>_<name>.up.sql` / `.down.sql` pair each, embedded at build
@@ -100,7 +102,8 @@ impl From<ModelError> for axa::Error {
 ///
 /// `DELETE`, not `TRUNCATE`, and identities are not restarted.
 /// Children-before-parent
-/// order is kept by convention, though no table has a foreign key:
+/// order is kept by convention (the one foreign key, from
+/// `organization_search_changes`, cascades):
 /// outbox, merge and audit rows and bulk jobs, then the organizations they
 /// reference. The review queue is left alone, as it always was.
 ///

@@ -70,7 +70,7 @@ lives behind this crate's own `fluvio` Cargo feature, off by default, so
 a plain `cargo build`/`cargo test --lib` is unchanged. `PLACE_FLUVIO_ENDPOINT`
 selects it; an endpoint configured **without** the feature refuses to
 start the relay (logged) rather than silently falling back. Exercise it
-locally with `compose.fluvio.yaml` + `Dockerfile.fluvio-cli` (opt-in,
+locally with `compose.fluvio.yaml` + `ci/fluvio/` (opt-in,
 not part of any CI stage) and `cargo test --features fluvio --test
 fluvio_relay -- --ignored` — see that file's module docs for the exact
 commands.

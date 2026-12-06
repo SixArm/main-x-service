@@ -185,9 +185,9 @@ behaviour, and an endpoint configured without the feature refuses to
 start the relay (logged `error`) rather than silently falling back.
 Landed case (BUS-1, 2026-08-02) then the other nine (BUS-3, 2026-08-03),
 each with an opt-in `compose.fluvio.yaml` local broker and a
-feature-gated, `#[ignore]`d live-broker round-trip test verified only
-by compiling under the feature — no automated run in this repo stands
-up a broker. Only case's producer side is wired to a real deployment
+feature-gated, `#[ignore]`d live-broker round-trip test, run by hand
+(all passed 2026-12-05) — no automated run in this repo stands up a
+broker. Only case's producer side is wired to a real deployment
 target today; the link-graph aggregator (BUS-2) already consumes all
 ten topics, so the other nine sinks are live but currently idle until
 a deployment actually points `<ENTITY>_FLUVIO_ENDPOINT` at a broker.

@@ -5,11 +5,11 @@
 //! sector's "treat Welsh no less favourably than English" expectation),
 //! so the magic-link email ships in **English (`en`)** and **Welsh
 //! (`cy`)**. See [`agents/share/locales.md`] for the family-wide locale
-//! list; more locales are added by extending [`magic_link_email`].
+//! list; more locales are added by extending [`magic_link_email`](crate::i18n::magic_link_email).
 //!
 //! The catalog is a pure function over a locale string and is therefore
 //! testable without a database or a running app. Locale selection
-//! ([`select_locale`]) normalises the caller's optional request-body
+//! ([`select_locale`](crate::i18n::select_locale)) normalises the caller's optional request-body
 //! `locale` field to a supported tag, falling back to `en` for anything
 //! unknown. (There is no `Accept-Language` header parsing today; the
 //! request-body field is the only wired input — see service spec §6.)

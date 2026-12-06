@@ -2,12 +2,12 @@
 //!
 //! Each handler bridges the FHIR wire format and the internal model: it
 //! converts with [`to_fhir_worker`] / [`from_fhir_worker`], reuses the same
-//! repository and search engine as the REST API via the shared [`AppState`],
+//! repository and search engine as the REST API via the shared [`AppState`](crate::api::rest::state::AppState),
 //! and reports errors as a FHIR [`FhirOperationOutcome`] (rather than the REST
 //! RFC 9457 problem, [`crate::api::ApiProblem`]) so responses stay FHIR-conformant.
 //! Every response carries `application/fhir+json`; search returns a FHIR
 //! `Bundle` of type `searchset`, and `GET /fhir/metadata` returns the
-//! `CapabilityStatement`. No doctests — these require a live [`AppState`].
+//! `CapabilityStatement`. No doctests — these require a live [`AppState`](crate::api::rest::state::AppState).
 
 use axa::client::ClientAddr;
 use axum::{
@@ -204,7 +204,13 @@ pub async fn create_fhir_worker(
                 .await
             {
                 Ok(created_worker) => {
-                    if let Err(e) = state.search_engine.index_worker(&created_worker) {
+                    if let Err(e) =
+                        crate::search::index_off_runtime(&state.search_engine, &created_worker)
+                            .await
+                    {
+                        crate::metrics::METRICS
+                            .worker_search_index_failures_total
+                            .inc();
                         tracing::warn!("Failed to index worker in search engine: {}", e);
                     }
                     let pid = created_worker.id.to_string();
@@ -269,7 +275,7 @@ async fn authorize_stored_write(
 }
 
 /// `PUT /fhir/Practitioner/{id}` — parses the body, takes the record-level
-/// decision on the stored worker ([`authorize_stored_write`]: `404` if
+/// decision on the stored worker (`authorize_stored_write`: `404` if
 /// unknown, `403` if refused), forces the body's id to the path id, updates,
 /// re-indexes, and returns the updated resource (`200`).
 pub async fn update_fhir_worker(
@@ -304,7 +310,13 @@ pub async fn update_fhir_worker(
                 .await
             {
                 Ok(updated_worker) => {
-                    if let Err(e) = state.search_engine.index_worker(&updated_worker) {
+                    if let Err(e) =
+                        crate::search::index_off_runtime(&state.search_engine, &updated_worker)
+                            .await
+                    {
+                        crate::metrics::METRICS
+                            .worker_search_index_failures_total
+                            .inc();
                         tracing::warn!("Failed to update worker in search engine: {}", e);
                     }
                     fhir_json(StatusCode::OK, &to_fhir_worker(&updated_worker))
@@ -321,7 +333,7 @@ pub async fn update_fhir_worker(
 }
 
 /// `DELETE /fhir/Practitioner/{id}` — takes the record-level decision on the
-/// stored worker ([`authorize_stored_write`]: `404` if unknown, `403` if
+/// stored worker (`authorize_stored_write`: `404` if unknown, `403` if
 /// refused), then soft-deletes it, returning `204` (empty body).
 pub async fn delete_fhir_worker(
     State(state): State<AppState>,
@@ -353,7 +365,7 @@ pub async fn delete_fhir_worker(
 /// With `WORKER_REQUIRE_AUTH` on, each hit takes the record-level read
 /// decision ([`read_visibility`]): a worker the caller may not read is left
 /// out, and `total` counts only what is shown. A masked worker is kept only
-/// if the query still matches its masked form ([`masked_still_matches`]),
+/// if the query still matches its masked form (`masked_still_matches`),
 /// so a search on a masked value, such as a social security number, cannot
 /// confirm it.
 pub async fn search_fhir_workers(

@@ -111,6 +111,14 @@ store the JSON anywhere the service's database credentials cannot reach.
 
 ## Symptoms → checks → actions
 
+**"`<e>_siem_rejected_records_total` is above zero."**
+The SIEM collector accepted a batch and refused some of its records (person,
+worker, authentication). They are not sent again. Read the collector's log for
+why, and `SELECT * FROM siem_export_rejections` for each batch's first and last
+`seq` (`id` for authentication) and how many it refused. OTLP does not say
+which records, so after fixing the cause, re-ingest that whole range from the
+audit table by the collector's own means and expect duplicates of the rest.
+
 **"Verification reports a content break."**
 Check *which* digests disagree — the report names them. All of them means
 the content changed. Exactly one means that digest column was edited, or

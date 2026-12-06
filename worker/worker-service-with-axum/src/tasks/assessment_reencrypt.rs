@@ -4,23 +4,34 @@
 //! ```text
 //! # dry-run report (default; modifies nothing)
 //! cargo run -- task assessment_reencrypt
-//! cargo run -- task assessment_reencrypt op:report limit:5000
+//! cargo run -- task assessment_reencrypt op:report
 //!
 //! # apply encryption / key rotation and refresh record integrity digests
-//! cargo run -- task assessment_reencrypt op:apply limit:5000
+//! cargo run -- task assessment_reencrypt op:apply batch:500
 //! ```
+//!
+//! Every row is examined, withdrawn ones included, in batches of `batch:`.
+//! The report's `remaining` counts, by key id, the rows still not wholly on
+//! the active key, and the task exits non-zero while any remain, so **do not
+//! destroy a key until it exits zero** (`tasks.md` AUD-C7). Every instance
+//! must already be writing with the active key, or it adds rows on the old one
+//! behind the pass.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use axa::prelude::*;
 use serde::Serialize;
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::compliance::data_encryption::{
     self, CipherKeySet, is_encrypted_notes, is_encrypted_results, notes_key_id, results_key_id,
 };
-use crate::db::assessments::{self, reencrypt_row, to_domain_with_keys};
+use crate::db::assessments::{reencrypt_row, rows_after, to_domain_with_keys};
 use crate::db::models::worker_assessments as row;
 
-/// Default maximum rows examined per invocation.
-pub const DEFAULT_LIMIT: u64 = 10_000;
+/// Default rows read per batch.
+pub const DEFAULT_BATCH: u64 = 500;
 
 /// Classification of one stored `worker_assessments` row relative to the
 /// loaded [`CipherKeySet`].
@@ -82,13 +93,116 @@ pub struct ReencryptReport {
     pub reencrypted: usize,
     /// Rows that failed decryption or validation (refused).
     pub unreadable: usize,
+    /// Rows not wholly on the active key when the run ended, by the key id
+    /// they still need (`plaintext` for unencrypted fields). A row on two
+    /// such keys counts under both.
+    pub remaining: BTreeMap<String, usize>,
 }
 
-/// Parse `(apply, limit)` from CLI `op:` / `limit:` arguments.
+impl ReencryptReport {
+    /// Whether every row is readable and on the active key.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.remaining.is_empty() && self.unreadable == 0
+    }
+}
+
+/// Count `stored` under each key id, other than the active one, that its
+/// protected fields are on.
+fn tally(stored: &row::Model, keys: &CipherKeySet, remaining: &mut BTreeMap<String, usize>) {
+    let mut needed = BTreeSet::new();
+    let mut note = |encrypted: bool, id: Option<&str>| {
+        if !encrypted {
+            needed.insert("plaintext".to_string());
+        } else if id != keys.active_key_id() {
+            needed.insert(id.unwrap_or("unknown").to_string());
+        }
+    };
+    note(
+        is_encrypted_results(&stored.results),
+        results_key_id(&stored.results),
+    );
+    if stored.notes.is_some() {
+        note(
+            is_encrypted_notes(stored.notes.as_deref()),
+            notes_key_id(stored.notes.as_deref()),
+        );
+    }
+    for id in needed {
+        *remaining.entry(id).or_default() += 1;
+    }
+}
+
+/// Examine every row and, when `apply`, move it onto the active key. A second
+/// pass after applying reports what is actually left.
 ///
 /// # Errors
 ///
-/// On an unknown `op:` or unparseable `limit:`.
+/// When there is no active key, or a read, write or re-encryption fails.
+pub async fn run_pass(
+    db: &PgPool,
+    keys: &CipherKeySet,
+    apply: bool,
+    batch: u64,
+) -> crate::Result<ReencryptReport> {
+    let Some(active_id) = keys.active_key_id() else {
+        return Err(crate::Error::Internal(
+            "no active data encryption key configured".to_string(),
+        ));
+    };
+    let batch = i64::try_from(batch.max(1)).unwrap_or(i64::MAX);
+    let mut report = ReencryptReport {
+        active_key_id: active_id.to_string(),
+        applied: apply,
+        ..Default::default()
+    };
+
+    let mut after: Option<Uuid> = None;
+    loop {
+        let rows = rows_after(db, after, batch).await?;
+        let Some(last) = rows.last() else { break };
+        after = Some(last.id);
+        for stored in &rows {
+            report.examined += 1;
+            let disposition = classify_row(stored, keys);
+            match disposition {
+                RowDisposition::AlreadyCurrent => report.already_current += 1,
+                RowDisposition::NeedsInitialEncryption => report.plaintext += 1,
+                RowDisposition::NeedsKeyRotation => report.retired_key += 1,
+                RowDisposition::Unreadable => report.unreadable += 1,
+            }
+            if !apply {
+                tally(stored, keys, &mut report.remaining);
+            } else if matches!(
+                disposition,
+                RowDisposition::NeedsInitialEncryption | RowDisposition::NeedsKeyRotation
+            ) && reencrypt_row(db, stored.id, keys).await?
+            {
+                report.reencrypted += 1;
+            }
+        }
+    }
+
+    if apply {
+        let mut after: Option<Uuid> = None;
+        loop {
+            let rows = rows_after(db, after, batch).await?;
+            let Some(last) = rows.last() else { break };
+            after = Some(last.id);
+            for stored in &rows {
+                tally(stored, keys, &mut report.remaining);
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Parse `(apply, batch)` from CLI `op:` / `batch:` arguments.
+///
+/// # Errors
+///
+/// On an unknown `op:`, an unparseable or zero `batch:`, or the removed
+/// `limit:`, which an operator might still expect to cap what is changed.
 pub fn parse_args(
     vars: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<(bool, u64), String> {
@@ -97,13 +211,20 @@ pub fn parse_args(
         "apply" | "run" => true,
         other => return Err(format!("unknown op:{other} — expected report or apply")),
     };
-    let limit = match vars.get("limit") {
-        None => DEFAULT_LIMIT,
+    if vars.contains_key("limit") {
+        return Err(
+            "limit: was removed; every row is examined, and batch: sets the batch size".to_string(),
+        );
+    }
+    let batch = match vars.get("batch") {
+        None => DEFAULT_BATCH,
         Some(raw) => raw
             .parse::<u64>()
-            .map_err(|_| format!("limit:{raw} is not a positive integer"))?,
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("batch:{raw} is not a positive integer"))?,
     };
-    Ok((apply, limit))
+    Ok((apply, batch))
 }
 
 /// The `assessment_reencrypt` CLI task.
@@ -119,52 +240,22 @@ impl Task for AssessmentReencrypt {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let (apply, limit) = parse_args(&vars.cli).map_err(|e| Error::string(&e))?;
+        let (apply, batch) = parse_args(&vars.cli).map_err(|e| Error::string(&e))?;
         let keys = data_encryption::keys();
-        let Some(active_id) = keys.active_key_id() else {
+        if keys.active_key_id().is_none() {
             return Err(Error::string(
                 "no active data encryption key configured; set WORKER_DATA_ENCRYPTION_KEY_FILE first",
             ));
-        };
-
-        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = assessments::rows_for_verification(&ctx.db, limit_i64)
+        }
+        let report = run_pass(&ctx.db, keys, apply, batch)
             .await
             .map_err(|e| Error::string(&e.to_string()))?;
-
-        let mut report = ReencryptReport {
-            active_key_id: active_id.to_string(),
-            applied: apply,
-            examined: rows.len(),
-            ..Default::default()
-        };
-
-        for stored in rows {
-            match classify_row(&stored, keys) {
-                RowDisposition::AlreadyCurrent => report.already_current += 1,
-                RowDisposition::NeedsInitialEncryption => {
-                    report.plaintext += 1;
-                    if apply {
-                        reencrypt_row(&ctx.db, stored)
-                            .await
-                            .map_err(|e| Error::string(&e.to_string()))?;
-                        report.reencrypted += 1;
-                    }
-                }
-                RowDisposition::NeedsKeyRotation => {
-                    report.retired_key += 1;
-                    if apply {
-                        reencrypt_row(&ctx.db, stored)
-                            .await
-                            .map_err(|e| Error::string(&e.to_string()))?;
-                        report.reencrypted += 1;
-                    }
-                }
-                RowDisposition::Unreadable => report.unreadable += 1,
-            }
-        }
-
         println!("{}", serde_json::to_string_pretty(&report)?);
+        if !report.is_complete() {
+            return Err(Error::string(
+                "rows remain off the active key or unreadable; keep every key listed in `remaining`",
+            ));
+        }
         Ok(())
     }
 }
@@ -184,12 +275,17 @@ mod tests {
     #[test]
     fn parse_args_defaults_to_dry_run_report_and_rejects_bad_op() {
         let empty = std::collections::BTreeMap::new();
-        assert_eq!(parse_args(&empty), Ok((false, DEFAULT_LIMIT)));
+        assert_eq!(parse_args(&empty), Ok((false, DEFAULT_BATCH)));
 
         let mut apply = std::collections::BTreeMap::new();
         apply.insert("op".to_string(), "apply".to_string());
-        apply.insert("limit".to_string(), "250".to_string());
+        apply.insert("batch".to_string(), "250".to_string());
         assert_eq!(parse_args(&apply), Ok((true, 250)));
+
+        for (key, value) in [("limit", "10"), ("batch", "0")] {
+            let refused = [(key.to_string(), value.to_string())].into_iter().collect();
+            assert!(parse_args(&refused).is_err(), "{key}:{value}");
+        }
 
         let mut bad = std::collections::BTreeMap::new();
         bad.insert("op".to_string(), "nuke".to_string());

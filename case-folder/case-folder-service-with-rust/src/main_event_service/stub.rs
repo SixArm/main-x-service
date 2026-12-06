@@ -3,9 +3,10 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
-use super::{Client, Error, MoveEvent, RecordMove};
+use super::{Client, Error, MoveEvent, MoveLog, RecordMove};
 
 /// In-memory test double for the Main Event Service [`Client`]. Holds
 /// recorded moves in a `Mutex`-guarded `Vec`; no network involved.
@@ -16,6 +17,8 @@ pub struct StubClient {
     /// When `Some(n)`, `record` succeeds `n` more times and then fails as
     /// an unreachable service would. `None` never fails.
     records_before_failure: Mutex<Option<usize>>,
+    /// Report every list as truncated, as a long history would be.
+    truncated: AtomicBool,
 }
 
 impl StubClient {
@@ -54,6 +57,20 @@ impl StubClient {
     pub fn clear(&self) {
         self.events.lock().unwrap().clear();
         self.fail_records_after(None);
+        self.report_truncated(false);
+    }
+
+    /// Make every list say it is truncated. [`clear`](Self::clear) resets it.
+    pub fn report_truncated(&self, truncated: bool) {
+        self.truncated.store(truncated, Ordering::SeqCst);
+    }
+
+    /// `moves` newest first, flagged as [`report_truncated`](Self::report_truncated) says.
+    fn log(&self, moves: Vec<MoveEvent>) -> MoveLog {
+        MoveLog {
+            moves: sort_desc(moves),
+            truncated: self.truncated.load(Ordering::SeqCst),
+        }
     }
 
     /// Let `record` succeed `n` more times and then fail with
@@ -112,14 +129,30 @@ impl Client for StubClient {
         Ok(event)
     }
 
+    /// The stored move with `id`, if any.
+    ///
+    /// # Errors
+    /// Infallible; returns `Result` for trait parity.
+    /// # Panics
+    /// Panics if the internal mutex is poisoned.
+    async fn find(&self, id: Uuid) -> Result<Option<MoveEvent>, Error> {
+        Ok(self
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.id == id)
+            .cloned())
+    }
+
     /// All stored moves, newest first.
     ///
     /// # Errors
     /// Infallible; returns `Result` for trait parity.
     /// # Panics
     /// Panics if the internal mutex is poisoned.
-    async fn list_all(&self) -> Result<Vec<MoveEvent>, Error> {
-        Ok(sort_desc(self.events.lock().unwrap().clone()))
+    async fn list_all(&self) -> Result<MoveLog, Error> {
+        Ok(self.log(self.events.lock().unwrap().clone()))
     }
 
     /// The most recent `limit` moves (sort then truncate).
@@ -140,9 +173,9 @@ impl Client for StubClient {
     /// Infallible; returns `Result` for trait parity.
     /// # Panics
     /// Panics if the internal mutex is poisoned.
-    async fn list_for_folder(&self, folder_id: Uuid) -> Result<Vec<MoveEvent>, Error> {
+    async fn list_for_folder(&self, folder_id: Uuid) -> Result<MoveLog, Error> {
         let guard = self.events.lock().unwrap();
-        Ok(sort_desc(
+        Ok(self.log(
             guard
                 .iter()
                 .filter(|e| e.folder_id == folder_id)
@@ -157,9 +190,9 @@ impl Client for StubClient {
     /// Infallible; returns `Result` for trait parity.
     /// # Panics
     /// Panics if the internal mutex is poisoned.
-    async fn list_for_patient(&self, patient_id: Uuid) -> Result<Vec<MoveEvent>, Error> {
+    async fn list_for_patient(&self, patient_id: Uuid) -> Result<MoveLog, Error> {
         let guard = self.events.lock().unwrap();
-        Ok(sort_desc(
+        Ok(self.log(
             guard
                 .iter()
                 .filter(|e| e.patient_id == patient_id)

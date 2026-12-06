@@ -6,9 +6,9 @@
 //! UUID plus a denormalised snapshot of the NHS Number and patient name
 //! so the UI can render lists without a network round-trip per row.
 //!
-//! The [`Client`] trait keeps controllers and tests decoupled from any
+//! The `Client` trait keeps controllers and tests decoupled from any
 //! particular transport. The HTTP implementation lives in
-//! [`http`](self::http); tests use [`stub::StubClient`].
+//! `http`; tests use `stub::StubClient`.
 
 pub mod http;
 pub mod stub;

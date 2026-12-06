@@ -91,6 +91,14 @@ async fn scan_pair(app: &axum::Router, a: Thing, b: Thing, scan: Value) -> (Valu
         .find(|i| is_pair(i, &a, &b))
         .cloned()
         .unwrap_or_else(|| panic!("seeded pair missing from the stored queue: {body}"));
+    // Search catch-up indexes these rows too, and their names are close
+    // enough to block another test's create; deleted rows are never offered.
+    for id in [&a, &b] {
+        let id = id.parse().expect("a seeded id is a UUID");
+        repo.soft_delete(&id)
+            .await
+            .expect("remove the seeded thing");
+    }
     (scanned, stored)
 }
 

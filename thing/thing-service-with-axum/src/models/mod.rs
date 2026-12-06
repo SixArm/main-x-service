@@ -3,7 +3,7 @@
 //! This module groups the registry's value objects and the core entity:
 //!
 //! - [`thing`](crate::models::thing) — the
-//!   [`Thing`](crate::models::thing::Thing) entity, modeled on
+//!   `Thing` entity, modeled on
 //!   [schema.org/Thing](https://schema.org/Thing).
 //! - [`identifier`](crate::models::identifier) — the
 //!   [`ThingIdentifier`](crate::models::identifier::ThingIdentifier)
@@ -25,5 +25,5 @@ pub mod consent;
 pub mod identifier;
 /// Merge request/response/record types for folding duplicate things.
 pub mod merge;
-/// The core [`Thing`](crate::models::thing::Thing) entity.
+/// The core `Thing` entity.
 pub mod thing;

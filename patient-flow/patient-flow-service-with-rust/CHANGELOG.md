@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Added — OTLP export (AUD-M8)
+
+- Spans and request durations export over OTLP/gRPC when `OTLP_ENDPOINT`
+  is set, and responses carry a `traceparent`.
+
+### Fixed — releasing or closing a reserved bed kept its request (AUD-M23)
+
+- The request stayed `allocated`, so the bed could be allocated again and
+  the first patient still admitted into it. The request now returns to
+  `open` with no bed (`bed_request_reopened`, audited and emitted).
+  Requests already left `allocated` this way are not repaired.
+
+### Fixed — a reserved bed could take another patient (AUD-G11)
+
+- An admission that named no bed request went into a `reserved` bed, and a
+  transfer moved any patient into one. Both are now `422`, so an
+  allocation and a direct admission racing for one bed no longer both
+  succeed. A transfer into the patient's own reserved bed fulfils the
+  request, which was left `allocated` before.
+- A manually held bed (`transition: allocate`, no bed request) now has to
+  be released before anyone is admitted to it.
+- Tests: `tests/requests/reservations.rs`, `tests/write_set.rs` (a refused
+  request changes no row; an accepted one writes its audit and outbox rows).
+
+### Security — kiosk device identity (AUD-G8)
+
+- A token with `device=kiosk` may read a ward whiteboard only, and gets it
+  masked without `?masked=1`.
+
+### Added — a container image
+
+- `Dockerfile`, built from the repository root (AUD-M5). There was none.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

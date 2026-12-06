@@ -5,7 +5,7 @@
 //! ([`ApiProblem`](crate::api::ApiProblem)) with an appropriate HTTP status. The flow follows the create/match/merge/search pipelines:
 //! validation, real-time duplicate detection, persistence via the
 //! repository, and search-index synchronization. The `#[utoipa::path]`
-//! attributes feed [`ApiDoc`](crate::api::rest::ApiDoc) for OpenAPI/Swagger.
+//! attributes feed [`ApiDoc`] for OpenAPI/Swagger.
 
 use crate::api::{ApiProblem, ok};
 use axa::client::ClientAddr;
@@ -14,7 +14,7 @@ use axa::extract::{Json, Path, Query};
 use axum::extract::OriginalUri;
 use axum::response::Response;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
-use chrono::{Datelike, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -77,7 +77,7 @@ pub async fn metrics_prom() -> impl IntoResponse {
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::METRICS.render(),
+        crate::metrics::METRICS.render() + &crate::outbox_metrics::scrape().await,
     )
 }
 
@@ -154,7 +154,7 @@ pub async fn create_person(
     match state.person_repository.create(&payload, &ctx).await {
         Ok(person) => {
             // Index in search engine
-            if let Err(e) = state.search_engine.index_person(&person) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &person).await {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
                     .inc();
@@ -458,7 +458,7 @@ pub async fn update_person(
     match state.person_repository.update(&payload, &ctx).await {
         Ok(person) => {
             // Update search index
-            if let Err(e) = state.search_engine.index_person(&person) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &person).await {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
                     .inc();
@@ -520,7 +520,9 @@ pub async fn delete_person(
     match state.person_repository.delete(&id, &ctx).await {
         Ok(()) => {
             // Remove from search index
-            if let Err(e) = state.search_engine.delete_person(&id.to_string()) {
+            if let Err(e) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
                     .inc();
@@ -700,6 +702,10 @@ pub async fn search_persons(
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
+    // Observed when it drops, on every way out.
+    let _timer = crate::metrics::METRICS
+        .person_search_duration_seconds
+        .start_timer();
     let page = match page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)) {
         Ok(page) => page,
         Err(refused) => return invalid_page(&refused),
@@ -860,26 +866,19 @@ pub async fn match_person(
     Json(payload): Json<MatchRequest>,
 ) -> impl IntoResponse {
     // Use search engine to get candidate persons (blocking)
-    let family_name = &payload.person.name.family;
-    let birth_year = payload.person.birth_date.map(|d| d.year());
-
-    let candidate_ids = state
-        .search_engine
-        .search_by_name_and_year(family_name, birth_year, 100);
+    let candidate_ids = crate::matching::blocking::candidate_ids(
+        state.person_repository.as_ref(),
+        &state.search_engine,
+        &payload.person,
+        100,
+    )
+    .await;
 
     match candidate_ids {
         Ok(ids) => {
             // Fetch full person records from database
             let mut candidates = Vec::new();
-            for person_id_str in ids {
-                let person_id = match Uuid::parse_str(&person_id_str) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!("Failed to parse person ID {}: {}", person_id_str, e);
-                        continue;
-                    }
-                };
-
+            for person_id in ids {
                 match state.person_repository.get_by_id(&person_id).await {
                     Ok(Some(person)) => candidates.push(person),
                     Ok(None) => {
@@ -907,13 +906,15 @@ pub async fn match_person(
                 }
             };
 
+            crate::metrics::METRICS.record_match(match_results.iter().map(|m| m.score));
             // Filter by threshold if provided
             let threshold = payload.threshold.unwrap_or(0.5);
             let freqs = state.frequencies.current(&state.db);
             let matches: Vec<MatchResponse> = match_results
                 .into_iter()
                 .filter(|m| m.score >= threshold)
-                .take(payload.limit)
+                // At most the match block, however many namesakes were scored.
+                .take(payload.limit.min(100))
                 .map(|m| {
                     let quality = crate::models::review_queue::match_quality_for_score(m.score);
 
@@ -974,26 +975,24 @@ pub(crate) async fn check_duplicates_internal(
     person: &Person,
     caller: &MaybeAuthUser,
 ) -> Vec<MatchResponse> {
-    let family_name = &person.name.family;
-    let birth_year = person.birth_date.map(|d| d.year());
-
-    let Ok(candidate_ids) =
-        state
-            .search_engine
-            .search_by_name_and_year(family_name, birth_year, 50)
+    let Ok(candidate_ids) = crate::matching::blocking::candidate_ids(
+        state.person_repository.as_ref(),
+        &state.search_engine,
+        person,
+        50,
+    )
+    .await
     else {
         return Vec::new();
     };
 
     let mut candidates = Vec::new();
-    for id_str in candidate_ids {
-        if let Ok(pid) = Uuid::parse_str(&id_str) {
-            if pid == person.id {
-                continue; // Skip self
-            }
-            if let Ok(Some(p)) = state.person_repository.get_by_id(&pid).await {
-                candidates.push(p);
-            }
+    for pid in candidate_ids {
+        if pid == person.id {
+            continue; // Skip self
+        }
+        if let Ok(Some(found)) = state.person_repository.get_by_id(&pid).await {
+            candidates.push(found);
         }
     }
 
@@ -1257,7 +1256,9 @@ pub async fn merge_persons(
     }
 
     // Remove duplicate from search index
-    if let Err(e) = state.search_engine.delete_person(&duplicate.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+    {
         crate::metrics::METRICS
             .person_search_index_failures_total
             .inc();
@@ -1265,7 +1266,7 @@ pub async fn merge_persons(
     }
 
     // Update search index for main
-    if let Err(e) = state.search_engine.index_person(&merged) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &merged).await {
         crate::metrics::METRICS
             .person_search_index_failures_total
             .inc();
@@ -1295,6 +1296,9 @@ pub async fn merge_persons(
 
 // ─── Batch Deduplication ────────────────────────────────────────────────────
 
+/// Most records one batch-deduplicate request takes as probes.
+const DEDUPLICATE_PAGE_MAX: usize = 1_000;
+
 /// Run batch deduplication across all persons
 #[utoipa::path(
     post,
@@ -1306,10 +1310,10 @@ pub async fn merge_persons(
         (status = 500, description = "Internal server error")
     )
 )]
-/// Scan active persons pairwise and queue likely duplicates for review.
+/// Scan a page of active persons and queue likely duplicates for review.
 ///
-/// For each person, compares against the subsequent records (upper
-/// triangle, so each unordered pair is scored once via `seen_pairs`).
+/// Each probe in the page is compared with the records that follow it and
+/// its blocked candidates; `seen_pairs` keeps each pair once.
 /// Pairs at/above `auto_merge_threshold` **with proven evidence** are
 /// marked `AutoMerged`; every other pair at/above `threshold` is queued
 /// `Pending`, including a `consistent` or `contradicted` pair whatever its
@@ -1322,28 +1326,117 @@ pub async fn batch_deduplicate(
     State(state): State<AppState>,
     Json(req): Json<crate::models::BatchDeduplicationRequest>,
 ) -> impl IntoResponse {
-    // Get all active persons
-    let persons = match state.person_repository.list_active(1000, 0).await {
+    let limit = req.limit.unwrap_or(DEDUPLICATE_PAGE_MAX);
+    if limit == 0 || limit > DEDUPLICATE_PAGE_MAX {
+        return ApiProblem::new(
+            "validation",
+            format!("limit must be between 1 and {DEDUPLICATE_PAGE_MAX}"),
+        )
+        .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(after) = req.after {
+        match state.person_repository.row_exists(&after).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return ApiProblem::new("validation", "after names no person")
+                    .respond(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            Err(e) => {
+                return ApiProblem::new("database_error", format!("Failed to list persons: {e}"))
+                    .respond(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+    // One more than the scan takes, to tell whether any are left.
+    let take = u64::try_from(limit).unwrap_or(u64::MAX);
+    let mut persons = match state
+        .person_repository
+        .list_active_after(req.after, take + 1)
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             return ApiProblem::new("database_error", format!("Failed to list persons: {e}"))
                 .respond(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-
+    let more = persons.len() > limit;
+    persons.truncate(limit);
+    let next_after = if more {
+        persons.last().map(|record| record.id)
+    } else {
+        None
+    };
+    let all_records_scanned = req.after.is_none() && !more;
     let persons_scanned = persons.len();
+    let all_pairs_compared =
+        all_records_scanned && req.max_candidates.saturating_add(1) >= persons_scanned;
     // Value frequencies from the records the scan loaded (§7): none below
     // MIN_FREQUENCY_POPULATION, where a share would be noise.
     let freqs = crate::matching::evidence::ValueFrequencySource::from_persons(&persons);
+    // Unless every pair is scored anyway, also score each probe against its
+    // blocked candidates, wherever they are (as `check-duplicates` does).
+    let mut blocked: Vec<Vec<usize>> = vec![Vec::new(); persons_scanned];
+    if !all_pairs_compared {
+        // Where each record was loaded to.
+        let mut at: std::collections::HashMap<Uuid, usize> =
+            persons.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+        for (i, found) in blocked.iter_mut().enumerate() {
+            let ids = match crate::matching::blocking::candidate_ids(
+                state.person_repository.as_ref(),
+                &state.search_engine,
+                &persons[i],
+                50,
+            )
+            .await
+            {
+                Ok(ids) => ids,
+                Err(e) => {
+                    return ApiProblem::new("unavailable", format!("Search unavailable: {e}"))
+                        .respond(StatusCode::SERVICE_UNAVAILABLE);
+                }
+            };
+            for id in ids {
+                let j = if let Some(j) = at.get(&id) {
+                    *j
+                } else {
+                    match state.person_repository.get_by_id(&id).await {
+                        Ok(Some(record)) => {
+                            at.insert(id, persons.len());
+                            persons.push(record);
+                            persons.len() - 1
+                        }
+                        // Deleted, or the index lags the table.
+                        Ok(None) => continue,
+                        Err(e) => {
+                            return ApiProblem::new(
+                                "database_error",
+                                format!("Failed to read person: {e}"),
+                            )
+                            .respond(StatusCode::INTERNAL_SERVER_ERROR);
+                        }
+                    }
+                };
+                if j != i {
+                    found.push(j);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    }
     let mut review_items = Vec::new();
     let mut seen_pairs: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::new();
 
-    for (i, person) in persons.iter().enumerate() {
+    for (i, person) in persons.iter().take(persons_scanned).enumerate() {
         // Compare with subsequent persons to avoid duplicate pairs
-        let candidates: Vec<_> = persons[i + 1..]
-            .iter()
-            .take(req.max_candidates)
-            .cloned()
+        // The window of records that follow it in the page, then the blocked
+        // candidates that window leaves out.
+        let window =
+            i + 1..persons_scanned.min(i.saturating_add(req.max_candidates).saturating_add(1));
+        let candidates: Vec<_> = window
+            .clone()
+            .chain(blocked[i].iter().copied().filter(|j| !window.contains(j)))
+            .map(|j| persons[j].clone())
             .collect();
 
         if candidates.is_empty() {
@@ -1453,6 +1546,9 @@ pub async fn batch_deduplicate(
 
     let response = crate::models::BatchDeduplicationResponse {
         persons_scanned,
+        all_records_scanned,
+        all_pairs_compared,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         queued_for_review: queued,
@@ -1834,6 +1930,28 @@ pub struct AuditLogQuery {
     pub limit: i64,
 }
 
+/// Query parameters of `GET /api/records/verify`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct RecordsVerifyQuery {
+    /// Records per request (default: 50, max: 500)
+    #[serde(default = "default_audit_limit")]
+    pub limit: i64,
+    /// Walk the records in id order, after this id. The nil UUID starts.
+    /// Absent: the most recently changed records.
+    pub after: Option<Uuid>,
+}
+
+/// Query parameters of `GET /api/audit/verify`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct AuditVerifyQuery {
+    /// Rows per request (default: 50, max: 10000)
+    #[serde(default = "default_audit_limit")]
+    pub limit: i64,
+    /// Walk the chain forwards, after this `seq`. 0 starts. Absent: the
+    /// newest rows.
+    pub after: Option<i64>,
+}
+
 /// Default audit-log result limit (serde default for the `limit` fields).
 fn default_audit_limit() -> i64 {
     50
@@ -1953,7 +2071,7 @@ pub async fn erase_person(
     // A failure here is logged rather than fatal: the durable data is
     // already gone and the transaction has committed, so refusing the
     // response would misreport a completed erasure as a failure.
-    if let Err(e) = state.search_engine.delete_person(&id.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await {
         crate::metrics::METRICS
             .person_search_index_failures_total
             .inc();
@@ -2074,7 +2192,7 @@ pub async fn get_person_disclosures(
     get,
     path = "/api/records/verify",
     tag = "audit",
-    params(AuditLogQuery),
+    params(RecordsVerifyQuery),
     responses(
         (status = 200, description = "Record integrity report"),
         (status = 500, description = "Database error")
@@ -2082,14 +2200,29 @@ pub async fn get_person_disclosures(
 )]
 pub async fn verify_record_integrity(
     State(state): State<AppState>,
-    Query(params): Query<AuditLogQuery>,
+    Query(params): Query<RecordsVerifyQuery>,
 ) -> impl IntoResponse {
     // Verification is O(rows) with a SHA-256 and a record assembly each,
     // so an unbounded limit is a CPU denial-of-service (SEC-M1).
     let limit = params.limit.clamp(1, 500);
 
-    let rows = match crate::db::repositories::rows_for_verification(&state.db, limit).await {
-        Ok(rows) => rows,
+    // One row more than the page, to know whether another page follows.
+    let read = match params.after {
+        Some(after) => {
+            crate::db::repositories::rows_for_verification_after(&state.db, after, limit + 1).await
+        }
+        None => crate::db::repositories::rows_for_verification(&state.db, limit).await,
+    };
+    let mut next_after = None;
+    let rows = match read {
+        Ok(mut rows) => {
+            let size = usize::try_from(limit).unwrap_or(usize::MAX);
+            if rows.len() > size {
+                rows.truncate(size);
+                next_after = rows.last().map(|r| r.id);
+            }
+            rows
+        }
         Err(e) => {
             return ApiProblem::new(
                 "database_error",
@@ -2109,7 +2242,7 @@ pub async fn verify_record_integrity(
         let stored_sha3 = row.content_hash_sha3;
         let stored_mac = row.content_mac;
         let deleted_micros = row.deleted_at.map(|d| d.timestamp_micros());
-        match state.person_repository.get_by_id(&id).await {
+        match crate::db::repositories::read_for_verification(&state.db, id).await {
             Ok(Some(person)) => {
                 records.push(crate::compliance::record_integrity::StoredRecord {
                     person,
@@ -2141,18 +2274,20 @@ pub async fn verify_record_integrity(
          either an out-of-band SQL edit, or a write path that forgot to rehash; investigate \
          the named ids against the audit trail"
     };
-    ok(
-        StatusCode::OK,
-        serde_json::json!({
-            "limit": limit,
-            "verified": report.verified,
-            "records": report.records,
-            "intact": report.intact,
-            "unhashed": report.unhashed,
-            "mismatched": report.mismatched,
-            "interpretation": interpretation,
-        }),
-    )
+    let mut body = serde_json::json!({
+        "limit": limit,
+        "verified": report.verified,
+        "records": report.records,
+        "intact": report.intact,
+        "unhashed": report.unhashed,
+        "mismatched": report.mismatched,
+        "interpretation": interpretation,
+    });
+    // Present, `null` on the last page, only when walking.
+    if params.after.is_some() {
+        body["next_after"] = serde_json::json!(next_after);
+    }
+    ok(StatusCode::OK, body)
 }
 
 /// Take a chain checkpoint — the external witness against wholesale
@@ -2262,7 +2397,7 @@ pub async fn verify_audit_checkpoint(
     get,
     path = "/api/audit/verify",
     tag = "audit",
-    params(AuditLogQuery),
+    params(AuditVerifyQuery),
     responses(
         (status = 200, description = "Chain verification report"),
         (status = 500, description = "Database error")
@@ -2270,13 +2405,26 @@ pub async fn verify_audit_checkpoint(
 )]
 pub async fn verify_audit_chain(
     State(state): State<AppState>,
-    Query(params): Query<AuditLogQuery>,
+    Query(params): Query<AuditVerifyQuery>,
 ) -> impl IntoResponse {
     // Verification is O(rows) with a SHA-256 each, so an unbounded limit
     // is a CPU denial-of-service (the SEC-M1 bound-every-input rule).
     let limit = u64::try_from(params.limit).unwrap_or(1000).clamp(1, 10_000);
-    match state.audit_log.verify_chain(limit).await {
-        Ok(report) => {
+    let verified = match params.after {
+        Some(after) => state.audit_log.verify_chain_after(after, limit).await,
+        None => state
+            .audit_log
+            .verify_chain(limit)
+            .await
+            .map(|report| Some((report, None))),
+    };
+    match verified {
+        Ok(None) => ApiProblem::new(
+            "unknown_cursor",
+            "no audit row has the `after` seq, so the link into this page cannot be checked",
+        )
+        .respond(StatusCode::UNPROCESSABLE_ENTITY),
+        Ok(Some((report, next_after))) => {
             let interpretation = if report.verified {
                 "no break detected in the verified window; this attests to the audit trail \
                  only, not to the person records"
@@ -2285,20 +2433,21 @@ pub async fn verify_audit_chain(
                  were written — investigate the named seq/id; a concurrent audit write on a \
                  pooled connection can also fork the chain, which reports as a linkage break"
             };
-            ok(
-                StatusCode::OK,
-                serde_json::json!({
-                    "limit": limit,
-                    "verified": report.verified,
-                    "rows": report.rows,
-                    "intact": report.intact,
-                    "redacted": report.redacted,
-                    "unchained": report.unchained,
-                    "head": report.head,
-                    "breaks": report.breaks,
-                    "interpretation": interpretation,
-                }),
-            )
+            let mut body = serde_json::json!({
+                "limit": limit,
+                "verified": report.verified,
+                "rows": report.rows,
+                "intact": report.intact,
+                "redacted": report.redacted,
+                "unchained": report.unchained,
+                "head": report.head,
+                "breaks": report.breaks,
+                "interpretation": interpretation,
+            });
+            if params.after.is_some() {
+                body["next_after"] = serde_json::json!(next_after);
+            }
+            ok(StatusCode::OK, body)
         }
         Err(e) => {
             let error = ApiProblem::new(

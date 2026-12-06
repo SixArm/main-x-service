@@ -2,13 +2,13 @@
 //! maintain its **tamper-evident hash chain**
 //! ([`crate::compliance::audit_chain`]).
 //!
-//! Every row written through [`Model::record_with_context`] binds its own
+//! Every row written through `Model::record_with_context` binds its own
 //! content and the current chain head, so the trail can prove it was not
 //! rewritten (HIPAA §164.312(c)). The trail stays **append-only**: the
 //! statements that ever modify an existing row are
-//! [`Model::redact_for_entity`], the GDPR Art. 17 erasure path, which
+//! `Model::redact_for_entity`, the GDPR Art. 17 erasure path, which
 //! destroys content while preserving the `hash` / `prev_hash` linkage so
-//! verification still succeeds, and [`Model::set_mac`], the
+//! verification still succeeds, and `Model::set_mac`, the
 //! `integrity_resign` task's re-MAC of a row whose MAC verified.
 
 use axa::postgres_sqlx::Db;

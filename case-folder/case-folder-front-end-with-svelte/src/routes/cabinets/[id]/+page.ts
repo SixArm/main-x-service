@@ -17,6 +17,7 @@ export async function load({ fetch, params }) {
             place: show.place,
             folders: show.folders,
             presences: history.presences,
+            historyTruncated: history.historyTruncated,
             title: `${show.place.name} · Case Tracking`,
         };
     } catch (e) {

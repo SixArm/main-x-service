@@ -28,6 +28,8 @@ function makeEvent(opts: {
     host: "localhost:5173",
     connection: "keep-alive",
     "content-length": "3",
+    // CSRF proof, which every mutating request needs (AUD-M2).
+    "x-csrf-token": "csrf-1",
   });
   const request = new Request("http://localhost:5173/api/proxy/api/at-a-glance", {
     method: opts.method,
@@ -46,6 +48,7 @@ function makeEvent(opts: {
       url: new URL(request.url),
       locals: { sessionId: opts.sessionId ?? null },
       fetch: fetchSpy,
+      cookies: { get: () => "csrf-1" },
     } as unknown as Parameters<typeof GET>[0],
     fetchSpy,
   };
@@ -91,7 +94,7 @@ describe("proxy handler", () => {
     vi.mocked(exchangeToken).mockResolvedValueOnce("v4.public.minted");
     const { event, fetchSpy } = makeEvent({ method: "GET", sessionId: "sid-1" });
     await GET(event);
-    expect(exchangeToken).toHaveBeenCalledWith(event.fetch, "sid-1");
+    expect(exchangeToken).toHaveBeenCalledWith(event.fetch, "sid-1", "csrf-1");
     const forwarded = fetchSpy.mock.calls[0]?.[1]?.headers as Headers;
     expect(forwarded.get("authorization")).toBe("Bearer v4.public.minted");
   });

@@ -12,3 +12,4 @@ pub mod integrity_key;
 pub mod integrity_resign;
 /// Report or apply configured record & audit retention rules (`NW-13`).
 pub mod retention_sweep;
+pub mod search;

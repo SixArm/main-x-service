@@ -102,7 +102,7 @@
     <p>{t("list.empty")}</p>
 {:else}
     <div class="gantt-wrap" data-testid="pathway-sequence">
-        <Willow>
+        <Willow fonts={false}>
             <Gantt {tasks} {links} {scales} readonly cellWidth={56} />
         </Willow>
     </div>

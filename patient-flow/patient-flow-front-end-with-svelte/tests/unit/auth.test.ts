@@ -72,34 +72,37 @@ describe("exchangeToken", () => {
     const fetchSpy = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ token: "v4.public.xyz" }), { status: 200 }),
     );
-    const token = await exchangeToken(fetchSpy, "sid-123");
+    const token = await exchangeToken(fetchSpy, "sid-123", "csrf-123");
     expect(token).toBe("v4.public.xyz");
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining("/api/auth/token"),
       expect.objectContaining({
         method: "POST",
-        headers: { cookie: `${SESSION_COOKIE}=sid-123` },
+        headers: {
+          cookie: `${SESSION_COOKIE}=sid-123`,
+          "x-csrf-token": "csrf-123",
+        },
       }),
     );
   });
 
   it("returns null when the upstream responds not-ok", async () => {
     const fetchSpy = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
-    await expect(exchangeToken(fetchSpy, "sid-123")).resolves.toBeNull();
+    await expect(exchangeToken(fetchSpy, "sid-123", "c")).resolves.toBeNull();
   });
 
   it("returns null when the upstream body carries no token", async () => {
     const fetchSpy = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({}), { status: 200 }),
     );
-    await expect(exchangeToken(fetchSpy, "sid-123")).resolves.toBeNull();
+    await expect(exchangeToken(fetchSpy, "sid-123", "c")).resolves.toBeNull();
   });
 });
 
 describe("signout", () => {
   it("does nothing further when the session cannot be exchanged for a token", async () => {
     const fetchSpy = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
-    await signout(fetchSpy, "sid-123");
+    await signout(fetchSpy, "sid-123", "c");
     // Only the exchangeToken call happened; no signout POST was attempted.
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -111,7 +114,7 @@ describe("signout", () => {
         new Response(JSON.stringify({ token: "v4.public.xyz" }), { status: 200 }),
       )
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await signout(fetchSpy, "sid-123");
+    await signout(fetchSpy, "sid-123", "c");
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy).toHaveBeenNthCalledWith(
       2,

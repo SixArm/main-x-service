@@ -202,8 +202,13 @@ don't know the transport.
 
 ## 7. Topics, partitioning, config
 
-- **Topic per entity**: `mxi.<entity>.events` (e.g.
-  `mxi.organization.events`). One topic per entity keeps consumer
+- **Topic names** use only lowercase letters, digits and hyphens, which is
+  all Fluvio accepts. An entity token's underscores become hyphens
+  (`care_pathway` → `mxi-care-pathway-events`); the envelope's `entity`
+  keeps its underscore. A `<ENTITY>_EVENT_TOPIC` override must follow the
+  same rule.
+- **Topic per entity**: `mxi-<entity>-events` (e.g.
+  `mxi-organization-events`). One topic per entity keeps consumer
   subscriptions and retention independent.
 - **Partition key** = `pid`. Partition count is an ops choice (start 3–6);
   per-record order holds regardless.
@@ -214,8 +219,38 @@ don't know the transport.
 |---|---|---|
 | `<ENTITY>_EVENT_TRANSPORT` | `memory` \| `outbox` | `memory` |
 | `<ENTITY>_FLUVIO_ENDPOINT` | Fluvio SC address | — |
-| `<ENTITY>_EVENT_TOPIC` | topic override | `mxi.<entity>.events` |
+| `<ENTITY>_EVENT_TOPIC` | topic override | `mxi-<entity>-events` |
 | `<ENTITY>_EVENT_RETENTION_DAYS` | outbox row TTL | `7` |
+
+### Fluvio connection security
+
+The envelope carries the record's id, its label and the actor, and the
+client library connects in clear unless told otherwise. So the relay sinks
+and the link-graph consumer (prefix `LINK_GRAPH`) decide as follows
+(`src/fluvio_connection.rs`):
+
+| Var | Meaning |
+|---|---|
+| `<ENTITY>_FLUVIO_TLS_DOMAIN` | the name the broker's certificate is checked against |
+| `<ENTITY>_FLUVIO_TLS_CA_FILE` | the CA that signed it (PEM) |
+| `<ENTITY>_FLUVIO_TLS_CERT_FILE` | this client's certificate (PEM) |
+| `<ENTITY>_FLUVIO_TLS_KEY_FILE` | this client's private key (PEM) |
+| `<ENTITY>_FLUVIO_ALLOW_INSECURE` | `true` permits a remote broker without TLS |
+
+- All four TLS variables ⇒ TLS. It is **mutual**: the library offers no
+  verified mode without a client certificate.
+- Some but not all, or a file that cannot be opened ⇒ refused, even with
+  the opt-out.
+- None ⇒ clear text, only for a broker on loopback, or with the opt-out
+  (which is logged as a warning for a remote broker).
+- Refused means the relay or consumer does not start, logged at `error`.
+  The service still serves, and outbox rows stay unpublished.
+- The library names each SPU `<spu>.<domain>`, so the broker's certificate
+  must cover those names too.
+
+The client offers `X25519MLKEM768` first (measured against a local TLS
+server in case and link-graph, `tests/fluvio_tls.rs`). **No TLS Fluvio
+cluster has been run**, so publishing and consuming over TLS is untested.
 
 `memory` ⇒ exactly today's behaviour (default keeps tests + dev green).
 `outbox` ⇒ durable; the relay worker + `fluvio` feature must be built in.
@@ -247,19 +282,22 @@ don't know the transport.
    `fluvio` feature refuses to start the relay rather than falling back
    to `LoggingSink` — that fallback would mark outbox rows `published_at`
    without ever reaching a real broker. `compose.fluvio.yaml` +
-   `Dockerfile.fluvio-cli` (case) provision a local SC+SPU broker
+   `ci/fluvio/` provision a local SC+SPU broker
    (Fluvio's own documented Docker Compose layout) for opt-in manual
-   runs; no automated stage in this repo stands one up, so the
-   feature-gated, `#[ignore]`d round-trip test is verified by compiling
-   under `--features fluvio`, not by an actual execution — the "Fluvio
-   test container" this step originally envisioned remains a follow-up.
+   runs, through `scripts/fluvio-test-broker.sh up <crate>`, which fails
+   if the topics cannot be made. No CI stage stands one up, so the
+   feature-gated, `#[ignore]`d round-trip tests are run by hand (all
+   passed 2026-12-05) — the CI "Fluvio test container" this step
+   envisioned remains a follow-up. Before a release that touches the event
+   path, run `scripts/fluvio-release-gate.sh` (AUD-G4): every crate's
+   live-broker tests, then case to link-graph as processes, including a
+   link made while link-graph is stopped.
    **`FluvioSink` itself is now rolled to all ten entity registries**
    (BUS-3, 2026-08-03 — person, worker, place, thing, event, course,
    organization, care-pathway, project-portfolio-management, joining
    case from BUS-1): same feature-gated + no-silent-fallback shape, an
    opt-in `compose.fluvio.yaml` local broker, and a feature-gated,
-   `#[ignore]`d live round-trip test per crate, none ever executed in
-   this repo's CI. The "reconcile the five older crates' dormant
+   `#[ignore]`d live round-trip test per crate, none run by CI. The "reconcile the five older crates' dormant
    `fluvio` Cargo deps" sub-task BUS-3 also carried turned out to be
    moot — no `Cargo.toml` in the repo mentioned `fluvio` before BUS-1
    landed it, so there was nothing dormant to reconcile.

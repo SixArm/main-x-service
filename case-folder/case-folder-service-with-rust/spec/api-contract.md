@@ -33,6 +33,23 @@ A machine-readable **OpenAPI 3.1** document for every endpoint lives at
   `/api/places`, `/api/places/{id}`) define their own shape; see
   `src/responses/mod.rs` + each controller for the exact serde structs.
 
+## Truncated move history
+
+Moves are read from the Main Event Service's chronological listing,
+`GET /api/events?keyword=…`, latest first, following its `Link: rel="next"`.
+One query returns at most the 500 newest moves. When more
+exist, every view built from them MUST say so: `truncated: true` on the
+move and alert lists, `history_truncated: true` on the stats, patient,
+worker, place-history and volume views. Both are omitted when the history is
+whole. A truncated set holds the newest moves: "latest move" is right, but
+counts, presence intervals and alerts that need older moves may be wrong.
+The front-end MUST show when a view is truncated.
+
+A short page MUST NOT end the walk; only a missing `next` link does. Only a
+link into `/api/events` is followed. An `event-service` without the listing
+is an error, never an empty history. `GET /api/moves/{id}` fetches that event by id, so any move can be
+read however long the log is.
+
 ## Error shapes
 
 | Status                 | Body                                             | When                                                  |
@@ -120,8 +137,14 @@ projections — no new stored data.
   event per folder, and returns the updated `VolumeShow`. Like `POST
   /api/moves`, a folder's event is recorded before its cabinet changes. It
   answers `503` before any write when the folders cannot be listed, and
-  `503` naming how many folders moved when an event write fails part-way;
-  the volume stays where it was, and repeating the request moves the rest. Folder rows now also
+  `503` naming how many folders moved when an event or cabinet write fails
+  part-way; the volume stays where it was, and repeating the request moves
+  the rest. A failure to update the volume's own cabinet is a `503` too.
+  `POST /api/moves` likewise answers `503`, naming the recorded event, when
+  the folder's cabinet cannot be updated. `POST /api/folders` answers `503`,
+  naming the new folder, when its "Folder created" event cannot be recorded;
+  record it with `POST /api/moves` rather than creating the folder again.
+  Folder rows now also
   carry `volume_id` and `volume_title` (null when unfiled).
 
 - **`Alert`** (`GET /api/alerts`): an iFIT-style geofence breach — a move

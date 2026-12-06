@@ -1,6 +1,7 @@
 # Main X Service
 
-@agents/share/overview.md
+What each crate is, and what it can do, is in the project overview:
+[`agents/share/overview.md`](agents/share/overview.md).
 
 ## Subprojects
 
@@ -10,7 +11,7 @@ crate, a service API crate, and entity-level `spec/` + `agents/`
 umbrella docs. The full, current entity / matcher / library / front-end
 / cross-cutting-service / consumer-app tables — including the **honest
 per-crate capability matrix** (which crate has Tantivy, FHIR, gRPC,
-bulk import/export, …) — live in the `overview.md` this file `@`-includes
+bulk import/export, …) — live in the `overview.md` linked
 above; they are **not repeated here**, because a second hand-maintained
 copy is exactly how two docs stop agreeing (this file's table drifted
 badly enough by 2026-08-04 that it was still missing `case` and

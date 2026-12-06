@@ -1,13 +1,13 @@
-//! Authentication primitives: the access-token [`Claims`] shape and the
-//! [`AuthUser`] extractor that authenticates the bearer-gated routes.
+//! Authentication primitives: the access-token [`Claims`](crate::auth::Claims) shape and the
+//! [`AuthUser`](crate::auth::AuthUser) extractor that authenticates the bearer-gated routes.
 //!
 //! * With the default-on `paseto` Cargo feature, `AuthUser` verifies a
-//!   PASETO v4.public bearer and the [`paseto`] submodule (token
+//!   PASETO v4.public bearer and the `paseto` submodule (token
 //!   issuance, key set, publication) is compiled in.
 //! * Without it there is **no token issuance**; `AuthUser` instead
 //!   authenticates the `__Host-mxi_session` cookie session (with the CSRF
 //!   synchroniser token required on unsafe methods), yielding the same
-//!   [`Claims`] built from the session.
+//!   [`Claims`](crate::auth::Claims) built from the session.
 
 use std::collections::BTreeMap;
 

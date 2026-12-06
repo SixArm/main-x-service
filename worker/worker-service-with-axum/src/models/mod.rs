@@ -13,10 +13,10 @@
 //! psychometric / selection tests), and the records that drive
 //! deduplication workflows ([`merge`](crate::models::merge),
 //! [`review_queue`](crate::models::review_queue)). The NHS ODS
-//! ([`ods`](crate::models::ods), [`geography`](crate::models::geography),
-//! [`codesystem`](crate::models::codesystem)) submodules add UK
+//! (`ods`, [`geography`](crate::models::geography),
+//! `codesystem`) submodules add UK
 //! Organisation-Data-Service alignment for
-//! [`Organization`](crate::models::organization::Organization).
+//! `Organization`.
 //!
 //! A handful of small, widely shared value types live directly in this file —
 //! [`Gender`](crate::models::Gender), [`Address`](crate::models::Address), and
@@ -81,7 +81,7 @@ pub mod ods;
 pub mod organization;
 /// Deduplication review-queue items and batch-dedup request/response types.
 pub mod review_queue;
-/// The central [`Worker`](worker::Worker) aggregate and its name/link types.
+/// The central [`Worker`] aggregate and its name/link types.
 pub mod worker;
 
 pub use assessment::{

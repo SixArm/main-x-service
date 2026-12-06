@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM dead_letters",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "063c3d6234c79fbbdc9f23ce8f2d2ddbfae5d220c9072a94ec77620f4919232e"
+}

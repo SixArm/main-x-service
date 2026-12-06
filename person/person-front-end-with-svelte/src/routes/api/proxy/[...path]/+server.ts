@@ -76,7 +76,11 @@ const proxy: RequestHandler = async ({
 
   // Inject the server-exchanged PASETO when a session is present.
   if (locals.sessionId) {
-    const token = await exchangeToken(fetch, locals.sessionId);
+    const token = await exchangeToken(
+      fetch,
+      locals.sessionId,
+      cookies.get(CSRF_COOKIE),
+    );
     if (token) headers.set("authorization", `Bearer ${token}`);
   }
 

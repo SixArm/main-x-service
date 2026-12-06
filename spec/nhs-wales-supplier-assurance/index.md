@@ -140,7 +140,7 @@ service prefix (`WORKER`, `PERSON`, `ORGANIZATION`, `LINK_GRAPH`, `PATIENT_FLOW`
 |---|---|---|
 | `APP_ENV` | `production` | Enables the production refusals (dev seed, insecure DB). |
 | `<P>_REQUIRE_AUTH` | `true` | Authentication and ABAC are **off** without it ([security.md §4](../../agents/share/security.md)). |
-| `<P>_ABAC_POLICY_FILE` | the NHS Wales policy | The default policy grants every authenticated reader everything readable. |
+| `<P>_ABAC_POLICY_FILE` | the NHS Wales policy | The default policy grants every authenticated reader everything readable. The checker reads the file and requires a well-formed, non-empty policy, and no inline `<P>_ABAC_POLICY` overriding it: a service that cannot parse its policy starts on the default one. |
 | `<P>_PASETO_KEYS_URL` | the authentication-service key set, over HTTPS | Offline token verification. |
 | `<P>_AUDIT_READS`, `<P>_AUDIT_FAIL_CLOSED` | `true`, `true` | Reads are audited, and a read whose audit row cannot be written is refused (NWS-A6). |
 | `<P>_DATA_RESIDENCY`, `<P>_LAWFUL_BASIS`, `<P>_ART9_CONDITION` | `uk`; the controller's basis and Art. 9(2) condition | Recorded on every audited access; an export to a non-UK region is marked a transfer (NWS-H1). Person and worker. |

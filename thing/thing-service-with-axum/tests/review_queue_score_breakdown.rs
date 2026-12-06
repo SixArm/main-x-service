@@ -125,6 +125,16 @@ async fn deduplicate_persists_and_review_queue_returns_the_score_breakdown() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A record limit below the registry's size is reported, not silent.
+    let (_, narrow) = post(
+        &app,
+        "/api/things/deduplicate",
+        &json!({ "threshold": 0.9, "max_candidates": 1 }),
+    )
+    .await;
+    assert_eq!(narrow["things_scanned"], 1, "{narrow}");
+    assert_eq!(narrow["all_records_scanned"], false, "{narrow}");
+    assert_eq!(narrow["all_pairs_compared"], false, "{narrow}");
     let review_items = body["review_items"].as_array().unwrap();
     let scanned = review_items
         .iter()

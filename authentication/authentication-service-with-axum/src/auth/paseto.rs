@@ -191,7 +191,7 @@ fn is_production_env() -> bool {
 
 /// Refuse to boot in `production` with no signing seed configured.
 ///
-/// [`is_production_env`] cannot see `--environment production` on the command
+/// `is_production_env` cannot see `--environment production` on the command
 /// line, so boot calls this with the resolved environment. The failure then
 /// comes at startup rather than on the first token, and a flag cannot get
 /// past the SEC-A1 guard.

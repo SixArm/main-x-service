@@ -24,10 +24,29 @@ import { API_BASE_URL } from "#lib/config.js";
 export interface SearchOptions {
   q: string;
   limit?: number;
-  offset?: number;
   fuzzy?: boolean;
   phonetic?: boolean;
   mask_sensitive?: boolean;
+}
+
+/** One page of courses from {@link CourseRepository.search} or `nextPage`. */
+export interface CoursePage {
+  items: Course[];
+  total: number;
+  /** The next page's path, or `null` on the last page. */
+  next: string | null;
+}
+
+/** The service emits `{courses | items, total}`, or a bare array. */
+type SearchEnvelope =
+  | Course[]
+  | { items: Course[]; total?: number }
+  | { courses: Course[]; total?: number };
+
+function toPage(data: SearchEnvelope, next: string | null): CoursePage {
+  if (Array.isArray(data)) return { items: data, total: data.length, next };
+  const items = "items" in data ? data.items : data.courses;
+  return { items, total: data.total ?? items.length, next };
 }
 
 /**
@@ -54,35 +73,32 @@ export class CourseRepository {
   }
 
   /**
-   * Full-text search for courses, normalising the service's response
-   * into a stable `{ items, total }` shape.
+   * Full-text search for courses.
    *
    * @param opts - Query and paging options (see {@link SearchOptions}).
-   * @returns Matching courses plus the total result count.
+   * @returns This page of courses, its count and the next page's path.
    * @throws {ApiError} On a non-success response.
    */
-  async search(
-    opts: SearchOptions,
-  ): Promise<{ items: Course[]; total: number }> {
-    type SearchEnvelope =
-      | Course[]
-      | { items: Course[]; total?: number }
-      | { courses: Course[]; total?: number };
-    const data = await this.http.get<SearchEnvelope>("/api/courses/search", {
-      query: {
-        q: opts.q,
-        limit: opts.limit,
-        offset: opts.offset,
-        fuzzy: opts.fuzzy,
-        phonetic: opts.phonetic,
-        mask_sensitive: opts.mask_sensitive,
+  async search(opts: SearchOptions): Promise<CoursePage> {
+    const { data, next } = await this.http.getWithLink<SearchEnvelope>(
+      "/api/courses/search",
+      {
+        query: {
+          q: opts.q,
+          limit: opts.limit,
+          fuzzy: opts.fuzzy,
+          phonetic: opts.phonetic,
+          mask_sensitive: opts.mask_sensitive,
+        },
       },
-    });
-    if (Array.isArray(data)) return { items: data, total: data.length };
-    // Service emits {courses, total, …}; legacy shape was
-    // {items, total}. Normalise both.
-    const items = "items" in data ? data.items : data.courses;
-    return { items, total: data.total ?? items.length };
+    );
+    return toPage(data, next);
+  }
+
+  /** Fetch the page a previous {@link search} named in `next`. */
+  async nextPage(next: string): Promise<CoursePage> {
+    const page = await this.http.getWithLink<SearchEnvelope>(next);
+    return toPage(page.data, page.next);
   }
 
   /**

@@ -5,14 +5,14 @@
 //! fidelity) for the care-pathway service: a clinical pathway *template*
 //! maps to a FHIR `PlanDefinition`. It provides the bidirectional mapping
 //! between the stored `care_pathway_matcher::CarePathway` DTO and the
-//! wire-level [`resources::FhirPlanDefinition`]:
-//! [`to_fhir_plan_definition`] for outbound responses and
-//! [`from_fhir_plan_definition`] for inbound requests. Resource shapes
-//! live in [`resources`], search-parameter parsing in [`search`], and the
+//! wire-level `resources::FhirPlanDefinition`:
+//! [`to_fhir_plan_definition`](crate::fhir::to_fhir_plan_definition) for outbound responses and
+//! [`from_fhir_plan_definition`](crate::fhir::from_fhir_plan_definition) for inbound requests. Resource shapes
+//! live in [`resources`](crate::fhir::resources), search-parameter parsing in [`search`], and the
 //! mounted Axum endpoints in [`crate::controllers::fhir`].
 //!
 //! Conversions are **lossy where the DTO has no FHIR home** — documented
-//! inline and gathered in [`from_fhir_plan_definition`]'s doc — never
+//! inline and gathered in [`from_fhir_plan_definition`](crate::fhir::from_fhir_plan_definition)'s doc — never
 //! silent.
 
 /// Profile + terminology conformance validation (ONC §170.315(g)(10)).

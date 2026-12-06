@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT t.id AS \"id!\"\n         FROM UNNEST($1::text[], $2::text[]) AS probe(property_id, value)\n         JOIN thing_identifiers i\n           ON i.property_id = probe.property_id AND i.value = probe.value\n         JOIN things t ON t.id = i.thing_id\n         WHERE t.is_deleted = false\n         LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "things",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3cd3b17cbbc4a230ea70f54ca9e8d3df54334f1e4e17f9bed560bf12d4528e79"
+}

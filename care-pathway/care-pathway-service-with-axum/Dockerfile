@@ -76,7 +76,7 @@ WORKDIR /app/care-pathway/care-pathway-service-with-axum
 # off in the reference image; enable at build time if a deployment
 # needs them.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin care-pathway-service
+RUN cargo build --release --locked --bin care-pathway-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

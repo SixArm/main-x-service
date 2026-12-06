@@ -6,10 +6,10 @@
 //! held by many places, so two records agreeing on it prove far less than
 //! two agreeing on a rare name. Only this service sees the population, so
 //! it counts: for each of the matcher's
-//! [`FREQUENCY_COMPONENTS`](place_matcher::evidence::FREQUENCY_COMPONENTS)
+//! [`FREQUENCY_COMPONENTS`]
 //! (for place, `name`), the share of active records holding each
 //! normalised value, keyed by the matcher's own
-//! [`frequency_key`](place_matcher::evidence::frequency_key) so the
+//! [`frequency_key`] so the
 //! service counts in exactly the form the matcher looks up.
 //!
 //! Two sources use this:

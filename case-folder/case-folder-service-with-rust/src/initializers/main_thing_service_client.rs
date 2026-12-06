@@ -1,4 +1,4 @@
-//! Registers a shared Main Thing Service [`Client`] in the router as
+//! Registers a shared Main Thing Service `Client` in the router as
 //! an Axum extension. Same `RoutingClient` pattern as the other
 //! external services.
 

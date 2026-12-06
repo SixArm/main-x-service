@@ -536,7 +536,7 @@ fn title_case(s: &str) -> String {
 /// - `instrument` is required (a nameless test cannot be interpreted)
 ///   and every text field is length-capped (SEC-M1 input-size caps).
 /// - Each result's `scale` must be **permitted by the assessment's
-///   category** ([`AssessmentCategory::permits`]) — psychometric spans
+///   category** ([`AssessmentCategory::permits`](crate::models::assessment::AssessmentCategory::permits)) — psychometric spans
 ///   aptitude and personality; the other categories accept only their
 ///   own scales. This is the rule that stops a mis-filed result from
 ///   silently polluting the profile view.

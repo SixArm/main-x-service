@@ -5,6 +5,22 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Refuse an evidence bar that is not finite and positive: at or below zero,
+/// a pair with no evidence at all would be `Proven`.
+fn deserialize_proof_bits<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bits = <f64 as serde::Deserialize>::deserialize(deserializer)?;
+    if bits.is_finite() && bits > 0.0 {
+        Ok(bits)
+    } else {
+        Err(serde::de::Error::custom(
+            "proof_bits must be finite and positive",
+        ))
+    }
+}
+
 /// Per-component weights + the probable-match threshold. Defaults
 /// pin the weights documented in `agents/matching-algorithm.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,7 +64,10 @@ pub struct MatchConfig {
     /// Default 30: `log2(N) + log2(1/α)` for a million records at one
     /// false merge in a thousand. See spec §18a and
     /// `agents/share/match-evidence.md` §4.
-    #[serde(default = "default_proof_bits")]
+    #[serde(
+        default = "default_proof_bits",
+        deserialize_with = "deserialize_proof_bits"
+    )]
     pub proof_bits: f64,
 }
 

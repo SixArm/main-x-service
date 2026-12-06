@@ -1,10 +1,10 @@
 //! `entity_links` model — the cross-service **write side**
 //! (`agents/share/cross-service-linking.md` §4.1).
 //!
-//! [`Model::upsert`] is the idempotent create/update on the
-//! `(from_pid, kind, to_ref, valid_from)` unique key, [`Model::list_active`]
-//! lists a case's live outbound edges, [`Model::soft_delete`] withdraws
-//! one, and [`Model::withdraw_all`] withdraws every edge of one case (the
+//! `Model::upsert` is the idempotent create/update on the
+//! `(from_pid, kind, to_ref, valid_from)` unique key, `Model::list_active`
+//! lists a case's live outbound edges, `Model::soft_delete` withdraws
+//! one, and `Model::withdraw_all` withdraws every edge of one case (the
 //! GDPR erasure sweep). Validation of the edge (that `to_ref` parses and
 //! the `kind`/endpoint pair is permitted) lives in `controllers/links.rs`
 //! and is DB-free; this layer is pure persistence.
@@ -227,6 +227,52 @@ impl Model {
         .fetch_one(&mut *conn)
         .await?;
         Ok(row)
+    }
+
+    /// Move the live edges of a case merged into `to` (AUD-M24), on the
+    /// merge's transaction. Returns `(moved, withdrawn)`.
+    ///
+    /// An edge keeps its id and gains the survivor as `from_pid`. Where
+    /// the survivor already holds the same `(kind, to_ref, valid_from)`,
+    /// live or withdrawn, the survivor's row stands and the duplicate's is
+    /// withdrawn.
+    ///
+    /// # Errors
+    ///
+    /// When an update fails.
+    pub async fn move_to_survivor(
+        conn: &mut sqlx::PgConnection,
+        from: Uuid,
+        to: Uuid,
+    ) -> ModelResult<(Vec<Self>, Vec<Self>)> {
+        let moved = sqlx::query_as!(
+            Self,
+            r#"UPDATE entity_links d SET from_pid = $2
+               WHERE d.from_pid = $1 AND d.deleted_at IS NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM entity_links s
+                     WHERE s.from_pid = $2 AND s.kind = d.kind AND s.to_ref = d.to_ref
+                       AND s.valid_from IS NOT DISTINCT FROM d.valid_from)
+               RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
+                         id, from_pid, kind, to_ref, role, confidence, provenance,
+                         valid_from, valid_to, deleted_at AS "deleted_at: _""#,
+            from,
+            to,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        let withdrawn = sqlx::query_as!(
+            Self,
+            r#"UPDATE entity_links SET deleted_at = NOW()
+               WHERE from_pid = $1 AND deleted_at IS NULL
+               RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
+                         id, from_pid, kind, to_ref, role, confidence, provenance,
+                         valid_from, valid_to, deleted_at AS "deleted_at: _""#,
+            from,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok((moved, withdrawn))
     }
 
     /// Soft-delete every live outbound edge of one case, returning how

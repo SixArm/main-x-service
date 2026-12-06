@@ -69,7 +69,7 @@ WORKDIR /app/case/case-service-with-axum
 # `fluvio` (BUS-1 relay sink) feature stays off in the reference image;
 # enable at build time if a deployment needs a real broker.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin case-service
+RUN cargo build --release --locked --bin case-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

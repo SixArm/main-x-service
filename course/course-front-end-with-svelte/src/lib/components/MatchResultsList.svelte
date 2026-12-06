@@ -69,8 +69,7 @@
                                             r.breakdown.provider_score * 100
                                         ).toFixed(0)}%
                                     </li>{/if}
-                                {#if r.breakdown.educational_level_score != null}<li
-                                    >
+                                {#if r.breakdown.educational_level_score != null}<li>
                                         {t("results.score.level")}: {(
                                             r.breakdown
                                                 .educational_level_score * 100

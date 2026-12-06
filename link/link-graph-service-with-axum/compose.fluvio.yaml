@@ -9,17 +9,17 @@
 # this up only when you want to exercise the real bus consumer (the
 # `fluvio` cargo feature) for real:
 #
-#   podman compose -f compose.fluvio.yaml up -d
+#   scripts/fluvio-test-broker.sh up link/link-graph-service-with-axum     # from the repo root
 #   LINK_GRAPH_FLUVIO_ENDPOINT=127.0.0.1:9103 \
-#     cargo test --features fluvio --test fluvio_consumer -- --ignored
-#   podman compose -f compose.fluvio.yaml down -v
+#     cargo test --features fluvio --test fluvio_consumer -- --ignored   # in the crate, migrated DB_URL
+#   scripts/fluvio-test-broker.sh down link/link-graph-service-with-axum
 #
 # Podman, not Docker (agents/share/rust-axum-stack.md). Identical layout
 # to case-service's compose.fluvio.yaml (BUS-1) — copy-adapted, drift
 # accepted, same posture as compose.test.yaml existing per crate.
 services:
   sc:
-    image: docker.io/infinyon/fluvio:stable
+    image: docker.io/infinyon/fluvio:0.18.1
     container_name: mxi-link-graph-fluvio-sc
     hostname: sc
     ports:
@@ -31,23 +31,23 @@ services:
       - fluvio-metadata:/fluvio/metadata
 
   sc-setup:
+    image: localhost/mxi-fluvio-cli:0.18.1
     build:
-      context: .
-      dockerfile: Dockerfile.fluvio-cli
+      context: ../../ci/fluvio
     container_name: mxi-link-graph-fluvio-sc-setup
     environment:
-      RUST_LOG: info
-    entrypoint: >
-      /bin/sh -c "
-      fluvio profile add docker sc:9003 docker;
-      fluvio cluster spu register --id 5001 -p 0.0.0.0:9110 --private-server spu:9011;
-      exit 0;
-      "
+      RUST_LOG: warn
+      SPU_PUBLIC: "127.0.0.1:9110"
+      TOPICS: "mxi-person-events mxi-worker-events mxi-organization-events mxi-case-events mxi-place-events mxi-thing-events mxi-event-events mxi-course-events mxi-courseinstance-events mxi-care-pathway-events mxi-care-pathway-instance-events mxi-patient-flow-stay-events"
+    volumes:
+      - ../../ci/fluvio/setup.sh:/setup.sh:ro,z
+    entrypoint: ["/bin/sh", "/setup.sh"]
     depends_on:
       - sc
+      - spu
 
   spu:
-    image: docker.io/infinyon/fluvio:stable
+    image: docker.io/infinyon/fluvio:0.18.1
     container_name: mxi-link-graph-fluvio-spu
     hostname: spu
     volumes:

@@ -301,6 +301,10 @@ async fn list_persons_over_grpc_applies_sec_g3_disposition() {
     let reader = mint(&kid, &[]);
 
     let unique = uuid::Uuid::new_v4().simple().to_string();
+    // Tax IDs no earlier run has used: a shared one is a duplicate (AUD-M17).
+    let digits = uuid::Uuid::new_v4().as_u128() % 10_000;
+    let masked_tax = format!("9{digits:04}4321");
+    let full_tax = format!("1{digits:04}6789");
     let denied = client
         .create_person(bearer_request(
             create_request(format!("SecG3Denied{unique}"), None),
@@ -311,10 +315,7 @@ async fn list_persons_over_grpc_applies_sec_g3_disposition() {
         .into_inner();
     let masked = client
         .create_person(bearer_request(
-            create_request(
-                format!("SecG3Masked{unique}"),
-                Some("987654321".to_string()),
-            ),
+            create_request(format!("SecG3Masked{unique}"), Some(masked_tax.clone())),
             &writer,
         ))
         .await
@@ -322,7 +323,7 @@ async fn list_persons_over_grpc_applies_sec_g3_disposition() {
         .into_inner();
     let full = client
         .create_person(bearer_request(
-            create_request(format!("SecG3Full{unique}"), Some("123456789".to_string())),
+            create_request(format!("SecG3Full{unique}"), Some(full_tax.clone())),
             &writer,
         ))
         .await
@@ -381,7 +382,7 @@ async fn list_persons_over_grpc_applies_sec_g3_disposition() {
         .expect("a masked record must still appear, just redacted");
     assert_ne!(
         masked_hit.tax_id.as_deref(),
-        Some("987654321"),
+        Some(masked_tax.as_str()),
         "the mask obligation must redact tax_id, not pass it through verbatim"
     );
     assert!(
@@ -396,7 +397,7 @@ async fn list_persons_over_grpc_applies_sec_g3_disposition() {
         .expect("a record with no denying/masking rule must appear in full");
     assert_eq!(
         full_hit.tax_id.as_deref(),
-        Some("123456789"),
+        Some(full_tax.as_str()),
         "no obligation applies to the full record, so tax_id must be unredacted"
     );
 

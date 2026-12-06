@@ -1,8 +1,8 @@
 //! GDPR consent records tied to a [`Place`](crate::models::place::Place).
 //!
-//! A [`Consent`] captures one purpose-scoped permission ([`ConsentType`])
-//! with a lifecycle [`status`](Consent::status) and an optional expiry.
-//! [`Consent::is_active`] is the single decision point downstream code uses
+//! A [`Consent`](crate::models::consent::Consent) captures one purpose-scoped permission ([`ConsentType`](crate::models::consent::ConsentType))
+//! with a lifecycle [`status`](crate::models::consent::Consent::status) and an optional expiry.
+//! [`Consent::is_active`](crate::models::consent::Consent::is_active) is the single decision point downstream code uses
 //! to gate data processing — it accounts for both an explicit
 //! revoked/expired status and a passed expiry timestamp.
 //!

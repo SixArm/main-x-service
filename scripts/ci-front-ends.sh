@@ -43,14 +43,20 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT}"
 
+# `find` runs on its own so that its failure ends the script.
+found="$(find . -maxdepth 2 -type d -name '*-front-end-with-svelte')"
 front_ends="$(
-  find . -maxdepth 2 -type d -name '*-front-end-with-svelte' \
+  printf '%s\n' "${found}" \
     | sed 's|^\./||' \
     | while IFS= read -r d; do
         [ -f "${d}/package.json" ] && printf '%s\n' "${d}"
       done \
     | sort -u
 )"
+if [ -z "${front_ends}" ]; then
+  echo "ci-front-ends.sh: found no front-end under ${ROOT}" >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------- filters
 json=0

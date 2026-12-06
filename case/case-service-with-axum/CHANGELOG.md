@@ -9,6 +9,83 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Changed (breaking) — a remote Fluvio broker needs TLS (BUS-4)
+
+- Fluvio connections can now use mutual TLS: `CASE_FLUVIO_TLS_DOMAIN`,
+  `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE`. A broker that is not
+  on loopback and has none is refused, and the relay does not start,
+  unless `CASE_FLUVIO_ALLOW_INSECURE=true`. Before this, events always
+  crossed the network in clear.
+
+### Fixed — requests were not counted (AUD-M27)
+
+- `http_requests_total` was declared and never incremented. It now updates on every answer.
+
+### Added — batch deduplicate reaches the whole registry (AUD-M22)
+
+- `deduplicate` takes `limit` and `after` and answers `next_after`, so
+  successive calls take every record as a probe; before, records past the
+  first 1,000 were never probes.
+
+### Fixed — request-path index writes run off the runtime (AUD-M21)
+
+- Indexing after a create, update, delete, merge or erasure waited for the
+  writer lock and committed on a runtime thread. It now runs on the blocking
+  pool, and the response still waits for it.
+
+### Fixed — a merge moves cross-service links to the survivor (AUD-M24)
+
+- The merged case's links stayed on the retired record, so the survivor
+  did not list them and erasing it did not withdraw them. They now move in
+  the merge transaction. Where the survivor already holds the same link, the
+  other is withdrawn. Links stranded by earlier merges are not repaired.
+
+### Fixed — `merged` events name the retired record (AUD-G11)
+
+- The `merged` event had no `merged_from`. The link-graph aggregator
+  refused it as invalid and kept it in `dead_letters`, so it never moved the
+  merged record's edges. The field is now set. Events published before this
+  change are not repaired.
+
+### Added — `deduplicate` says what it covered (AUD-M19)
+
+- The response has `all_records_scanned` and `all_pairs_compared`. A scan
+  reads only part of a large registry, and nothing said so before. The
+  coverage itself is unchanged.
+
+### Added — search catch-up (AUD-G9)
+
+- Each replica now catches its search index up with writes made elsewhere or
+  missed here, erasures included. New migration, four `case_search_*` metrics,
+  `CASE_SEARCH_SYNC_INTERVAL_MS` and `CASE_SEARCH_SYNC_BATCH_SIZE`. The first
+  start after upgrading reads every case once. The index write runs off the
+  async runtime.
+
+### Fixed — default event topic (AUD-G13)
+
+- The default topic is now `mxi-case-events`; Fluvio refuses the dots used
+  before, so the real-broker relay could not publish with the default.
+
+### Fixed — duplicates missed among namesakes
+
+- With more than 200 search candidates, a case sharing the exact title
+  of a new one could be left out and the duplicate not flagged. Every case
+  with that title is now compared too, up to 1,000, in
+  duplicate check, batch deduplication and bulk import (AUD-M15). New index migration `2026120500000001`.
+
+### Added — outbox metrics
+
+- `/metrics.prom` now reports the event outbox backlog, the age of the next
+  row to send, whether that read worked, and failed sends
+  (`case_outbox_*`, AUD-M6).
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

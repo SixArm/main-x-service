@@ -28,7 +28,7 @@
 //!    even when a pathway has neither a strong identifier nor a
 //!    provider-scoped code recorded.
 //!
-//! A row satisfying none of the above is **keyless** ([`is_keyless`]):
+//! A row satisfying none of the above is **keyless** ([`is_keyless`](crate::bulk::stable_key::is_keyless)):
 //! there is no target to upsert onto, so the import pipeline routes it
 //! through duplicate detection instead of a blind create (§6).
 

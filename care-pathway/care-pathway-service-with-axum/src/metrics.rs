@@ -18,6 +18,10 @@
 //! | `care_pathway_updated_total` | counter | — |
 //! | `care_pathway_deleted_total` | counter | — |
 //! | `care_pathway_merged_total` | counter | — |
+//! | `care_pathway_search_index_lag_seconds` | gauge | — |
+//! | `care_pathway_search_index_pending_records` | int gauge | — |
+//! | `care_pathway_search_index_failures_total` | counter | — |
+//! | `care_pathway_search_sync_batches_total` | counter | — |
 //! | `http_requests_total` | counter vec | `method`, `path`, `status` |
 //! | `care_pathway_flow_value_adding_ratio` | gauge vec | `pathway` |
 //! | `care_pathway_flow_lead_time_p90_days` | gauge vec | `pathway` |
@@ -57,11 +61,55 @@
 
 use std::sync::OnceLock;
 
-use prometheus::{Counter, Encoder, Gauge, GaugeVec, IntCounterVec, Opts, Registry, TextEncoder};
+use prometheus::{
+    Counter, Encoder, Gauge, GaugeVec, IntCounterVec, IntGauge, Opts, Registry, TextEncoder,
+};
 
 /// Content type for the Prometheus text-exposition format. Set this on
 /// the HTTP response serving [`Metrics::render`].
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4";
+
+/// Register and return the search catch-up gauges and counters: lag,
+/// pending records, failures and committed batches.
+fn search_catch_up_collectors(registry: &Registry) -> (Gauge, IntGauge, Counter, Counter) {
+    let care_pathway_search_index_lag_seconds = Gauge::with_opts(Opts::new(
+        "care_pathway_search_index_lag_seconds",
+        "Age in seconds of the oldest change this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let care_pathway_search_index_pending_records = IntGauge::with_opts(Opts::new(
+        "care_pathway_search_index_pending_records",
+        "Changed care_pathways this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let care_pathway_search_index_failures_total = Counter::with_opts(Opts::new(
+        "care_pathway_search_index_failures_total",
+        "Total search indexing or catch-up synchronization failures.",
+    ))
+    .expect("static counter opts are always valid");
+    let care_pathway_search_sync_batches_total = Counter::with_opts(Opts::new(
+        "care_pathway_search_sync_batches_total",
+        "Total search catch-up batches committed.",
+    ))
+    .expect("static counter opts are always valid");
+    for collector in [
+        Box::new(care_pathway_search_index_lag_seconds.clone())
+            as Box<dyn prometheus::core::Collector>,
+        Box::new(care_pathway_search_index_pending_records.clone()),
+        Box::new(care_pathway_search_index_failures_total.clone()),
+        Box::new(care_pathway_search_sync_batches_total.clone()),
+    ] {
+        registry
+            .register(collector)
+            .expect("registering a freshly-constructed collector cannot fail");
+    }
+    (
+        care_pathway_search_index_lag_seconds,
+        care_pathway_search_index_pending_records,
+        care_pathway_search_index_failures_total,
+        care_pathway_search_sync_batches_total,
+    )
+}
 
 /// Process-wide Prometheus registry plus the standard metric handles.
 ///
@@ -88,6 +136,15 @@ pub struct Metrics {
 
     /// HTTP requests handled, labeled by `method`, `path`, and `status`.
     pub http_requests_total: IntCounterVec,
+
+    /// Age in seconds of the oldest change this replica has not indexed.
+    pub care_pathway_search_index_lag_seconds: Gauge,
+    /// Changed care pathways this replica has not indexed.
+    pub care_pathway_search_index_pending_records: IntGauge,
+    /// Search indexing and catch-up failures.
+    pub care_pathway_search_index_failures_total: Counter,
+    /// Search catch-up batches committed.
+    pub care_pathway_search_sync_batches_total: Counter,
 
     /// Cohort value-adding ratio per pathway (`pathway` = pid).
     pub flow_value_adding_ratio: GaugeVec,
@@ -205,6 +262,7 @@ impl Metrics {
     /// Called once by [`Metrics::global`]. The `.expect`s are infallible:
     /// the opts are static and the collectors are freshly constructed, so
     /// neither construction nor registration can fail at runtime.
+    #[allow(clippy::too_many_lines)] // one flat list of collector definitions
     fn new() -> Self {
         let registry = Registry::new();
 
@@ -252,6 +310,13 @@ impl Metrics {
             .register(Box::new(http_requests_total.clone()))
             .expect("registering a freshly-constructed collector cannot fail");
 
+        let (
+            care_pathway_search_index_lag_seconds,
+            care_pathway_search_index_pending_records,
+            care_pathway_search_index_failures_total,
+            care_pathway_search_sync_batches_total,
+        ) = search_catch_up_collectors(&registry);
+
         let flow = FlowGauges::register_into(&registry);
         let FlowGauges {
             value_adding_ratio: flow_value_adding_ratio,
@@ -271,6 +336,10 @@ impl Metrics {
             care_pathway_deleted_total,
             care_pathway_merged_total,
             http_requests_total,
+            care_pathway_search_index_lag_seconds,
+            care_pathway_search_index_pending_records,
+            care_pathway_search_index_failures_total,
+            care_pathway_search_sync_batches_total,
             flow_value_adding_ratio,
             flow_lead_time_p90_days,
             flow_coverage_ratio,
@@ -370,6 +439,37 @@ impl Metrics {
             .expect("text encoder writes to a Vec which never fails");
         String::from_utf8(buf).expect("Prometheus text encoder produces UTF-8")
     }
+}
+
+/// Count each answer in `http_requests_total`, labelled by route template.
+///
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
+pub async fn track_http_requests_mw(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
+    // A caller chooses the method, so only known ones name a series.
+    let method = match req.method().as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") => {
+            known.to_owned()
+        }
+        _ => "OTHER".to_owned(),
+    };
+    let response = next.run(req).await;
+    let status = response.status().as_u16().to_string();
+    let metrics = Metrics::global();
+    metrics
+        .http_requests_total
+        .with_label_values(&[&method, &path, &status])
+        .inc();
+    response
 }
 
 /// Tests for the Prometheus registry and text rendering. DB-free.

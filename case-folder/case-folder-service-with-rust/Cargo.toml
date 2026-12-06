@@ -11,7 +11,7 @@ description = "Case folder service — NHS paper case-note folder location track
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-NC-SA-4.0"
 
 [dependencies]
-axa = { version = "0.20" }
+axa = { version = "0.24", features = ["ratelimit"] }
 
 tokio = { version = "1.54", default-features = false, features = [
     "macros",
@@ -27,6 +27,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 thiserror = "2"
+prometheus = { version = "0.14", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls-no-provider"] }
 # `rustls-no-provider` brings no crypto backend; `ring` is the family's (aws-lc-rs
 # is deliberately absent). With one provider feature enabled, rustls selects it
@@ -52,8 +53,10 @@ path = "src/bin/main.rs"
 required-features = []
 
 [dev-dependencies]
-axa-test = "0.11"
-axa = { version = "0.20", features = ["ratelimit"] }
+# A throwaway certificate for the local TLS server that records which key
+# exchange group a client negotiates.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+axa-test = "0.15"
 serial_test = "4.0.1"
 
 # Faster dev builds: line tables are enough for backtraces and panics, and

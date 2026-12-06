@@ -6,7 +6,7 @@
 //! [`PersonIndex`] owns the on-disk [`Index`](tantivy::Index), a cached
 //! [`PersonIndexSchema`], and a long-lived [`IndexReader`](tantivy::IndexReader); it offers
 //! create/open, writer/reader accessors, manual reload, stats, and
-//! optimize. [`SearchEngine`](crate::search::SearchEngine) is the higher-level
+//! optimize. [`SearchEngine`] is the higher-level
 //! wrapper most code should use.
 
 use std::path::Path;

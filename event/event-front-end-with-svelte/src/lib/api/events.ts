@@ -17,13 +17,28 @@ import { API_BASE_URL } from "#lib/config.js";
 export interface SearchOptions {
   q: string;
   limit?: number;
-  offset?: number;
   fuzzy?: boolean;
   mask_sensitive?: boolean;
   date_from?: string;
   date_to?: string;
   event_status?: string;
   event_type?: string;
+}
+
+/** One page of events from {@link EventRepository.search} or `nextPage`. */
+export interface EventPage {
+  items: Event[];
+  total: number;
+  /** The next page's path, or `null` on the last page. */
+  next: string | null;
+}
+
+type SearchPayload = Event[] | { events: Event[]; total?: number };
+
+/** The service may answer a bare array or an `{ events, total }` object. */
+function toPage(data: SearchPayload, next: string | null): EventPage {
+  if (Array.isArray(data)) return { items: data, total: data.length, next };
+  return { items: data.events, total: data.total ?? data.events.length, next };
 }
 
 /**
@@ -62,30 +77,32 @@ export class EventRepository {
    * see any of their spec §13 for the full account).
    *
    * @param opts - Query and filter parameters.
-   * @returns The matching events plus a total count for pagination.
+   * @returns The matching events, this page's count and the next page's path.
    * @throws {ApiError} On a non-success response.
    */
-  async search(
-    opts: SearchOptions,
-  ): Promise<{ items: Event[]; total: number }> {
-    const data = await this.http.get<
-      Event[] | { events: Event[]; total?: number }
-    >("/api/events/search", {
-      query: {
-        q: opts.q,
-        limit: opts.limit,
-        offset: opts.offset,
-        fuzzy: opts.fuzzy,
-        mask_sensitive: opts.mask_sensitive,
-        date_from: opts.date_from,
-        date_to: opts.date_to,
-        event_status: opts.event_status,
-        event_type: opts.event_type,
+  async search(opts: SearchOptions): Promise<EventPage> {
+    const { data, next } = await this.http.getWithLink<SearchPayload>(
+      "/api/events/search",
+      {
+        query: {
+          q: opts.q,
+          limit: opts.limit,
+          fuzzy: opts.fuzzy,
+          mask_sensitive: opts.mask_sensitive,
+          date_from: opts.date_from,
+          date_to: opts.date_to,
+          event_status: opts.event_status,
+          event_type: opts.event_type,
+        },
       },
-    });
-    // Service may return a bare array (no total) or a `{ events, total }` object.
-    if (Array.isArray(data)) return { items: data, total: data.length };
-    return { items: data.events, total: data.total ?? data.events.length };
+    );
+    return toPage(data, next);
+  }
+
+  /** Fetch the page a previous {@link search} named in `next`. */
+  async nextPage(next: string): Promise<EventPage> {
+    const page = await this.http.getWithLink<SearchPayload>(next);
+    return toPage(page.data, page.next);
   }
 
   /** Fetch a single event by id. @throws {ApiError} 404 when absent. */

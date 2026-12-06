@@ -15,7 +15,7 @@
 //! returns `409` on the second half of every pair — EX-1 confirmed this
 //! live against a running service — so seeding through it would
 //! silently drop half the fixture. This task instead calls the
-//! **model-layer create** ([`PgPersonRepository::create`]) directly.
+//! **model-layer create** (`PgPersonRepository::create`) directly.
 //! That insert has no duplicate check, and — because no event publisher
 //! or audit log is attached to the repository here — writes no audit
 //! row and publishes no event either. This is **deliberate for a seed

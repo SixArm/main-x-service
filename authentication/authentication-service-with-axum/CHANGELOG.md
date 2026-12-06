@@ -10,6 +10,44 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Fixed — OpenID Connect could not reach an `https` provider
+
+- With the `oidc` feature, the HTTP client had no TLS, so enterprise sign-in
+  failed against every `https` identity provider. It now uses `rustls` and
+  the system's certificate store.
+
+### Added — outbound key exchange is measured (PQC-3)
+
+- Tests record, at a local TLS server, that the SMTP transport, the SIEM
+  export client and the OpenID Connect client negotiate `X25519MLKEM768`.
+  `rcgen` is a new dev-dependency.
+
+### Added — OTLP export (AUD-M8)
+
+- Spans and request durations export over OTLP/gRPC when `OTLP_ENDPOINT`
+  is set, and responses carry a `traceparent`. The sign-in link is not logged while export is on.
+
+### Fixed — requests were not counted (AUD-M27)
+
+- `http_requests_total` was declared and never incremented. It now updates on every answer.
+
+### Fixed — SIEM export counted rejected records as delivered
+
+- A collector's OTLP partial success was ignored. The batch's `id` range
+  and rejected count are now kept in `siem_export_rejections` (run the
+  migration), counted by `auth_siem_rejected_records_total` and logged as an
+  error. They are not replayed; OTLP does not say which records they were.
+- Redirects are no longer followed: a redirected export became a `GET` whose
+  `200` read as delivery.
+- A `2xx` with a body that is not an OTLP response now retains the cursor.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

@@ -31,7 +31,7 @@ when the durable bus lands). Event kinds:
 | `ward_created` / `ward_updated` / `ward_deleted` (likewise bay, bed) | topology CRUD |
 | `bed_state_changed` | every bed transition, with from/to state + reason |
 | `stay_admitted` / `stay_transferred` / `stay_discharge_ready` / `stay_discharged` | journey flows |
-| `bed_request_created` / `bed_request_allocated` / `bed_request_cancelled` | demand queue |
+| `bed_request_created` / `bed_request_allocated` / `bed_request_cancelled` / `bed_request_reopened` | demand queue |
 | `infection_flagged` / `infection_cleared` | IPC flags |
 | `red_green_recorded` | day journal |
 

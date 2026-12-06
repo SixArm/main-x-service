@@ -374,7 +374,7 @@ async fn freshness(State(ctx): State<AppContext>) -> Result<Response> {
     let topics: Vec<TopicFreshness> = rows
         .iter()
         .map(|(topic, occurred)| TopicFreshness {
-            entity: entity_from_topic(topic).to_string(),
+            entity: entity_from_topic(topic),
             last_occurred_at: *occurred,
             lag_seconds: now.as_second() - occurred.as_second(),
         })

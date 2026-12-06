@@ -1,6 +1,6 @@
-//! Registers a shared Main Worker Service [`Client`] in the router as an
+//! Registers a shared Main Worker Service `Client` in the router as an
 //! Axum extension. Mirrors the Main Patient Service initializer:
-//! a [`RoutingClient`] checks an override slot at request time so tests
+//! a `RoutingClient` checks an override slot at request time so tests
 //! can inject a stub after the app has booted.
 
 use async_trait::async_trait;

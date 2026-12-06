@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id\n         FROM persons p\n         WHERE p.deceased = TRUE\n           AND COALESCE(p.deceased_datetime, p.updated_at) < $1\n           AND p.erased_at IS NULL\n           AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY COALESCE(p.deceased_datetime, p.updated_at) ASC\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "persons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a48e08a32f496c8ae32650ae26fcce83c9432f37d473e432d12136a6d9dc6241"
+}

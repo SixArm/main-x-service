@@ -333,7 +333,7 @@
         </p>
     {/if}
     <div class="board-wrap" data-testid="instance-board">
-        <Willow>
+        <Willow fonts={false}>
             <Kanban
                 {cards}
                 {columns}

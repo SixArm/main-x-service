@@ -63,8 +63,8 @@
 </script>
 
 <div class="svar-grid-wrap">
-    <Willow>
-        <FilterTheme>
+    <Willow fonts={false}>
+        <FilterTheme fonts={false}>
             <div class="filter-wrap">
                 <FilterBar
                     fields={filterFields}

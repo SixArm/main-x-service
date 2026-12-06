@@ -257,6 +257,13 @@ async fn admit(
         None
     };
     let bed = lock_bed(&mut txn, payload.bed_pid).await?;
+    // A reserved bed takes only the request it is reserved for. The bed
+    // lock makes this hold against a concurrent allocation.
+    if locked_request.is_none() && bed.state == "reserved" {
+        return Err(unprocessable(
+            "bed is reserved; admit with the bed request it is reserved for",
+        ));
+    }
     if let Some(request) = &locked_request {
         if request.status == "allocated" && bed.state != "reserved" {
             return Err(unprocessable(&format!(
@@ -625,6 +632,11 @@ async fn transfer(
     }
     let infectious = is_infectious(&ctx.db, stay.pid).await?;
     let mut txn = ctx.db.begin().await?;
+    // Canonical lock order: the patient's reservation (a bed request)
+    // first, then beds, matching `admit` and `allocate`.
+    let reservation =
+        bed_requests::Model::lock_reservation(&mut *txn, payload.to_bed_pid, &stay.person_ref)
+            .await?;
     // Lock both beds in pid order (deadlock avoidance), then re-load.
     let (first, second) = if from_bed_pid < payload.to_bed_pid {
         (from_bed_pid, payload.to_bed_pid)
@@ -639,6 +651,12 @@ async fn transfer(
         (bed_b, bed_a)
     };
     assert_unoccupied(&mut txn, to_bed.pid).await?;
+    let to_reserved = to_bed.state == "reserved";
+    if to_reserved && reservation.is_none() {
+        return Err(unprocessable(
+            "destination bed is reserved for another patient",
+        ));
+    }
     // Destination eligibility (same rules as allocation): a stay with
     // an uncleared transmissible flag may only move to a side room /
     // isolation-capable bed (spec `infection-control.md`).
@@ -669,8 +687,8 @@ async fn transfer(
         sex: payload.override_sex,
         ward_fit: payload.override_ward_fit,
     };
-    // Reserved destinations are permitted for a directed transfer when
-    // the reservation is being consumed; only genuine breaches refuse.
+    // A destination reserved for this patient is permitted (checked
+    // above); only genuine breaches refuse.
     let breaches: Vec<_> = crate::flow::allocation::breaches(&facts, &requirements, overrides)
         .into_iter()
         .filter(|b| {
@@ -708,6 +726,17 @@ async fn transfer(
         },
     )
     .await?;
+    // Moving into the reserved bed uses the reservation up.
+    if to_reserved && let Some(request) = reservation {
+        bed_requests::Model::resolve(
+            &mut *txn,
+            request.id,
+            "fulfilled",
+            chrono::Utc::now().into(),
+        )
+        .await?
+        .ok_or_else(|| unprocessable("bed request can no longer be fulfilled"))?;
+    }
     let snapshot = serde_json::json!({
         "ward_pid": to_ward.pid.to_string(),
         "from_bed_pid": from_bed_pid.to_string(),

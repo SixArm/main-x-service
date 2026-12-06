@@ -327,6 +327,14 @@ fn tally_mac(report: &mut ChainReport, verdict: &super::mac::MacVerdict) -> bool
 /// Verify a run of audit rows supplied in **ascending `seq` order**.
 #[must_use]
 pub fn verify(rows: &[audit_log::Model]) -> ChainReport {
+    verify_from(None, rows)
+}
+
+/// [`verify`] for a run that continues from a row whose hash is
+/// `predecessor`, so the first row's link is checked too. `None` for a run
+/// with no predecessor, or one that is unchained.
+#[must_use]
+pub fn verify_from(predecessor: Option<String>, rows: &[audit_log::Model]) -> ChainReport {
     let mut report = ChainReport {
         rows: rows.len(),
         intact: 0,
@@ -343,7 +351,7 @@ pub fn verify(rows: &[audit_log::Model]) -> ChainReport {
     };
     // `None` = no expectation yet (start of run, or just after an
     // unchained row). `Some(x)` = the next row must carry `prev_hash == x`.
-    let mut expected_prev: Option<Option<String>> = None;
+    let mut expected_prev: Option<Option<String>> = predecessor.map(Some);
 
     for row in rows {
         let Some(stored) = row.hash.as_deref() else {

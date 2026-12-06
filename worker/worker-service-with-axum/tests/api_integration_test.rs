@@ -2271,3 +2271,82 @@ async fn records_verify_checks_the_newest_assessments() {
         "an edit to the newest assessment must be in a capped window: {report}"
     );
 }
+
+/// AUD-C11: a soft-deleted worker is still verified. It used to be
+/// skipped, so an edit to it, or a deletion made in SQL, went unseen.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL database"]
+async fn a_deleted_record_is_still_verified() {
+    let app = common::create_test_router().await;
+    let payload = |tag: &str| {
+        json!({
+            "name": { "family": format!("{tag}{}", uuid::Uuid::new_v4().simple()), "given": ["Ann"] },
+            "gender": "female",
+            "identifiers": [{
+                "identifier_type": "SSN",
+                "system": "http://hl7.org/fhir/sid/us-ssn",
+                "value": format!("SSN-{}", uuid::Uuid::new_v4())
+            }]
+        })
+    };
+    let deleted = create_worker(&app, &payload("Deleted")).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/workers/{deleted}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{:?}", response.status());
+
+    // A merge soft-deletes the duplicate by another path.
+    let main = create_worker(&app, &payload("Main")).await;
+    let duplicate = create_worker(&app, &payload("Duplicate")).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/workers/merge")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "main_worker_id": main,
+                        "duplicate_worker_id": duplicate
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{:?}", response.status());
+    assert!(
+        !is_mismatched(&app, duplicate).await,
+        "a merged-away record must verify: {}",
+        record_integrity_report(&app).await
+    );
+
+    assert!(
+        !is_mismatched(&app, deleted).await,
+        "a deletion the service made must verify: {}",
+        record_integrity_report(&app).await
+    );
+
+    let conn = common::db().await;
+    sqlx::query(
+        "UPDATE worker_names SET family = family || ' (edited in SQL)' \
+         WHERE worker_id = $1 AND is_primary",
+    )
+    .bind(deleted)
+    .execute(&conn)
+    .await
+    .expect("tamper");
+    let flagged = is_mismatched(&app, deleted).await;
+    common::purge_record(&conn, deleted).await;
+    assert!(flagged, "an edit to a deleted record must be flagged");
+}

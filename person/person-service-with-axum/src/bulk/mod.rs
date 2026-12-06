@@ -7,35 +7,35 @@
 //! format.
 //!
 //! Module map:
-//! - [`store`] — the [`ArtifactStore`](store::ArtifactStore) abstraction
+//! - [`store`](crate::bulk::store) — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction
 //!   (local-filesystem impl for dev/test; S3 in deployment).
-//! - [`jsonl`] — the streaming JSONL codec (person wire type per line).
-//! - [`stable_key`] — person's declared upsert key (§10.1).
-//! - [`error_report`] — the per-row error report (§7).
-//! - [`pipeline`] — the pure-ish
-//!   [`process_import_job`](pipeline::process_import_job) /
-//!   [`process_export_job`](pipeline::process_export_job) core (the
+//! - [`jsonl`](crate::bulk::jsonl) — the streaming JSONL codec (person wire type per line).
+//! - [`stable_key`](crate::bulk::stable_key) — person's declared upsert key (§10.1).
+//! - [`error_report`](crate::bulk::error_report) — the per-row error report (§7).
+//! - `pipeline` — the pure-ish
+//!   [`process_import_job`](crate::bulk::pipeline::process_import_job) /
+//!   [`process_export_job`](crate::bulk::pipeline::process_export_job) core (the
 //!   testable heart of the worker).
-//! - [`worker`] — the axa `BackgroundWorker` that drains `bulk_jobs`.
-//! - [`handlers`] — the REST surface (§4).
+//! - [`worker`](crate::bulk::worker) — the axa `BackgroundWorker` that drains `bulk_jobs`.
+//! - `handlers` — the REST surface (§4).
 //!
 //! Export masking + `include_soft_deleted` gating (rollout step 3) are
 //! implemented: an export defaults to the **masked** read view
-//! ([`MaskingProfile::Masked`]) and only an elevated caller may request
+//! ([`MaskingProfile::Masked`](crate::bulk::MaskingProfile::Masked)) and only an elevated caller may request
 //! the **full** (unmasked) profile or soft-deleted inclusion; every
 //! export is audited.
 //!
 //! **CSV** (rollout step 2b, BLK-2) is wired end-to-end: [`csv`] is a
-//! full peer of [`jsonl`] in [`BulkFormat`], the import/export worker
+//! full peer of [`jsonl`](crate::bulk::jsonl) in [`BulkFormat`](crate::bulk::BulkFormat), the import/export worker
 //! dispatches on `job.format`, and a **keyless row** (no strong
 //! identifier, no `tax_id`, no explicit `id` of its own — see
-//! [`stable_key::is_keyless`]) runs through the same search-blocking +
+//! [`stable_key::is_keyless`](crate::bulk::stable_key::is_keyless)) runs through the same search-blocking +
 //! matcher duplicate detection `POST /check-duplicates` uses, routing a
 //! likely duplicate to the stored [`crate::db::review_queue`]
 //! (`provenance = "import"`) instead of a blind create (§6).
 //!
 //! **Parquet** (rollout step 4, BLK-3) is **export-only**, per §12's lean,
-//! and **feature-gated** — [`parquet_format`] and its `arrow`/`parquet`
+//! and **feature-gated** — `parquet_format` and its `arrow`/`parquet`
 //! dependencies only exist behind this crate's own `parquet` Cargo
 //! feature (off by default), so a deployment that never needs it carries
 //! none of that weight. `process_export_job` returns a clean error rather
@@ -48,7 +48,7 @@
 //! than silently leaking or ignoring the flag).
 
 /// The shared column-flattening declaration (§5) — [`csv`] and
-/// [`parquet_format`] both render it, neither redeclares it.
+/// `parquet_format` both render it, neither redeclares it.
 pub mod columns;
 /// CSV codec — the operator/spreadsheet format (§5 flattening).
 pub mod csv;
@@ -138,7 +138,7 @@ pub const MAX_IMPORT_ROW_BYTES: usize = 4 * 1024 * 1024;
 
 /// SEC-B2 — the maximum number of records a single **export** may
 /// materialise. A caller-supplied `limit` is clamped to this
-/// ([`pipeline::clamp_export_limit`](pipeline::clamp_export_limit)), so an
+/// ([`pipeline::clamp_export_limit`]), so an
 /// export can never be asked to buffer an unbounded result set.
 pub const MAX_EXPORT_ROWS: u64 = 1_000_000;
 
@@ -197,10 +197,10 @@ impl BulkKind {
 /// The file format of a bulk job. All three are recognised **tokens**
 /// regardless of build configuration — `parse`/`as_str` never depend on
 /// the `parquet` Cargo feature, so a client's request is always
-/// understood the same way. What the feature gates is [`Parquet`]'s
+/// understood the same way. What the feature gates is `Parquet`'s
 /// *encoder* ([`pipeline::process_export_job`] returns a clean error
 /// rather than a silent JSONL substitution when the feature is off), and
-/// [`Parquet`] is refused for **import** at the handler regardless of the
+/// `Parquet` is refused for **import** at the handler regardless of the
 /// feature (export-only, §12 lean — see [`is_export_only`](Self::is_export_only)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -218,7 +218,7 @@ pub enum BulkFormat {
     /// inferred from the bytes safely.
     Tsv,
     /// Parquet — columnar, analytics-oriented, **export-only**
-    /// ([`parquet_format`] codec, behind the `parquet` Cargo feature).
+    /// (`parquet_format` codec, behind the `parquet` Cargo feature).
     Parquet,
 }
 

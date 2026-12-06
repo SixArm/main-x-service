@@ -6,7 +6,7 @@
 //! block of NHS **ODS** (Organisation Data Service) metadata: the ODS code,
 //! record class, assigning authority, roles, relationships, and succession
 //! records. The ODS field shapes themselves live in the sibling
-//! [`ods`](crate::models::ods) module; this file composes them onto the
+//! [`ods`] module; this file composes them onto the
 //! aggregate and adds convenience accessors
 //! ([`primary_role`](Organization::primary_role),
 //! [`predecessors`](Organization::predecessors), …).

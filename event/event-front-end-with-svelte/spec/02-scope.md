@@ -12,7 +12,7 @@
 - Merge UI (preview + execute).
 - Per-record audit log view.
 - SVAR Calendar view (`/calendar`) with drag-to-reschedule.
-- Authentication (BFF): magic-link sign-in (`/signin`, `/verify`), httpOnly session cookie, server-side PASETO exchange, `/api/proxy` reverse proxy — see §13 T-23. CSRF on mutating browser→BFF calls is **not yet done** (§16 OQ-3).
+- Authentication (BFF): magic-link sign-in (`/signin`, `/verify`), httpOnly session cookie, server-side PASETO exchange, `/api/proxy` reverse proxy — see §13 T-23. Mutating browser→BFF calls need CSRF proof (§9).
 - i18n / locale switching (13 locales via Lily `LocalePicker`; the `/signin` and `/verify` pages are not yet translated — plain English only, a known follow-up).
 - Theme switcher (Lily `ThemePicker`).
 

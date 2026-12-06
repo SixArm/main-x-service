@@ -90,8 +90,8 @@
     }
 </script>
 
-<GridTheme>
-    <FilterTheme>
+<GridTheme fonts={false}>
+    <FilterTheme fonts={false}>
         <div class="filter-wrap">
             <FilterBar
                 fields={filterFields}

@@ -68,6 +68,7 @@ case-folder-service-with-rust/
     ├── nhs.rs                   Modulus 11 + formatter + unit tests
     ├── controllers/
     │   ├── mod.rs
+    │   ├── metrics.rs           GET /metrics.prom
     │   ├── healthz.rs           GET /healthz
     │   ├── stats.rs             GET /api/stats + latest_move_per_folder
     │   ├── folders.rs           list / create / show / history

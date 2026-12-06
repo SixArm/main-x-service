@@ -10,7 +10,7 @@
 //! scaffolding exist, shared with the FHIR `$export` worker). This is a
 //! **synchronous** v1: it renders the response on the request path
 //! rather than queuing a job, bounded by the same per-cohort instance
-//! cap ([`load_cohort`]) every other cohort endpoint in this crate
+//! cap (`load_cohort`) every other cohort endpoint in this crate
 //! already uses. Promoting it to a T-10 job is tracked as follow-up,
 //! not silently dropped.
 //!

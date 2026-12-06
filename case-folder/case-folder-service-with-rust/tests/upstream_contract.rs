@@ -196,14 +196,14 @@ async fn live_thing_and_event_services_round_trip_cf_x1_contract() {
     assert_ne!(m1.id, m2.id);
 
     let folder_moves = event_client.list_for_folder(folder1.id).await.unwrap();
-    assert_eq!(folder_moves.len(), 2, "{folder_moves:?}");
+    assert_eq!(folder_moves.moves.len(), 2, "{folder_moves:?}");
 
     let patient_moves = event_client.list_for_patient(patient_id).await.unwrap();
-    assert_eq!(patient_moves.len(), 2, "{patient_moves:?}");
+    assert_eq!(patient_moves.moves.len(), 2, "{patient_moves:?}");
 
     let recent_moves = event_client.list_recent(10).await.unwrap();
     assert!(recent_moves.iter().any(|m| m.id == m1.id));
 
     let all_moves = event_client.list_all().await.unwrap();
-    assert!(all_moves.iter().any(|m| m.id == m2.id));
+    assert!(all_moves.moves.iter().any(|m| m.id == m2.id));
 }

@@ -31,6 +31,10 @@
 services:
   postgres:
     image: docker.io/library/postgres:18-alpine
+    # PostgreSQL 18 offers classical groups only until told otherwise; the
+    # hybrid needs OpenSSL 3.5+ (spec/post-quantum-cryptography). It has no
+    # effect while TLS is off, as it is on this stack.
+    command: ["postgres", "-c", "ssl_groups=X25519MLKEM768:X25519:prime256v1"]
     container_name: mxi-example-postgres
     environment:
       POSTGRES_USER: postgres
@@ -91,6 +95,8 @@ services:
       # Plain traffic stays on this host's private network.
       DB_ALLOW_INSECURE: "true"
       RUST_LOG: ${RUST_LOG:-info}
+      # Signs page cursors; no default, so no key is in this repository.
+      CURSOR_KEY: ${CURSOR_KEY:?set CURSOR_KEY, e.g. openssl rand -base64 48}
     ports:
       - "8089:5150" # <- swap: this crate's internal port (5150/8080/5160)
     depends_on:

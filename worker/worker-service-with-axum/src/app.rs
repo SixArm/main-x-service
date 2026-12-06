@@ -1,6 +1,6 @@
 //! Application wiring: configuration, the router, the command line, and
 //! the boot used by tests. Boot-time singletons are built in
-//! [`App::after_routes`] and carried in shared state.
+//! [`App::after_routes`](crate::app::App::after_routes) and carried in shared state.
 
 use axa::opentelemetry::Telemetry;
 use axa::{
@@ -136,6 +136,7 @@ impl App {
     /// search-engine initialization fails; domain errors are stringified
     /// into [`axa::Error::string`].
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         let state = Self::shared_state(ctx).await?;
         // Key rotation and policy edits without a restart: both loops are
         // no-ops unless their source is configured
@@ -155,6 +156,14 @@ impl App {
         // unless `WORKER_EVENT_TRANSPORT=outbox` AND `WORKER_EVENT_RELAY`
         // are both set, so the default `memory` transport is unchanged.
         crate::relay::spawn(ctx.db.clone());
+        // Catch this replica's search index up with writes made elsewhere
+        // or missed here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(
+            ctx.db.clone(),
+            state.worker_repository.clone(),
+            state.search_engine.clone(),
+            &state.config.search,
+        );
         // Mount Swagger UI, then the blanket auth-enforcement middleware
         // (spec §13 T-1b: default-off, gated by `WORKER_REQUIRE_AUTH` read
         // here at construction — restart to change; the ABAC policy from
@@ -195,6 +204,7 @@ impl App {
         tasks.register(crate::tasks::encryption_key::EncryptionKey);
         tasks.register(crate::tasks::assessment_reencrypt::AssessmentReencrypt);
         tasks.register(crate::tasks::retention_sweep::RetentionSweep);
+        tasks.register(crate::tasks::search::SearchReindex);
     }
 }
 
@@ -246,7 +256,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::db::MIGRATOR`]).

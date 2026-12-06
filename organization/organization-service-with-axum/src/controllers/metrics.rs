@@ -23,7 +23,7 @@ use crate::metrics::{self, Metrics};
 /// infallible (a static header value plus an owned body).
 #[debug_handler]
 async fn metrics_prom() -> Result<Response> {
-    let body = Metrics::global().render();
+    let body = Metrics::global().render() + &crate::outbox_metrics::scrape().await;
     Response::builder()
         .header(CONTENT_TYPE, metrics::CONTENT_TYPE)
         .body(body.into())

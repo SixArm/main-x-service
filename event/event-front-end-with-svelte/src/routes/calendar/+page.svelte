@@ -129,7 +129,7 @@
     <p class="error" role="alert">{error}</p>
 {:else}
     <div class="calendar-wrap" data-testid="event-calendar">
-        <Willow>
+        <Willow fonts={false}>
             <Calendar events={calendarEvents} view="month" {init} />
         </Willow>
     </div>

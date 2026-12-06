@@ -19,6 +19,7 @@ pub mod review_queue;
 use chrono::Utc;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::Result;
@@ -98,6 +99,14 @@ pub trait PlaceRepository: Send + Sync {
     /// # Errors
     /// Propagates any database error from the query or hydration.
     async fn list(&self, limit: u64, offset: u64) -> Result<Vec<Place>>;
+
+    /// Up to `limit` places not deleted, newest first, older than the row
+    /// `before`: the batch scan's walk. A position by row, unlike an offset,
+    /// holds when rows are deleted (AUD-M22).
+    async fn list_before(&self, before: Option<Uuid>, limit: u64) -> Result<Vec<Place>>;
+
+    /// Whether the row `id` exists, soft-deleted or not.
+    async fn row_exists(&self, id: &Uuid) -> Result<bool>;
     /// One page of the active places within `radius_m` metres of
     /// `(lat, lon)`, nearest first and then by `id`: `limit` rows after
     /// skipping `offset`.
@@ -569,20 +578,21 @@ impl PlaceRepository for PgPlaceRepository {
         if row.is_deleted {
             return Err(crate::Error::NotFound);
         }
-        // Under the outbox transport, the tombstone update and the `deleted`
-        // outbox row commit atomically in one transaction; the memory
-        // transport keeps the plain, tx-free single-row update.
-        if self.transport.is_outbox() {
-            let place = self.hydrate(row).await?;
-            let mut txn = self.db.begin().await?;
-            mark_deleted(&mut txn, *id).await?;
-            self.enqueue_outbox(&mut txn, &place, EventKind::Deleted)
-                .await?;
-            txn.commit().await?;
+        // The tombstone, its digests (AUD-C12) and, under the outbox
+        // transport, the `deleted` outbox row commit atomically.
+        let old = if self.transport.is_outbox() {
+            Some(self.hydrate(row).await?)
         } else {
-            let mut conn = self.db.acquire().await?;
-            mark_deleted(&mut conn, *id).await?;
+            None
+        };
+        let mut txn = self.db.begin().await?;
+        mark_deleted(&mut txn, *id).await?;
+        Self::stamp_digests(&mut txn, *id).await?;
+        if let Some(place) = old.as_ref() {
+            self.enqueue_outbox(&mut txn, place, EventKind::Deleted)
+                .await?;
         }
+        txn.commit().await?;
         Ok(())
     }
 
@@ -609,6 +619,42 @@ impl PlaceRepository for PgPlaceRepository {
         .fetch_all(&self.db)
         .await?;
         self.hydrate_all(rows).await
+    }
+
+    async fn list_before(&self, before: Option<Uuid>, limit: u64) -> Result<Vec<Place>> {
+        let rows = sqlx::query_as!(
+            PlaceRow,
+            "SELECT id, name, alternate_name, description, place_type, place_type_custom,
+                    address_street_address, address_locality, address_region,
+                    address_country, address_postal_code,
+                    geo_latitude_as_decimal_degrees, geo_longitude_as_decimal_degrees,
+                    geo_elevation_as_decimal_metres,
+                    telephone, fax_number, url, global_location_number, branch_code,
+                    contained_in_place, is_accessible_for_free, public_access,
+                    smoking_allowed, maximum_attendee_capacity, is_deleted,
+                    content_hash, content_hash_sha3, content_mac,
+                    deleted_at, created_at, updated_at
+             FROM places
+             WHERE is_deleted = false
+               AND ($1::uuid IS NULL
+                    OR (created_at, id) < (SELECT created_at, id FROM places WHERE id = $1))
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+            before,
+            to_i64(limit),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        self.hydrate_all(rows).await
+    }
+
+    async fn row_exists(&self, id: &Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM places WHERE id = $1) AS "exists!""#,
+            id,
+        )
+        .fetch_one(&self.db)
+        .await?)
     }
 
     async fn page_within_radius(
@@ -811,6 +857,7 @@ impl PlaceRepository for PgPlaceRepository {
         insert_collections(&mut txn, survivor).await?;
         Self::stamp_digests(&mut txn, survivor.id).await?;
         mark_deleted(&mut txn, *duplicate_id).await?;
+        Self::stamp_digests(&mut txn, *duplicate_id).await?;
         // Durable event bus (Phase 2): a `Merged` outbox row for the survivor
         // (carrying the duplicate's pid via `merged_from`, so a merge-
         // repointing consumer can move edges off the duplicate) and a
@@ -879,6 +926,21 @@ pub async fn active_names_page(
     .fetch_all(db)
     .await?;
     Ok(rows)
+}
+
+/// The place `id` as stored, soft-deleted or not, for integrity
+/// verification. `get_by_id` hides a soft-deleted row, so reading through
+/// it left deleted records unchecked (AUD-C12).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Place>> {
+    let mut conn = db.acquire().await?;
+    match PgPlaceRepository::read_row(&mut conn, id).await? {
+        Some(row) => Ok(Some(PgPlaceRepository::hydrate_on(&mut conn, row).await?)),
+        None => Ok(None),
+    }
 }
 
 /// The rows `GET /api/records/verify` recomputes, most recently updated
@@ -1148,7 +1210,8 @@ async fn lock_merge_participants(
 }
 
 /// Soft-delete one place: set the tombstone and its timestamp. Nothing
-/// else on the row changes, the stored digests included.
+/// else on the row changes. The caller re-stamps the digests on the same
+/// transaction (`stamp_digests`).
 async fn mark_deleted(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let now = Utc::now();
     sqlx::query!(
@@ -1381,6 +1444,203 @@ fn bbox_decimal(value: f64) -> bigdecimal::BigDecimal {
 }
 
 pub use audit::AuditLogRepository;
+
+/// Ids of the places that belong in the search index (every one not
+/// deleted), in id order, `limit` of them after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM places
+         WHERE is_deleted = false AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Ids of places not deleted carrying any of `glns`, in the field or among
+/// the identifiers; `limit` at most.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_with_gln(db: &PgPool, glns: &[String], limit: i64) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM places
+           WHERE is_deleted = false AND global_location_number = ANY($1)
+         UNION
+         SELECT p.id FROM place_identifiers i JOIN places p ON p.id = i.place_id
+           WHERE p.is_deleted = false
+             AND i.identifier_type = 'global_location_number' AND i.value = ANY($1)
+         LIMIT $2"#,
+        glns,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Ids of the places not deleted whose name is exactly `name`, ignoring
+/// case, `limit` of them in id order.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_with_name(
+    db: &sqlx::PgPool,
+    name: &str,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM places
+         WHERE is_deleted = false AND lower(name) = lower($1)
+         ORDER BY id LIMIT $2",
+        name,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Minimal projection of a `places` row used by [`search_changes_after`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Place identifier.
+    pub id: Uuid,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
+    /// Whether the record has been soft-deleted.
+    pub is_deleted: bool,
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE place_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `places` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
+    db: &PgPool,
+    after: (i64, Uuid),
+    before_xid: i64,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, p.is_deleted
+         FROM place_search_changes c
+         JOIN places p ON p.id = c.place_id
+         WHERE (c.change_xid, c.place_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.place_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchLagSnapshot {
+    /// Rows after the cursor that the replica has not applied.
+    pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
+}
+
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
+    db: &PgPool,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
+) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM place_search_changes c
+           JOIN places p ON p.id = c.place_id
+           WHERE (c.change_xid, c.place_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.place_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path. They
 /// require a migrated `PostgreSQL` via `DB_URL` and are skipped by a

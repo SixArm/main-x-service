@@ -2,30 +2,30 @@
 //!
 //! Matching answers the question "do these two worker records describe the
 //! same person?" by producing a confidence score in `[0.0, 1.0]`, a
-//! per-component breakdown, and the [`MatchEvidence`] that says how much
+//! per-component breakdown, and the [`MatchEvidence`](crate::matching::evidence::MatchEvidence) that says how much
 //! the compared data *proves* (`agents/share/match-evidence.md`). Two
-//! strategies are offered behind the [`WorkerMatcher`] trait:
+//! strategies are offered behind the [`WorkerMatcher`](crate::matching::WorkerMatcher) trait:
 //!
-//! - [`ProbabilisticMatcher`] — the service's matcher. It scores through
-//!   the canonical `worker-matcher` engine via [`adapter::to_matcher_worker`]:
+//! - [`ProbabilisticMatcher`](crate::matching::ProbabilisticMatcher) — the service's matcher. It scores through
+//!   the canonical `worker-matcher` engine via `adapter::to_matcher_worker`:
 //!   the score, `is_match`, the quality band, the breakdown and the
 //!   evidence are all the engine's. Since spec §13 T-23 closed, a
 //!   component neither worker holds is left out of the score rather than
 //!   counted as `0`.
-//! - [`DeterministicMatcher`] — rule-based scoring with short-circuits (an
+//! - [`DeterministicMatcher`](crate::matching::DeterministicMatcher) — rule-based scoring with short-circuits (an
 //!   exact tax-ID or identifier match pins the score to 1.0), from the
-//!   service's own [`DeterministicScorer`]; its breakdown and evidence are
+//!   service's own [`DeterministicScorer`](crate::matching::scoring::DeterministicScorer); its breakdown and evidence are
 //!   the engine's view of the same pair.
 //!
 //! Submodules:
-//! - [`algorithms`] — the individual component comparison functions.
-//! - [`phonetic`] — Soundex phonetic encoding used as a name-score bonus.
-//! - [`scoring`] — the service's own [`ProbabilisticScorer`] /
-//!   [`DeterministicScorer`] and the [`MatchQuality`] bands.
-//! - [`adapter`] — bridges service [`Worker`] records into the canonical
-//!   `worker-matcher` crate (re-exported here as [`matcher_lib`]).
-//! - [`evidence`] — the wire mirror of the matcher's evidence.
-//! - [`frequencies`] — value frequencies counted over the registry.
+//! - `algorithms` — the individual component comparison functions.
+//! - [`phonetic`](crate::matching::phonetic) — Soundex phonetic encoding used as a name-score bonus.
+//! - [`scoring`](crate::matching::scoring) — the service's own [`ProbabilisticScorer`](crate::matching::scoring::ProbabilisticScorer) /
+//!   [`DeterministicScorer`](crate::matching::scoring::DeterministicScorer) and the [`MatchQuality`](crate::matching::scoring::MatchQuality) bands.
+//! - [`adapter`](crate::matching::adapter) — bridges service [`Worker`](crate::models::worker::Worker) records into the canonical
+//!   `worker-matcher` crate (re-exported here as `matcher_lib`).
+//! - [`evidence`](crate::matching::evidence) — the wire mirror of the matcher's evidence.
+//! - [`frequencies`](crate::matching::frequencies) — value frequencies counted over the registry.
 //!
 //! # Examples
 //!
@@ -49,8 +49,10 @@ use crate::models::Worker;
 
 /// Bridge from service-side [`Worker`] records into the canonical `worker-matcher` crate.
 pub mod adapter;
-/// Per-component matching algorithms (name, DOB, gender, address, identifier, tax id, document).
 pub mod algorithms;
+/// Per-component matching algorithms (name, DOB, gender, address, identifier, tax id, document).
+/// Candidate blocking for duplicate detection.
+pub mod blocking;
 /// Match evidence on the wire (`agents/share/match-evidence.md`).
 pub mod evidence;
 /// Value frequencies counted over the registry (`match-evidence.md` §7).
@@ -67,7 +69,7 @@ pub use scoring::{DeterministicScorer, MatchQuality, ProbabilisticScorer, ScoreR
 /// Re-export the canonical `worker-matcher` library so callers can reach
 /// `MatchingEngine`, `MatchConfig`, `MatchResult`, `MatchBreakdown`, the
 /// `Worker` builder, and all 40+ national-identifier slots without taking
-/// a separate dependency. Pair this with [`adapter::to_matcher_worker`] to
+/// a separate dependency. Pair this with `adapter::to_matcher_worker` to
 /// score two service `Worker` records through the reference algorithm.
 pub use ::worker_matcher as matcher_lib;
 
@@ -258,7 +260,8 @@ pub trait WorkerMatcher: Send + Sync {
     }
 
     /// Scores `worker` against every candidate, keeps the matches
-    /// (`is_match`), and returns them sorted by descending score.
+    /// (`is_match`) and the pairs whose evidence is `proven`, and returns
+    /// them sorted by descending score.
     ///
     /// # Errors
     ///
@@ -272,7 +275,7 @@ pub trait WorkerMatcher: Send + Sync {
         let mut matches = Vec::new();
         for candidate in candidates {
             let result = self.match_workers_with_frequencies(worker, candidate, frequencies)?;
-            if result.is_match {
+            if result.is_match || result.evidence.is_proven() {
                 matches.push(result);
             }
         }
@@ -386,7 +389,7 @@ impl WorkerMatcher for ProbabilisticMatcher {
                 );
                 MatchResult::from_engine(candidate.clone(), &result)
             })
-            .filter(|result| result.is_match)
+            .filter(|result| result.is_match || result.evidence.is_proven())
             .collect();
         sort_best_first(&mut matches);
         Ok(matches)

@@ -8,7 +8,7 @@
 //! intentionally identical to the FHIR R5 element names (see the FHIR spec for
 //! their semantics), so per-field docs are omitted to avoid restating the
 //! standard; the conversions to/from the internal model live in
-//! [`super::to_fhir_worker`] / [`super::from_fhir_worker`].
+//! `super::to_fhir_worker` / `super::from_fhir_worker`.
 
 use serde::{Deserialize, Serialize};
 

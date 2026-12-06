@@ -84,22 +84,31 @@ pub mod cursor_key;
 pub mod db;
 /// Crate-wide error type and `Result` alias.
 pub mod error;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// Matching engine: probabilistic + deterministic scorers and the matcher adapter.
 pub mod matching;
 /// Prometheus metric definitions and text-exposition rendering.
 pub mod metrics;
 /// Domain models: the [`Worker`](models::Worker) record and its sub-objects.
 pub mod models;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 /// Privacy controls: field masking, consent checking, GDPR export.
 pub mod privacy;
 /// Durable event bus Phase 3: the outbox relay worker + retention purge.
 pub mod relay;
 /// Full-text search backed by Tantivy.
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 /// Event streaming: producers and consumers for CRUD events.
 pub mod streaming;
 /// CLI tasks (axa extension point).
 pub mod tasks;
+/// A local TLS server for the key exchange tests.
+#[cfg(test)]
+mod tls_probe;
 /// Data-quality validation and normalization.
 pub mod validation;
 

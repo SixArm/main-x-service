@@ -1,4 +1,4 @@
-//! Registers a shared Main Event Service [`Client`] in the router as
+//! Registers a shared Main Event Service `Client` in the router as
 //! an Axum extension. Same `RoutingClient` pattern as the other
 //! external services.
 
@@ -7,7 +7,7 @@ use axum::Router;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-use crate::main_event_service::{Client, Error, MoveEvent, RecordMove, http::HttpClient};
+use crate::main_event_service::{Client, Error, MoveEvent, MoveLog, RecordMove, http::HttpClient};
 
 /// Process-wide override slot. When `Some`, the [`RoutingClient`]
 /// delegates to it instead of the HTTP fallback. Read at request time
@@ -60,8 +60,16 @@ impl Client for RoutingClient {
         }
     }
 
+    /// Fetch one move; delegates to the override else the HTTP fallback.
+    async fn find(&self, id: Uuid) -> std::result::Result<Option<MoveEvent>, Error> {
+        match Self::pick() {
+            Some(t) => t.find(id).await,
+            None => self.fallback.find(id).await,
+        }
+    }
+
     /// List every move event; delegates to the override else the HTTP fallback.
-    async fn list_all(&self) -> std::result::Result<Vec<MoveEvent>, Error> {
+    async fn list_all(&self) -> std::result::Result<MoveLog, Error> {
         match Self::pick() {
             Some(t) => t.list_all().await,
             None => self.fallback.list_all().await,
@@ -77,7 +85,7 @@ impl Client for RoutingClient {
     }
 
     /// List move events for one folder; override else HTTP fallback.
-    async fn list_for_folder(&self, folder_id: Uuid) -> std::result::Result<Vec<MoveEvent>, Error> {
+    async fn list_for_folder(&self, folder_id: Uuid) -> std::result::Result<MoveLog, Error> {
         match Self::pick() {
             Some(t) => t.list_for_folder(folder_id).await,
             None => self.fallback.list_for_folder(folder_id).await,
@@ -85,10 +93,7 @@ impl Client for RoutingClient {
     }
 
     /// List move events for one patient; override else HTTP fallback.
-    async fn list_for_patient(
-        &self,
-        patient_id: Uuid,
-    ) -> std::result::Result<Vec<MoveEvent>, Error> {
+    async fn list_for_patient(&self, patient_id: Uuid) -> std::result::Result<MoveLog, Error> {
         match Self::pick() {
             Some(t) => t.list_for_patient(patient_id).await,
             None => self.fallback.list_for_patient(patient_id).await,

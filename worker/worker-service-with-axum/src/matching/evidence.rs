@@ -1,6 +1,6 @@
 //! Match evidence on the wire (`agents/share/match-evidence.md`).
 //!
-//! The `worker-matcher` crate returns an [`Evidence`](matcher::Evidence)
+//! The `worker-matcher` crate returns an `Evidence`
 //! beside every score: Fellegi–Sunter bits, contradictions, and a
 //! [`MatchStrength`] verdict. These are the service's wire mirrors of
 //! those types, so they carry an OpenAPI schema (the matcher crate has no
@@ -90,6 +90,13 @@ pub struct MatchEvidence {
 }
 
 impl MatchEvidence {
+    /// Whether the evidence proves the two records are one worker. Such a
+    /// pair is flagged for review however low its score is.
+    #[must_use]
+    pub fn is_proven(&self) -> bool {
+        self.strength == MatchStrength::Proven
+    }
+
     /// Whether this evidence permits an automatic merge: only `proven`
     /// does (`match-evidence.md` §4).
     #[must_use]

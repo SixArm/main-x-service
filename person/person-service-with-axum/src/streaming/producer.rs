@@ -1,10 +1,10 @@
-//! Concrete [`EventProducer`](crate::streaming::EventProducer) implementations.
+//! Concrete [`EventProducer`] implementations.
 //!
 //! [`InMemoryEventPublisher`] buffers events in a shared `Vec` for
 //! development and testing — it lets tests assert on what was emitted.
-//! It implements the [`EventProducer`](crate::streaming::EventProducer)
+//! It implements the [`EventProducer`]
 //! trait from the parent module. The real production transport is
-//! [`crate::relay::FluvioSink`] (`EventSink`, not `EventProducer` — a
+//! `crate::relay::FluvioSink` (`EventSink`, not `EventProducer` — a
 //! separate, already-implemented seam) — an earlier unimplemented
 //! producer placeholder for this trait was removed rather than finished,
 //! since it named the wrong seam entirely (spec T-33).

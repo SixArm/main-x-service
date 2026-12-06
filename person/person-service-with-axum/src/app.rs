@@ -1,6 +1,6 @@
 //! Application wiring: configuration, the router, the command line, and
 //! the boot used by tests. Boot-time singletons are built in
-//! [`App::after_routes`] and carried in shared state.
+//! [`App::after_routes`](crate::app::App::after_routes) and carried in shared state.
 
 use axa::opentelemetry::Telemetry;
 use axa::{
@@ -140,6 +140,7 @@ impl App {
     ///
     /// Fails when the service's setup fails.
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         let state = Self::shared_state(ctx).await?;
         // Key rotation and policy edits without a restart: both loops are
         // no-ops unless their source is configured (`PERSON_PASETO_KEYS_URL`
@@ -223,6 +224,7 @@ impl App {
         tasks.register(crate::tasks::integrity_resign::IntegrityResign);
         tasks.register(crate::tasks::retention_sweep::RetentionSweep);
         tasks.register(crate::tasks::seed_examples::SeedExamples);
+        tasks.register(crate::tasks::search::SearchReindex);
     }
 }
 
@@ -289,7 +291,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::db::MIGRATOR`]).

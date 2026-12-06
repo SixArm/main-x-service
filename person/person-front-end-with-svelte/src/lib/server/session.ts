@@ -118,3 +118,27 @@ export function sessionIdFromResponse(response: Response): string | null {
   }
   return null;
 }
+
+/** The CSRF token the authentication service issued with the session (its
+ *  `__Host-mxi_csrf` `Set-Cookie`), or `null` when absent. `POST
+ *  /api/auth/token` answers 403 unless this value is echoed in
+ *  `X-CSRF-Token`, so the BFF has to keep it. */
+export function csrfFromResponse(response: Response): string | null {
+  const headers = response.headers as Headers & {
+    getSetCookie?: () => string[];
+  };
+  const lines = headers.getSetCookie?.() ?? [
+    response.headers.get("set-cookie") ?? "",
+  ];
+  const prefix = `${CSRF_COOKIE}=`;
+  for (const line of lines) {
+    const segment = line
+      .split(";")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith(prefix));
+    if (segment && segment.length > prefix.length) {
+      return segment.slice(prefix.length);
+    }
+  }
+  return null;
+}

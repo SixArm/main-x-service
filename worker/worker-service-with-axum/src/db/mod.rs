@@ -10,7 +10,7 @@
 //! [`WorkerRepository`](crate::db::repositories::WorkerRepository) trait and
 //! its sqlx implementation), and [`audit`](crate::db::audit) (the
 //! HIPAA-style audit-log repository). [`create_connection`](crate::db::create_connection)
-//! builds the pooled [`PgPool`] held in `AppState`.
+//! builds the pooled `PgPool` held in `AppState`.
 //!
 //! Per the layering rules (spec §8.2), this `db` layer never depends on the
 //! `api` layer; the API depends on it. The pool is cheap to `Clone` (it is

@@ -4,14 +4,14 @@
 //! ([`agents/share/fhir.md`](../../../../agents/share/fhir.md)) — copied
 //! from the organization reference and adapted for a **`low`-fidelity**
 //! `Task`. It provides the bidirectional mapping between the stored
-//! `case_matcher::Case` DTO and the wire-level [`resources::FhirTask`]:
-//! [`to_fhir_task`] for outbound responses and [`from_fhir_task`] for
-//! inbound requests. Resource shapes live in [`resources`], search-parameter
+//! `case_matcher::Case` DTO and the wire-level `resources::FhirTask`:
+//! [`to_fhir_task`](crate::fhir::to_fhir_task) for outbound responses and [`from_fhir_task`](crate::fhir::from_fhir_task) for
+//! inbound requests. Resource shapes live in [`resources`](crate::fhir::resources), search-parameter
 //! parsing in [`search`], and the mounted Axum endpoints in
 //! [`crate::controllers::fhir`].
 //!
 //! Conversions are **lossy where the DTO has no FHIR home** — documented
-//! inline and gathered in [`from_fhir_task`]'s doc — never silent.
+//! inline and gathered in [`from_fhir_task`](crate::fhir::from_fhir_task)'s doc — never silent.
 //!
 //! ## Sensitivity
 //!

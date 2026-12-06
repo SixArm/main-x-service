@@ -1,6 +1,6 @@
 //! Application wiring: configuration, the router, the command line, and
 //! the boot used by tests. Boot-time singletons are built in
-//! [`App::after_routes`] and carried in shared state.
+//! [`App::after_routes`](crate::app::App::after_routes) and carried in shared state.
 
 use axa::opentelemetry::Telemetry;
 use axa::{
@@ -61,7 +61,7 @@ async fn require_auth_mw(req: Request, next: Next) -> Response {
 }
 
 /// The axa application type. Carries no state; it exists to implement
-/// [`Hooks`], which axa's CLI drives to boot the service, register
+/// `Hooks`, which axa's CLI drives to boot the service, register
 /// routes, and run migrations.
 pub struct App;
 impl App {
@@ -154,6 +154,7 @@ impl App {
     ///
     /// Never (returns `Ok`); the signature is axa's.
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         // Seed the verifier before serving so `enforce()`/`AuthUser`
         // consult the boot-fetched key set from the first request on.
         auth::init_from_env().await;
@@ -172,6 +173,9 @@ impl App {
         // index, and the recovery path for an index directory that did
         // not survive a restart. A no-op on a normal boot.
         crate::tasks::search::spawn_reindex_if_empty(ctx.db.clone());
+        // Catch this replica's index up with writes made elsewhere or missed
+        // here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(ctx.db.clone())?;
         // Blanket auth enforcement, gated by `ORGANIZATION_REQUIRE_AUTH`
         // (off by default). The layer is added unconditionally; the flag
         // is read per request inside the middleware. Header-based API
@@ -291,7 +295,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::models::MIGRATOR`]).

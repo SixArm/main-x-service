@@ -39,10 +39,17 @@ export async function requestMagicLink(
 export async function exchangeToken(
   fetchFn: FetchFn,
   sid: string,
+  csrf: string | null | undefined,
 ): Promise<string | null> {
+  // Cookie-authenticated and mutating, so the session's CSRF token has to
+  // be echoed (agents/share/authentication-sessions.md §4).
+  const headers: Record<string, string> = {
+    cookie: `${SESSION_COOKIE}=${sid}`,
+  };
+  if (csrf) headers["x-csrf-token"] = csrf;
   const res = await fetchFn(`${AUTH_API_URL}/api/auth/token`, {
     method: "POST",
-    headers: { cookie: `${SESSION_COOKIE}=${sid}` },
+    headers,
   });
   if (!res.ok) return null;
   const body = (await res.json()) as { token?: string };
@@ -50,8 +57,12 @@ export async function exchangeToken(
 }
 
 /** Revoke the session server-side (best-effort) before the cookie clear. */
-export async function signout(fetchFn: FetchFn, sid: string): Promise<void> {
-  const token = await exchangeToken(fetchFn, sid);
+export async function signout(
+  fetchFn: FetchFn,
+  sid: string,
+  csrf: string | null | undefined,
+): Promise<void> {
+  const token = await exchangeToken(fetchFn, sid, csrf);
   if (!token) return;
   await fetchFn(`${AUTH_API_URL}/api/auth/signout`, {
     method: "POST",

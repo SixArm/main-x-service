@@ -231,7 +231,7 @@ refuses to start the relay rather than silently falling back to
 
 | Aspect | Rule |
 |---|---|
-| **Topic** | one per entity: `mxi.<entity>.events` (e.g. `mxi.organization.events`) — independent subscriptions and retention |
+| **Topic** | one per entity: `mxi-<entity>-events` (e.g. `mxi-organization-events`) — independent subscriptions and retention |
 | **Partition key** | `pid` → all events for one record land on one partition |
 | **Ordering** | **total per `pid`**; none across `pid` (and not needed) |
 | **Production** | exactly-once relative to the DB (outbox + same tx) |
@@ -257,7 +257,7 @@ env-driven, defaulting to today's behaviour:
 |---|---|---|
 | `<ENTITY>_EVENT_TRANSPORT` | `memory` \| `outbox` | `memory` |
 | `<ENTITY>_FLUVIO_ENDPOINT` | Fluvio SC address | — |
-| `<ENTITY>_EVENT_TOPIC` | topic override | `mxi.<entity>.events` |
+| `<ENTITY>_EVENT_TOPIC` | topic override | `mxi-<entity>-events` |
 | `<ENTITY>_EVENT_RETENTION_DAYS` | outbox row TTL | `7` |
 
 `memory` ⇒ exactly today's in-memory behaviour (keeps tests + dev

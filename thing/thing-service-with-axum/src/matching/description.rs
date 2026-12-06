@@ -1,4 +1,4 @@
-//! Description similarity for [`Thing`](crate::models::thing::Thing) matching.
+//! Description similarity for [`Thing`] matching.
 //!
 //! A low-weight component (default 0.10) that compares free-text
 //! `description` (or `disambiguating_description`) fields with the same

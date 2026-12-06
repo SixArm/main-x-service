@@ -16,6 +16,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::Result;
@@ -73,8 +74,25 @@ pub trait CourseRepository: Send + Sync {
     async fn update(&self, course: &Course) -> Result<Course>;
     /// Soft-delete a course (sets `deleted_at`, clears `active`).
     async fn soft_delete(&self, id: &Uuid) -> Result<()>;
+    /// Ids of courses not deleted sharing a deterministic identifier with
+    /// `probe`, or offered by its provider under its course code; `limit` at
+    /// most.
+    async fn ids_sharing_identifier(&self, probe: &Course, limit: i64) -> Result<Vec<Uuid>>;
+    /// Ids of courses not deleted named `name`, ignoring case, and offered
+    /// by `provider` when one is given; `limit` at most.
+    async fn ids_with_name(
+        &self,
+        name: &str,
+        provider: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>>;
     /// List non-deleted courses, newest first, with limit/offset paging.
     async fn list(&self, limit: u64, offset: u64) -> Result<Vec<Course>>;
+
+    /// Up to `limit` courses not deleted with an id above `after`, in id
+    /// order. Unlike an offset, a position holds when rows are deleted, so a
+    /// walk reads every record that stays active throughout (AUD-M22).
+    async fn list_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Course>>;
 
     // CourseInstance sub-resource (T-8, FR-10..FR-13).
     /// List a course's non-deleted instances (FR-10 ordering applied).
@@ -115,10 +133,11 @@ pub trait CourseRepository: Send + Sync {
     /// previously-decided row's `status`.
     async fn upsert_review_items(&self, items: &[NewReviewItem]) -> Result<Vec<ReviewQueueItem>>;
     /// List stored review-queue items, newest first, optionally
-    /// filtered by `status`. `limit` is capped at 500.
+    /// filtered by `status`: up to `limit` rows after skipping `offset`.
     async fn list_review_items(
         &self,
         status: Option<ReviewStatus>,
+        offset: u64,
         limit: u64,
     ) -> Result<Vec<ReviewQueueItem>>;
     /// Record an operator decision on one `Pending` review item.
@@ -251,18 +270,34 @@ async fn hydrate_on(conn: &mut PgConnection, row: CourseRow) -> Result<Course> {
 }
 
 /// The assembled course `id` as stored, read on `conn`, or `None` when it
-/// is absent or soft-deleted. `get_by_id` and [`stamp_digests`] both read
-/// through this, so the record a digest covers is exactly the record
+/// is absent or soft-deleted. It assembles as [`read_stored_course`] does,
+/// so the record a digest covers is exactly the record
 /// `GET /api/records/verify` reassembles.
 async fn read_course(conn: &mut PgConnection, id: Uuid) -> Result<Option<Course>> {
+    // Soft-deleted rows read as absent — callers never see them.
+    Ok(read_stored_course(conn, id)
+        .await?
+        .filter(|course| course.deleted_at.is_none()))
+}
+
+/// The assembled course `id` as stored, soft-deleted or not.
+async fn read_stored_course(conn: &mut PgConnection, id: Uuid) -> Result<Option<Course>> {
     let Some(row) = find_course_row(conn, id).await? else {
         return Ok(None);
     };
-    // Soft-deleted rows read as absent — callers never see them.
-    if row.deleted_at.is_some() {
-        return Ok(None);
-    }
     Ok(Some(hydrate_on(conn, row).await?))
+}
+
+/// The course `id` as stored, for integrity verification. `get_by_id`
+/// hides a soft-deleted row, so reading through it left deleted records
+/// unchecked (AUD-C12).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Course>> {
+    let mut conn = db.acquire().await?;
+    read_stored_course(&mut conn, id).await
 }
 
 /// Stamp course `id`'s three digests over the record **as stored**, on
@@ -280,7 +315,7 @@ async fn read_course(conn: &mut PgConnection, id: Uuid) -> Result<Option<Course>
 /// # Errors
 /// When the record cannot be read back or the stamp fails.
 async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<()> {
-    let stored = read_course(conn, id)
+    let stored = read_stored_course(conn, id)
         .await?
         .ok_or_else(|| crate::Error::Database("course not found while stamping digests".into()))?;
     let digests = crate::compliance::record_integrity::digests(
@@ -340,6 +375,67 @@ impl CourseRepository for PgCourseRepository {
         read_course(&mut conn, *id).await
     }
 
+    async fn ids_sharing_identifier(&self, probe: &Course, limit: i64) -> Result<Vec<Uuid>> {
+        let mut schemes = Vec::new();
+        let mut values = Vec::new();
+        for ident in &probe.identifiers {
+            if ident.property_id.is_deterministic() && !ident.value.trim().is_empty() {
+                schemes.push(ident_type_parts(&ident.property_id)?.0);
+                values.push(ident.value.clone());
+            }
+        }
+        let code: Option<String> = probe
+            .course_code
+            .as_deref()
+            .map(|c| c.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+            .filter(|c| !c.is_empty());
+        if values.is_empty() && (code.is_none() || probe.provider_id.is_none()) {
+            return Ok(Vec::new());
+        }
+        Ok(sqlx::query_scalar!(
+            r#"SELECT c.id AS "id!"
+               FROM UNNEST($1::text[], $2::text[]) AS probe(property_id, value)
+               JOIN course_identifiers i
+                 ON i.property_id = probe.property_id
+                AND LOWER(BTRIM(NORMALIZE(i.value, NFKC)))
+                    = LOWER(BTRIM(NORMALIZE(probe.value, NFKC)))
+               JOIN courses c ON c.id = i.course_id
+               WHERE c.deleted_at IS NULL
+             UNION
+             SELECT c.id FROM courses c
+               WHERE c.deleted_at IS NULL AND c.provider_id = $3
+                 AND UPPER(REGEXP_REPLACE(c.course_code, '\s', '', 'g')) = UPPER($4)
+             LIMIT $5"#,
+            &schemes,
+            &values,
+            probe.provider_id,
+            code,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn ids_with_name(
+        &self,
+        name: &str,
+        provider: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT id FROM courses
+             WHERE deleted_at IS NULL AND LOWER(name) = LOWER($1)
+               AND ($2::uuid IS NULL OR provider_id = $2)
+             ORDER BY id
+             LIMIT $3",
+            name,
+            provider,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
     async fn update(&self, course: &Course) -> Result<Course> {
         // A deleted course is not found for an update, as for every read:
         // the row's `deleted_at` came from the request body, so a plain
@@ -375,23 +471,21 @@ impl CourseRepository for PgCourseRepository {
         }
         // Soft delete: flip `active` off and stamp `deleted_at` rather
         // than removing the row, preserving it for the audit trail.
-        // Under the outbox transport, open a transaction so the tombstone
-        // write and the `deleted` outbox row commit atomically; the memory
-        // transport keeps the plain, tx-free update. The domain course is
-        // reloaded (still visible pre-delete) to build the deleted envelope.
-        if self.transport.is_outbox() {
-            let old = self.get_by_id(id).await?;
-            let mut txn = self.db.begin().await?;
-            mark_course_deleted(&mut txn, *id).await?;
-            if let Some(old) = old.as_ref() {
-                self.enqueue_outbox(&mut txn, old, EventKind::Deleted)
-                    .await?;
-            }
-            txn.commit().await?;
+        // The tombstone, its digests and, under the outbox transport, the
+        // `deleted` outbox row commit atomically. The domain course is
+        // reloaded (still visible pre-delete) to build that envelope.
+        let old = if self.transport.is_outbox() {
+            self.get_by_id(id).await?
         } else {
-            let mut conn = self.db.acquire().await?;
-            mark_course_deleted(&mut conn, *id).await?;
+            None
+        };
+        let mut txn = self.db.begin().await?;
+        mark_course_deleted(&mut txn, *id).await?;
+        if let Some(old) = old.as_ref() {
+            self.enqueue_outbox(&mut txn, old, EventKind::Deleted)
+                .await?;
         }
+        txn.commit().await?;
         Ok(())
     }
 
@@ -407,10 +501,36 @@ impl CourseRepository for PgCourseRepository {
                     created_at, updated_at, deleted_at
              FROM courses
              WHERE deleted_at IS NULL
-             ORDER BY created_at DESC
+             ORDER BY created_at DESC, id
              LIMIT $1 OFFSET $2",
             to_i64(limit),
             to_i64(offset),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(self.hydrate(row).await?);
+        }
+        Ok(out)
+    }
+
+    async fn list_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Course>> {
+        let rows = sqlx::query_as!(
+            CourseRow,
+            "SELECT id, name, content_hash, content_hash_sha3, content_mac, description,
+                    disambiguating_description, url, additional_type, audience, license,
+                    typical_age_range, time_required, version, is_accessible_for_free,
+                    educational_level, educational_use, learning_resource_type,
+                    interactivity_type, course_code, number_of_credits,
+                    total_historical_enrollment, status, active, provider_id,
+                    created_at, updated_at, deleted_at
+             FROM courses
+             WHERE deleted_at IS NULL AND ($1::uuid IS NULL OR id > $1)
+             ORDER BY id
+             LIMIT $2",
+            after,
+            to_i64(limit),
         )
         .fetch_all(&self.db)
         .await?;
@@ -549,7 +669,7 @@ impl CourseRepository for PgCourseRepository {
         apply_course_update(&mut txn, survivor).await?;
 
         // Soft-delete the duplicate (shared shape with `soft_delete`).
-        apply_course_soft_delete(&mut txn, *duplicate_id).await?;
+        mark_course_deleted(&mut txn, *duplicate_id).await?;
 
         // Durable event bus (Phase 2): a `Merged` outbox row for the
         // survivor (carrying the duplicate's pid via `merged_from`, so a
@@ -638,6 +758,7 @@ impl CourseRepository for PgCourseRepository {
     async fn list_review_items(
         &self,
         status: Option<ReviewStatus>,
+        offset: u64,
         limit: u64,
     ) -> Result<Vec<ReviewQueueItem>> {
         let status = status.as_ref().map(enum_to_string).transpose()?;
@@ -648,9 +769,10 @@ impl CourseRepository for PgCourseRepository {
              FROM course_match_scores
              WHERE ($1::text IS NULL OR status = $1)
              ORDER BY created_at DESC, id ASC
-             LIMIT $2",
+             LIMIT $2 OFFSET $3",
             status,
-            to_i64(limit.min(500)),
+            to_i64(limit),
+            to_i64(offset),
         )
         .fetch_all(&self.db)
         .await?;
@@ -794,51 +916,18 @@ async fn apply_course_update(conn: &mut PgConnection, course: &Course) -> Result
     stamp_digests(conn, course.id).await
 }
 
-/// Soft-delete one course on `conn` (the plain soft delete): flip `active`
-/// off and stamp `deleted_at` / `updated_at`, leaving every other column —
-/// the stored digests included — in place.
+/// Soft-delete one course on `conn`: flip `active` off, stamp `deleted_at`
+/// / `updated_at`, and re-stamp the digests over the deleted record, so
+/// verification can still check it (AUD-C12). The caller supplies a
+/// transaction. Shared by `soft_delete` and `merge`.
 async fn mark_course_deleted(conn: &mut PgConnection, id: Uuid) -> Result<()> {
-    let done = sqlx::query!(
-        "UPDATE courses SET active = false, deleted_at = $2, updated_at = $3 WHERE id = $1",
-        id,
-        Utc::now(),
-        Utc::now(),
-    )
-    .execute(conn)
-    .await?;
-    // As under the ORM, an update that touches no row is an error.
-    if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "course not deleted: no such row".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Soft-delete the course `id` on `conn` by stamping `deleted_at` /
-/// `updated_at` and flipping `active` off, leaving every other column in
-/// place. Factored so [`CourseRepository::merge`] can reuse it on its own
-/// transaction (a partial UPDATE).
-async fn apply_course_soft_delete(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let now = Utc::now();
-    // Clear the digests rather than leave ones that no longer describe
-    // the row. This is a partial update — the record is not loaded here,
-    // and reassembling it would add several queries to a path `merge`
-    // also uses — so recomputing is not available.
-    //
-    // The consequence is stated rather than hidden: a soft-deleted
-    // course reports as `unhashed`, not as verified and not as tampered.
-    // That is the honest reading, and it avoids the worse outcome of
-    // every soft delete surfacing as a false finding.
     let done = sqlx::query!(
-        "UPDATE courses SET
-             active = false, deleted_at = $2, updated_at = $2,
-             content_hash = NULL, content_hash_sha3 = NULL, content_mac = NULL
-         WHERE id = $1",
+        "UPDATE courses SET active = false, deleted_at = $2, updated_at = $2 WHERE id = $1",
         id,
         now,
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
     // As under the ORM, an update that touches no row is an error.
     if done.rows_affected() == 0 {
@@ -846,7 +935,7 @@ async fn apply_course_soft_delete(conn: &mut PgConnection, id: Uuid) -> Result<(
             "course not deleted: no such row".into(),
         ));
     }
-    Ok(())
+    stamp_digests(conn, id).await
 }
 
 /// Pull an instance's schedule start date for FR-10 in-memory sorting.
@@ -1649,6 +1738,28 @@ fn enum_from_string<T: for<'de> Deserialize<'de>>(s: &str) -> Result<T> {
         .map_err(|e| crate::Error::Database(e.to_string()))
 }
 
+/// Ids of the courses that belong in the search index (every one not
+/// deleted), in id order, `limit` of them after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM courses
+         WHERE deleted_at IS NULL AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1699,6 +1810,137 @@ mod tests {
         assert!(matches!(row.number_of_credits, Some(3)));
         assert!(matches!(row.status, ref s if s == "published"));
     }
+}
+
+/// Minimal projection of a `courses` row used by [`search_changes_after`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Course identifier.
+    pub id: Uuid,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
+    /// Whether the record has been soft-deleted.
+    pub is_deleted: bool,
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE course_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `courses` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
+    db: &PgPool,
+    after: (i64, Uuid),
+    before_xid: i64,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, (p.deleted_at IS NOT NULL) AS \"is_deleted!\"
+         FROM course_search_changes c
+         JOIN courses p ON p.id = c.course_id
+         WHERE (c.change_xid, c.course_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.course_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchLagSnapshot {
+    /// Rows after the cursor that the replica has not applied.
+    pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
+}
+
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
+    db: &PgPool,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
+) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM course_search_changes c
+           JOIN courses p ON p.id = c.course_id
+           WHERE (c.change_xid, c.course_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.course_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
 }
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path.

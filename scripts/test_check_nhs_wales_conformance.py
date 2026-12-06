@@ -20,6 +20,14 @@ sys.modules[SPEC.name] = conformance
 SPEC.loader.exec_module(conformance)
 
 
+_POLICY_DIR = tempfile.TemporaryDirectory()
+POLICY_FILE = str(Path(_POLICY_DIR.name) / "nhs-wales-abac.json")
+Path(POLICY_FILE).write_text(
+    '{"rules": [{"effect": "allow", "actions": ["write"], '
+    '"when": {"access": ["write"]}}]}',
+    encoding="utf-8",
+)
+
 def base_common_env() -> dict[str, str]:
     return {
         "APP_ENV": "production",
@@ -61,7 +69,7 @@ def conformant_env_for(service: str) -> dict[str, str]:
     env.update(
         {
             f"{prefix}_REQUIRE_AUTH": "true",
-            f"{prefix}_ABAC_POLICY_FILE": "/etc/mxi/nhs-wales-abac.json",
+            f"{prefix}_ABAC_POLICY_FILE": POLICY_FILE,
             f"{prefix}_PASETO_KEYS_URL": "https://auth.uk.nhs.example/.well-known/paseto-keys",
         }
     )
@@ -123,6 +131,47 @@ class NhsWalesConformanceTests(unittest.TestCase):
                     prefix = conformance.SERVICE_PREFIXES[service]
                     self.assertIn(f"{prefix}_REQUIRE_AUTH", failed_names)
                     self.assertIn(f"{prefix}_ABAC_POLICY_FILE", failed_names)
+
+    def _policy_failures(self, env: dict[str, str]) -> set[str]:
+        results = conformance.evaluate_conformance("organization", env)
+        return {r.setting for r in results if not r.passed}
+
+    def test_a_policy_the_service_cannot_use_is_refused(self) -> None:
+        """A service that cannot parse its policy boots on the default one."""
+        rule = '"effect": "allow", "actions": ["read"]'
+        unusable = {
+            "not json": "rules:",
+            "not an object": "[]",
+            "no rules key": "{}",
+            "no rules": '{"rules": []}',
+            "unknown effect": '{"rules": [{"effect": "permit", "actions": []}]}',
+            "unknown action": '{"rules": [{"effect": "allow", "actions": ["see"]}]}',
+            "no actions": '{"rules": [{"effect": "allow"}]}',
+            "scalar condition": '{"rules": [{' + rule + ', "when": {"a": "b"}}]}',
+            "null condition": '{"rules": [{' + rule + ', "when": null}]}',
+            "scalar obligation": '{"rules": [{' + rule + ', "obligations": "mask"}]}',
+            "repeated key": '{"rules": [{' + rule + ', "effect": "deny"}]}',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for what, text in unusable.items():
+                with self.subTest(policy=what):
+                    path = Path(tmp) / "policy.json"
+                    path.write_text(text, encoding="utf-8")
+                    env = conformant_env_for("organization")
+                    env["ORGANIZATION_ABAC_POLICY_FILE"] = str(path)
+                    self.assertEqual(
+                        self._policy_failures(env), {"ORGANIZATION_ABAC_POLICY_FILE"}
+                    )
+
+    def test_a_missing_policy_file_is_refused(self) -> None:
+        env = conformant_env_for("organization")
+        env["ORGANIZATION_ABAC_POLICY_FILE"] = "/nonexistent/policy.json"
+        self.assertEqual(self._policy_failures(env), {"ORGANIZATION_ABAC_POLICY_FILE"})
+
+    def test_an_inline_policy_that_overrides_the_file_is_refused(self) -> None:
+        env = conformant_env_for("organization")
+        env["ORGANIZATION_ABAC_POLICY"] = '{"rules": []}'
+        self.assertEqual(self._policy_failures(env), {"ORGANIZATION_ABAC_POLICY"})
 
     def test_secret_values_never_appear_in_human_or_json_output(self) -> None:
         secret_pw = "SUPER_SECRET_PASSWORD_9911"

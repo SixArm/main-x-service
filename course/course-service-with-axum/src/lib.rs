@@ -23,6 +23,8 @@ pub mod client_limits;
 /// Compliance controls: row-level integrity and keyed MACs.
 pub mod compliance;
 pub mod config;
+/// The secret that signs page cursors.
+pub mod cursor_key;
 pub mod db;
 pub mod error;
 /// HL7 FHIR R5 **non-standard** `Basic` (`code = course`) representation:
@@ -30,10 +32,14 @@ pub mod error;
 /// parsing for the mounted `/fhir` endpoints. Non-standard because no FHIR R5
 /// resource models an educational course (see the module docs).
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 pub mod matching;
 /// Process-wide Prometheus metrics, served at `/metrics.prom`.
 pub mod metrics;
 pub mod models;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 pub mod privacy;
 /// Durable event bus **Phase 3** — the `course_outbox` relay worker
 /// (drains unpublished rows to an [`relay::EventSink`], stamps
@@ -41,7 +47,11 @@ pub mod privacy;
 /// `COURSE_EVENT_TRANSPORT=outbox` and `COURSE_EVENT_RELAY` are set.
 pub mod relay;
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 pub mod streaming;
+/// Command-line tasks.
+pub mod tasks;
 pub mod validation;
 
 /// Crate-wide [`enum@Error`] enum and [`Result`] alias, re-exported at the

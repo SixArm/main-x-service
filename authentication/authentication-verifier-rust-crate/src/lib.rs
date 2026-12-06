@@ -59,7 +59,7 @@
 //!   credential is a Keycloak access token; [`Claims`] and the [`abac`]
 //!   engine are always available. Doctests in this page use `Verifier`,
 //!   so run `cargo test --doc` with the default features.
-//! - `keycloak` (off by default) — adds the [`keycloak`] module: verify
+//! - `keycloak` (off by default) — adds the `keycloak` module: verify
 //!   a Keycloak (OIDC) access token and map it onto [`Claims`], so the
 //!   ABAC engine treats it exactly like a PASETO token.
 //! - `fetch` (off by default; implies `paseto`) — adds `Verifier::from_paseto_keys_url`,

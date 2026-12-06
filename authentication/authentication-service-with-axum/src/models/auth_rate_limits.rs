@@ -2,8 +2,8 @@
 //! rate limiter ([`crate::rate_limit`]).
 //!
 //! One row per *allowed* request, keyed by the normalised email. The
-//! limiter runs [`lock_key`], [`prune`], [`count_and_oldest`] and then
-//! maybe [`insert`] in one transaction it owns, so each of those takes the
+//! limiter runs [`lock_key`](crate::models::auth_rate_limits::lock_key), [`prune`](crate::models::auth_rate_limits::prune), [`count_and_oldest`](crate::models::auth_rate_limits::count_and_oldest) and then
+//! maybe [`insert`](crate::models::auth_rate_limits::insert) in one transaction it owns, so each of those takes the
 //! transaction's connection.
 
 use chrono::{DateTime, Utc};

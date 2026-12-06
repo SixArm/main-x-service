@@ -11,7 +11,7 @@
 //! `chrono` timestamps.
 //!
 //! Each partial update is one statement that checks it hit a row, so an
-//! unknown id is [`super::ModelError::EntityNotFound`].
+//! unknown id is `super::ModelError::EntityNotFound`.
 
 use chrono::{DateTime, FixedOffset, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};

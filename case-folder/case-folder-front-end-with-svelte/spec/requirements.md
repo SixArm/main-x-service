@@ -37,3 +37,17 @@
 
 Traceability to design lives in [design.md](design.md); delivery status
 in [tasks.md](tasks.md).
+
+## Security headers
+
+Every server response MUST carry a content security policy,
+`x-frame-options: DENY`, `x-content-type-options: nosniff` and
+`referrer-policy: same-origin`. The policy allows scripts only from this
+origin (SvelteKit's inline script by nonce), forbids framing, plugins and a
+foreign `<base>`, and lets the browser connect only to this origin, or to the one in
+`VITE_API_BASE_URL` at build time.
+Styles may be inline, and pictures may come from any `https:` address.
+Styles and fonts come from this origin only: the data widgets' icon and
+text fonts are served from `static/svar/`, and every widget theme is given
+`fonts={false}` so it fetches nothing from its vendor.
+Both live in `src/lib/security-headers.ts`.

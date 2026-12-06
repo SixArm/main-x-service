@@ -80,6 +80,11 @@ pub struct SearchConfig {
     /// Reader/writer cache budget in megabytes. Env
     /// `SEARCH_CACHE_SIZE_MB`; default `512`.
     pub cache_size_mb: usize,
+    /// Interval between search catch-up passes; `0` turns catch-up off.
+    /// Env `SEARCH_SYNC_INTERVAL_MS`; default `1000`.
+    pub sync_interval_ms: u64,
+    /// Rows per catch-up page. Env `SEARCH_SYNC_BATCH_SIZE`; default `200`.
+    pub sync_batch_size: u64,
 }
 
 /// Matching thresholds and reference scores.
@@ -159,6 +164,8 @@ impl Default for Config {
                 index_path: "./data/search_index".to_string(),
                 // Reader/writer cache budget in MiB.
                 cache_size_mb: 512,
+                sync_interval_ms: 1000,
+                sync_batch_size: 200,
             },
             matching: MatchingConfig {
                 // MATCHING_THRESHOLD default: probable-match cutoff.
@@ -207,6 +214,8 @@ impl Config {
     /// | `GRPC_PORT` | `server.grpc_port` | `u16` |
     /// | `SEARCH_INDEX_PATH` | `search.index_path` | string |
     /// | `SEARCH_CACHE_SIZE_MB` | `search.cache_size_mb` | `usize` |
+    /// | `SEARCH_SYNC_INTERVAL_MS` | `search.sync_interval_ms` | `u64` |
+    /// | `SEARCH_SYNC_BATCH_SIZE` | `search.sync_batch_size` | `u64` |
     /// | `MATCHING_THRESHOLD` | `matching.threshold_score` | `f64` |
     /// | `OTLP_SERVICE_NAME` | `observability.service_name` | string |
     /// | `OTLP_ENDPOINT` | `observability.otlp_endpoint` | string |
@@ -277,6 +286,21 @@ impl Config {
             parse_setting::<usize>("SEARCH_CACHE_SIZE_MB", get("SEARCH_CACHE_SIZE_MB"))?
         {
             config.search.cache_size_mb = v;
+        }
+        if let Some(v) =
+            parse_setting::<u64>("SEARCH_SYNC_INTERVAL_MS", get("SEARCH_SYNC_INTERVAL_MS"))?
+        {
+            config.search.sync_interval_ms = v;
+        }
+        if let Some(v) =
+            parse_setting::<u64>("SEARCH_SYNC_BATCH_SIZE", get("SEARCH_SYNC_BATCH_SIZE"))?
+        {
+            if v == 0 {
+                return Err(crate::Error::Config(
+                    "SEARCH_SYNC_BATCH_SIZE=0: must be at least 1".to_string(),
+                ));
+            }
+            config.search.sync_batch_size = v;
         }
 
         if let Some(v) = parse_setting::<f64>("MATCHING_THRESHOLD", get("MATCHING_THRESHOLD"))? {
@@ -376,6 +400,8 @@ mod tests {
             ("GRPC_PORT", "50100"),
             ("SEARCH_INDEX_PATH", "/var/lib/index"),
             ("SEARCH_CACHE_SIZE_MB", "256"),
+            ("SEARCH_SYNC_INTERVAL_MS", "2500"),
+            ("SEARCH_SYNC_BATCH_SIZE", "500"),
             ("MATCHING_THRESHOLD", "0.42"),
             ("OTLP_SERVICE_NAME", "svc-under-test"),
             ("OTLP_ENDPOINT", "http://collector:4317"),
@@ -393,6 +419,12 @@ mod tests {
         assert_eq!(config.server.grpc_port, 50100);
         assert_eq!(config.search.index_path, "/var/lib/index");
         assert_eq!(config.search.cache_size_mb, 256);
+        assert_eq!(config.search.sync_interval_ms, 2500);
+        assert_eq!(config.search.sync_batch_size, 500);
+        assert!(
+            Config::from_source(source(&[("SEARCH_SYNC_BATCH_SIZE", "0")])).is_err(),
+            "a zero catch-up batch size is refused"
+        );
         assert!((config.matching.threshold_score - 0.42).abs() < f64::EPSILON);
         assert_eq!(config.observability.service_name, "svc-under-test");
         assert_eq!(config.observability.otlp_endpoint, "http://collector:4317");

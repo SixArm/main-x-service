@@ -1,26 +1,26 @@
 //! Event stream — Phases 1 & 2 of the durable event bus.
 //!
-//! Every CRUD action publishes a canonical [`Envelope`]. Two transports
-//! sit behind the [`EventTransport`] selector (config
+//! Every CRUD action publishes a canonical [`Envelope`](crate::streaming::Envelope). Two transports
+//! sit behind the [`EventTransport`](crate::streaming::EventTransport) selector (config
 //! `ORGANIZATION_EVENT_TRANSPORT`, default `memory`; see
 //! `agents/share/event-bus.md` §7):
 //!
 //! - **`memory`** (Phase 1, default) — a process-wide ring buffer via the
-//!   [`EventPublisher`] seam / [`InMemoryPublisher`]. Behaviour is
+//!   [`EventPublisher`](crate::streaming::EventPublisher) seam / [`InMemoryPublisher`](crate::streaming::InMemoryPublisher). Behaviour is
 //!   identical to the original free-function ring buffer; no DB, no tx.
-//! - **`outbox`** (Phase 2) — the [`OutboxPublisher`] inserts one
+//! - **`outbox`** (Phase 2) — the [`OutboxPublisher`](crate::streaming::OutboxPublisher) inserts one
 //!   `event_outbox` row **on the handler's transaction**, so the entity
 //!   write and its event commit or roll back together (no committed
 //!   change without its event, and vice versa). The transaction-aware
-//!   write+emit path is exposed as [`create_and_emit`] /
-//!   [`update_and_emit`] / [`delete_and_emit`] / [`merge_and_emit`], which
+//!   write+emit path is exposed as [`create_and_emit`](crate::streaming::create_and_emit) /
+//!   [`update_and_emit`](crate::streaming::update_and_emit) / [`delete_and_emit`](crate::streaming::delete_and_emit) / [`merge_and_emit`](crate::streaming::merge_and_emit), which
 //!   both the native and FHIR controllers call so neither has to know the
 //!   transport. Phase 3 (the Fluvio relay worker) is roadmap.
 //!
 //! The operator endpoint `GET /api/organizations/events/recent` returns
-//! the flat [`EventView`] projection (`{kind, pid, name, seq}`), a frozen
+//! the flat [`EventView`](crate::streaming::EventView) projection (`{kind, pid, name, seq}`), a frozen
 //! wire shape consumed by the front-end — served from the ring buffer
-//! (`memory`) or the outbox (`outbox`) via [`recent_events`], identically.
+//! (`memory`) or the outbox (`outbox`) via [`recent_events`](crate::streaming::recent_events), identically.
 //!
 //! In axa there is no per-request shared state for this, so the
 //! ring-buffer publisher is a `OnceLock`-initialised global.
@@ -383,6 +383,18 @@ async fn audit_best_effort(
     }
 }
 
+/// Run a blocking index write on the blocking pool. The write waits for the
+/// writer lock and commits to disk, which must not hold a runtime thread
+/// (AUD-M21).
+async fn off_runtime(
+    write: impl FnOnce() -> crate::search::Result<()> + Send + 'static,
+) -> Result<(), String> {
+    match tokio::task::spawn_blocking(write).await {
+        Ok(result) => result.map_err(|err| err.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 /// Add (or replace) a record in the full-text index, best-effort.
 ///
 /// Deliberately **after** the database write and never fatal: the row is
@@ -391,11 +403,15 @@ async fn audit_best_effort(
 /// (not `WARN`) because the consequence — a live record invisible to
 /// search — is silent until someone notices a missing hit; the repair is
 /// `cargo run -- task search_reindex`.
-fn index_best_effort(pid: Uuid, org: &Organization) {
+async fn index_best_effort(pid: Uuid, org: &Organization) {
     let Some(engine) = crate::search::engine() else {
         return;
     };
-    if let Err(err) = engine.index_organization(pid, org) {
+    let org = org.clone();
+    if let Err(err) = off_runtime(move || engine.index_organization(pid, &org)).await {
+        crate::metrics::Metrics::global()
+            .organization_search_index_failures_total
+            .inc();
         tracing::error!(%pid, error = %err, "failed to index organization; search will miss it until reindex");
     }
 }
@@ -403,11 +419,14 @@ fn index_best_effort(pid: Uuid, org: &Organization) {
 /// Remove a record from the full-text index, best-effort (same posture
 /// as [`index_best_effort`]). Called on soft-delete and on the duplicate
 /// side of a merge, so a retired record stops being a search hit.
-fn deindex_best_effort(pid: Uuid) {
+async fn deindex_best_effort(pid: Uuid) {
     let Some(engine) = crate::search::engine() else {
         return;
     };
-    if let Err(err) = engine.delete_organization(pid) {
+    if let Err(err) = off_runtime(move || engine.delete_organization(pid)).await {
+        crate::metrics::Metrics::global()
+            .organization_search_index_failures_total
+            .inc();
         tracing::error!(%pid, error = %err, "failed to remove organization from index; search may still return it");
     }
 }
@@ -448,7 +467,7 @@ impl AfterCommit {
             publish_with_actor(self.kind, &self.pid.to_string(), &self.name, actor);
             audit_best_effort(db, self.pid, self.action, actor, Some(self.snapshot)).await;
         }
-        index_best_effort(self.pid, &self.org);
+        index_best_effort(self.pid, &self.org).await;
     }
 }
 
@@ -618,7 +637,7 @@ pub async fn delete_and_emit(
     }
     // A soft-deleted row is invisible to lookups, so it must stop being a
     // search hit too.
-    deindex_best_effort(pid);
+    deindex_best_effort(pid).await;
     Ok((pid, name))
 }
 
@@ -681,8 +700,8 @@ pub async fn merge_and_emit(
     // re-indexed with the merged payload; the duplicate is soft-deleted
     // and leaves the index. Doing only one of the two would let a merged
     // pair keep matching as two records.
-    index_best_effort(outcome.0.pid, merged_org);
-    deindex_best_effort(dup_pid);
+    index_best_effort(outcome.0.pid, merged_org).await;
+    deindex_best_effort(dup_pid).await;
     Ok(outcome)
 }
 
@@ -692,6 +711,40 @@ pub async fn merge_and_emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request-path index write waiting for the writer lock must not
+    /// hold the runtime thread (AUD-M21): on this one-thread runtime the
+    /// timer still fires while the write waits.
+    #[tokio::test]
+    async fn a_waiting_index_write_does_not_hold_the_runtime() {
+        let engine = crate::search::engine().expect("search engine");
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = engine.hold_writer();
+            locked.send(()).expect("signal");
+            // The timeout frees a write that blocked this test's only thread.
+            let _ = released.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        is_locked.recv().expect("locked");
+
+        let record = Organization::new("Held");
+        for removing in [false, true] {
+            let write = async {
+                if removing {
+                    deindex_best_effort(Uuid::new_v4()).await;
+                } else {
+                    index_best_effort(Uuid::new_v4(), &record).await;
+                }
+            };
+            tokio::select! {
+                () = write => panic!("removing={removing}: the write held the runtime"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+        release.send(()).expect("release");
+        holder.join().expect("holder");
+    }
 
     /// The global publish/recent path round-trips through the ring
     /// buffer (retargeted from the original `publish_and_read_back`),
@@ -766,6 +819,39 @@ mod tests {
     /// the field the link-graph aggregator's merge-repointing consumer
     /// (`agents/share/cross-service-linking.md` §5.3) needs to move edges
     /// from the duplicate onto the survivor. It round-trips through JSON.
+    #[test]
+    fn merge_envelope_matches_the_link_graph_fixture() {
+        let dup = Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_4444);
+        let survivor = "11111111-1111-4111-8111-111111111111";
+        assert_fixture(
+            "organization-merged",
+            &merge_envelope(survivor, "Example", None, &dup),
+        );
+    }
+
+    /// Compare `envelope` with the fixture link-graph's
+    /// `tests/producer_contract.rs` parses, with the volatile fields fixed.
+    /// `MXI_BLESS_FIXTURES=1` rewrites the fixture.
+    fn assert_fixture(name: &str, envelope: &impl serde::Serialize) {
+        let mut value = serde_json::to_value(envelope).expect("serialize");
+        value["event_id"] = serde_json::json!("00000000-0000-4000-8000-0000000000ee");
+        value["seq"] = serde_json::json!(1);
+        let path = format!(
+            "{}/../../link/link-graph-service-with-axum/tests/fixtures/producers/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if std::env::var_os("MXI_BLESS_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&value).expect("pretty");
+            std::fs::write(&path, format!("{text}\n")).expect("write fixture");
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let stored: serde_json::Value = serde_json::from_str(&stored).expect("fixture JSON");
+        assert_eq!(
+            value, stored,
+            "{name}: the event differs from link-graph's fixture"
+        );
+    }
+
     #[test]
     fn merge_envelope_carries_merged_from() {
         let dup_pid = Uuid::new_v4();

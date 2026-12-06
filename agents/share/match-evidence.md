@@ -158,6 +158,9 @@ What each strength permits:
 The matcher only reports a strength. Services enforce the table when they
 adopt it (§7).
 
+worker and event flag a `Proven` pair for review whatever its score, and
+never merge it on that account (AUD-M18).
+
 ## 5. The result shape (identical in every matcher)
 
 ```rust
@@ -185,8 +188,9 @@ pub struct Evidence {
 - `MatchResult` gains `#[serde(default)] pub evidence: Evidence`, so JSON
   written before the field still deserialises.
 - `MatchConfig` gains `#[serde(default = "default_proof_bits")] pub proof_bits: f64`.
-  Where a crate validates its config, `proof_bits` must be finite and
-  positive.
+  `proof_bits` MUST be finite and positive. Deserializing a config with
+  any other value fails, `validate`/`validated` (where a crate has one)
+  rejects it, and a config built in code with one never yields `Proven`.
 - The code lives in each crate's own `src/evidence.rs`, copied rather than
   shared, the same posture as the rest of the matcher family. Each crate
   re-exports `Evidence`, `Contradiction` and `MatchStrength` from its root.

@@ -1,7 +1,7 @@
-//! Registers a shared Main Patient Service [`Client`] in the router as an
+//! Registers a shared Main Patient Service `Client` in the router as an
 //! Axum extension.
 //!
-//! The router always sees a [`RoutingClient`] which, at request time,
+//! The router always sees a `RoutingClient` which, at request time,
 //! delegates to either:
 //!   - the test client (when `set_test_client` has been called — used by
 //!     the integration tests to inject a `StubClient`), or

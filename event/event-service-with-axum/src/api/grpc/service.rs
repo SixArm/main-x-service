@@ -254,7 +254,11 @@ impl proto::event_service_server::EventService for EventGrpcService {
             .create(&event)
             .await
             .map_err(|e| Status::internal(format!("failed to create event: {e}")))?;
-        if let Err(e) = self.state.search_engine.index_event(&created) {
+        if let Err(e) = crate::search::index_off_runtime(&self.state.search_engine, &created).await
+        {
+            crate::metrics::METRICS
+                .event_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC CreateEvent: failed to index in search engine: {e}");
         }
         Ok(Response::new(event_to_proto(&created)))
@@ -330,7 +334,12 @@ impl proto::event_service_server::EventService for EventGrpcService {
             .delete(&id)
             .await
             .map_err(|e| Status::internal(format!("failed to delete event: {e}")))?;
-        if let Err(e) = self.state.search_engine.delete_event(&id.to_string()) {
+        if let Err(e) =
+            crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
+        {
+            crate::metrics::METRICS
+                .event_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC DeleteEvent: failed to remove from search engine: {e}");
         }
         Ok(Response::new(proto::DeleteEventResponse {}))

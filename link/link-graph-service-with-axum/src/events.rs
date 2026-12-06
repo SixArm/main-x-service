@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use entity_ref::{EdgeKind, EntityRef, EntityType};
 
-use crate::models::{consumer_offsets, edges, entity_presence, processed_events};
+use crate::models::{consumer_offsets, edges, entity_presence, merge_redirects, processed_events};
 
 /// The bus event envelope (event-bus.md §4), decoded for the aggregator.
 /// Only the fields this service reads are modelled; unknown fields are
@@ -121,20 +121,23 @@ pub struct MergedEvent {
     pub merged_from: Uuid,
 }
 
-/// The bus topic name for an entity (`mxi.<entity>.events`).
+/// The bus topic name for an entity: `mxi-<entity>-events`, with the
+/// entity token's underscores written as hyphens, because Fluvio allows
+/// only lowercase letters, digits and hyphens.
 #[must_use]
 pub fn topic_for(entity: &str) -> String {
-    format!("mxi.{entity}.events")
+    format!("mxi-{}-events", entity.replace('_', "-"))
 }
 
-/// The entity token embedded in a `mxi.<entity>.events` topic name, or
-/// the whole string if it does not match the expected shape.
+/// The entity token named by a [`topic_for`] topic, or the whole string
+/// if it does not match that shape. No entity token holds a hyphen, so
+/// each one reads back as the underscore it was.
 #[must_use]
-pub fn entity_from_topic(topic: &str) -> &str {
+pub fn entity_from_topic(topic: &str) -> String {
     topic
-        .strip_prefix("mxi.")
-        .and_then(|s| s.strip_suffix(".events"))
-        .unwrap_or(topic)
+        .strip_prefix("mxi-")
+        .and_then(|s| s.strip_suffix("-events"))
+        .map_or_else(|| topic.to_string(), |token| token.replace('-', "_"))
 }
 
 /// Permanent payload decode / validation failure on an [`Envelope`].
@@ -377,6 +380,10 @@ async fn apply_decoded_on(conn: &mut sqlx::PgConnection, decoded: DecodedEnvelop
             // centrally.
             if let Some(survivor) = presence_ref(&envelope) {
                 let merged_from = EntityRef::new(survivor.entity_type, merged_from);
+                // Remember the merge for edges that arrive later (AUD-M25),
+                // keeping edge writers out until this commits.
+                merge_redirects::lock_for_merge(&mut *conn).await?;
+                merge_redirects::record(&mut *conn, merged_from, survivor).await?;
                 // The duplicate is retired; record it and move its edges.
                 entity_presence::Model::mark(&mut *conn, &merged_from, false, seq).await?;
                 let repointed =
@@ -465,9 +472,21 @@ mod tests {
 
     #[test]
     fn topic_helpers_round_trip() {
-        assert_eq!(topic_for("person"), "mxi.person.events");
-        assert_eq!(entity_from_topic("mxi.person.events"), "person");
-        assert_eq!(entity_from_topic("mxi.care_pathway.events"), "care_pathway");
+        assert_eq!(topic_for("person"), "mxi-person-events");
+        assert_eq!(entity_from_topic("mxi-person-events"), "person");
+        assert_eq!(topic_for("care_pathway"), "mxi-care-pathway-events");
+        assert_eq!(entity_from_topic("mxi-care-pathway-events"), "care_pathway");
+        // Fluvio refuses any other character in a topic name (AUD-G13).
+        for entity in entity_ref::EntityType::ALL {
+            let topic = topic_for(entity.as_str());
+            assert!(
+                topic
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "{topic}"
+            );
+            assert_eq!(entity_from_topic(&topic), entity.as_str());
+        }
         // Non-matching input passes through unchanged.
         assert_eq!(entity_from_topic("weird"), "weird");
     }

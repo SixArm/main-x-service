@@ -1,4 +1,4 @@
-//! Privacy controls for [`Thing`](crate::models::thing::Thing) records.
+//! Privacy controls for `Thing` records.
 //!
 //! Two operations support data-protection regimes:
 //!

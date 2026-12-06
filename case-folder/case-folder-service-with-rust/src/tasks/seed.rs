@@ -475,7 +475,7 @@ async fn seed_folders_and_moves(
                 .list_for_folder(folder.id)
                 .await
                 .unwrap_or_default();
-            if prior.is_empty()
+            if prior.moves.is_empty()
                 && let Err(e) = event_client
                     .record(RecordMove {
                         folder_id: folder.id,

@@ -6,7 +6,7 @@
 | FR-2 | `GET /api/courses/{id}` MUST return the full Course including its `instances` collection. |
 | FR-3 | `PUT /api/courses/{id}` MUST replace the Course (excluding `instances`, which have their own endpoints). |
 | FR-4 | `DELETE /api/courses/{id}` MUST soft-delete (sets `deleted_at`, hides from search). |
-| FR-5 | `GET /api/courses/search` MUST support `q`, `limit`, `offset`, `fuzzy`, `phonetic`, `educational_level`, `language`, `provider_id`, `mask_sensitive`. |
+| FR-5 | `GET /api/courses/search` MUST page by signed cursor (`limit` default 20, at most 500, `cursor`, `Link: rel="next"`; anything else is a `422`) and support `q`, `fuzzy`, `phonetic`, `educational_level`, `language`, `provider_id`, `mask_sensitive`. |
 | FR-6 | `POST /api/courses/match` MUST score the request against blocked candidates and return ranked `MatchResult[]`. |
 | FR-7 | `POST /api/courses/check-duplicates` MUST run the same blocker + scorer as FR-1 but never write. |
 | FR-8 | `POST /api/courses/merge` MUST fold the duplicate into the main course (transfer identifiers, instances, syllabus, links), then soft-delete the duplicate, record a `MergeRecord`. |
@@ -48,7 +48,8 @@ Per [`match-evidence.md`](../../../agents/share/match-evidence.md)
   not gated. Nothing about FR-1's `409` changes.
 - **Persisted.** FR-9 stores the evidence on every review-queue row it
   writes and refreshes it on a re-scan; `GET /api/courses/review-queue`
-  returns it. Rows written before the column existed return
+  returns it, paged by signed cursor (`limit` default 100, at most 500;
+  `Link: rel="next"` while rows follow). Rows written before the column existed return
   `evidence: null`. A pair FR-9 merges is also stored, as `AutoMerged`,
   and returned in the scan's `auto_merged_items`.
 - **Value frequencies** (match-evidence.md §7). The matcher's one
@@ -63,3 +64,22 @@ Per [`match-evidence.md`](../../../agents/share/match-evidence.md)
   once older than ten minutes: a stale table keeps serving while one
   background task rebuilds it, and only the first request after boot
   waits for one bounded scan.
+
+### Duplicate candidates by identifier
+
+Every course not deleted that shares one of the probe's deterministic
+identifiers (FR-20), or has its provider and course code (ignoring case and
+spaces), MUST be scored whatever its title (up to 1,000).
+
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+The scan pages through the courses by id, not offset, so an automatic merge
+cannot move a record past the page: every course active throughout the scan
+is a probe, and `all_records_scanned` is `true` (AUD-M22). Each probe MUST
+be compared with its name-search candidates (up to `max_candidates`) and with
+every course sharing a deterministic identifier or its provider and course
+code (up to 1,000), so `all_pairs_compared` is always `false`. A
+`deduplicate` response MUST say how much was covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).

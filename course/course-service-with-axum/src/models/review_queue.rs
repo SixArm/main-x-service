@@ -183,6 +183,13 @@ pub struct ReviewDecisionRequest {
 pub struct BatchDeduplicationResponse {
     /// Total courses examined.
     pub courses_scanned: u64,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    #[serde(default)]
+    pub all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    #[serde(default)]
+    pub all_pairs_compared: bool,
     /// Candidate duplicate pairs found at or above the threshold.
     pub duplicates_found: u64,
     /// Pairs auto-merged without human review.
@@ -259,6 +266,8 @@ mod tests {
         }))
         .unwrap();
         assert!(resp.auto_merged_items.is_empty());
+        // A summary that says nothing about coverage claims none.
+        assert!(!resp.all_records_scanned && !resp.all_pairs_compared);
     }
 
     /// `reviewed_by` is optional on the wire (omitted ⇒ `None`), matching

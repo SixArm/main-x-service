@@ -11,7 +11,7 @@
 -- JSONB retained ONLY for opaque snapshots (audit) and the match-score
 -- component breakdown.
 --
--- Target: PostgreSQL 15+.
+-- Target and tested: PostgreSQL 18.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

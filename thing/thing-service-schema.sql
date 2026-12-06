@@ -12,7 +12,7 @@
 -- structured domain data: audit before/after snapshots and the merge
 -- transferred-data snapshot.
 --
--- Target: PostgreSQL 15+. UUID primary keys are application- or
+-- Target and tested: PostgreSQL 18. UUID primary keys are application- or
 -- server-generated (gen_random_uuid()). Soft-delete is via
 -- `is_deleted` / `deleted_at`; rows are never hard-deleted.
 -- ============================================================================

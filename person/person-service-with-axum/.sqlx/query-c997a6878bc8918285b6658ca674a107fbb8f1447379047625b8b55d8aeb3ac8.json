@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE person_search_changes\n         SET change_xid = pg_current_xact_id()::text::bigint\n         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c997a6878bc8918285b6658ca674a107fbb8f1447379047625b8b55d8aeb3ac8"
+}

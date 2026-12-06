@@ -11,16 +11,16 @@
 //! Two sources:
 //!
 //! - **Batch `deduplicate`** builds one from the records its scan loaded
-//!   ([`CaseFrequencies::from_cases`]).
+//!   ([`CaseFrequencies::from_cases`](crate::frequencies::CaseFrequencies::from_cases)).
 //! - **`check-duplicates` and the bulk-import duplicate check** use a
-//!   process-wide cached table ([`current`]), built by paging through the
-//!   active cases and rebuilt when older than [`FREQUENCY_TTL`]. The
+//!   process-wide cached table ([`current`](crate::frequencies::current)), built by paging through the
+//!   active cases and rebuilt when older than [`FREQUENCY_TTL`](crate::frequencies::FREQUENCY_TTL). The
 //!   rebuild is **lazy, on use**: the first caller after boot builds it
 //!   inline (one bounded scan); a caller who finds it stale gets the stale
 //!   table at once and starts one background rebuild, so no request ever
 //!   waits on a rebuild after the first.
 //!
-//! Below [`MIN_FREQUENCY_POPULATION`] records the source is empty, which
+//! Below [`MIN_FREQUENCY_POPULATION`](crate::frequencies::MIN_FREQUENCY_POPULATION) records the source is empty, which
 //! is exactly the matcher's `NoFrequencies`: a share counted from a small
 //! population is noise, and the plain `m`/`u` table is the better guess.
 

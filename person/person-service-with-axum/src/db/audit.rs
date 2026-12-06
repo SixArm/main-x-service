@@ -7,7 +7,7 @@
 //! the audit REST endpoints (per-entity, recent, per-user history).
 //!
 //! Every statement against `audit_log` is here, including the address
-//! retention sweep ([`scrub_addresses`]), the checkpoint reads, and the
+//! retention sweep ([`scrub_addresses`](crate::db::audit::scrub_addresses)), the checkpoint reads, and the
 //! `integrity_resign` task's re-MAC.
 
 use axa::postgres_sqlx::Db;
@@ -545,6 +545,62 @@ impl AuditLogRepository {
         Ok(rows)
     }
 
+    /// Verify the `limit` oldest rows after `seq` `after` (0 starts), with
+    /// the first one's link checked against row `after`, so a walk over
+    /// pages checks every row and every link (AUD-C13).
+    ///
+    /// Returns the report and the `seq` to pass next, `None` on the last
+    /// page. `Ok(None)` when no row has `seq` `after`: the link into the
+    /// page could not be checked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Database`] if a query fails.
+    pub async fn verify_chain_after(
+        &self,
+        after: i64,
+        limit: u64,
+    ) -> Result<Option<(audit_chain::ChainReport, Option<i64>)>> {
+        let anchor = if after == 0 {
+            None
+        } else {
+            let row = sqlx::query!("SELECT hash FROM audit_log WHERE seq = $1 LIMIT 1", after)
+                .fetch_optional(&self.db)
+                .await?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            row.hash
+        };
+        // One row more than the page, to know whether another page follows.
+        let mut rows: Vec<audit_log::Model> = sqlx::query_as!(
+            AuditLogRaw,
+            "SELECT id, timestamp, user_id, action, entity_type, entity_id, old_values,
+                    new_values, ip_address, user_agent, seq, prev_hash, prev_hash_sha3, hash,
+                    hash_sha3, mac, context, disclosure, redacted_at, ip_salt, ip_commitment
+             FROM audit_log
+             WHERE seq > $1
+             ORDER BY seq ASC
+             LIMIT $2",
+            after,
+            to_i64(limit.saturating_add(1)),
+        )
+        .fetch_all(&self.db)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        let size = usize::try_from(limit).unwrap_or(usize::MAX);
+        let more = rows.len() > size;
+        rows.truncate(size);
+        let next = if more {
+            rows.last().map(|r| r.seq)
+        } else {
+            None
+        };
+        Ok(Some((audit_chain::verify_from(anchor, &rows), next)))
+    }
+
     /// Verify the newest `limit` rows of the chain.
     ///
     /// # Errors
@@ -554,7 +610,7 @@ impl AuditLogRepository {
         Ok(audit_chain::verify(&self.chain_tail(limit).await?))
     }
 
-    /// SEC-B10: transaction-scoped `UPDATE` audit — like [`log_update`], but
+    /// SEC-B10: transaction-scoped `UPDATE` audit — like `log_update`, but
     /// inserted on `conn` (e.g. an open transaction) so it commits
     /// atomically with the entity change.
     ///
@@ -582,7 +638,7 @@ impl AuditLogRepository {
         .await
     }
 
-    /// SEC-B10: transaction-scoped `DELETE` audit — like [`log_delete`], but
+    /// SEC-B10: transaction-scoped `DELETE` audit — like `log_delete`, but
     /// inserted on `conn` (e.g. an open transaction) so it commits
     /// atomically with the entity change.
     ///
@@ -899,6 +955,45 @@ pub async fn siem_cursor_advance(db: &PgPool, seq: i64) -> Result<()> {
     )
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Record that the collector rejected `rejected` of the `batch` records
+/// between `first` and `last`, and advance the cursor past them, together.
+///
+/// # Errors
+///
+/// When either write fails.
+pub async fn siem_record_rejection(
+    db: &PgPool,
+    first: i64,
+    last: i64,
+    batch: i64,
+    rejected: i64,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query!(
+        "INSERT INTO siem_export_rejections
+             (first_seq, last_seq, batch_records, rejected_records)
+         VALUES ($1, $2, $3, $4)",
+        first,
+        last,
+        batch,
+        rejected,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO siem_export_cursor (id, last_exported_seq, updated_at)
+         VALUES (1, $1, NOW())
+         ON CONFLICT (id) DO UPDATE
+         SET last_exported_seq = GREATEST(siem_export_cursor.last_exported_seq, EXCLUDED.last_exported_seq),
+             updated_at = NOW()",
+        last,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

@@ -44,6 +44,18 @@ class CryptoInventoryTest(unittest.TestCase):
         self.assertIn("'ml-kem'", problems[0])
         self.assertIn("'node-forge'", problems[1])
 
+    def test_an_axa_binary_must_install_the_provider_itself(self) -> None:
+        manifest = '[dependencies]\naxa = "0.24"\n'
+        install = "rustls::crypto::aws_lc_rs::default_provider().install_default();"
+        inventory = {"cargo": {"axa": "framework"}}
+        good = {"a/Cargo.toml": manifest, "a/src/bin/main.rs": f"let _ = {install}\n"}
+        self.assertEqual(self.run_check(good, inventory), [])
+        for main in ("fn main() {}\n", f"// {install}\n"):
+            bad = {"a/Cargo.toml": manifest, "a/src/bin/main.rs": main}
+            problems = self.run_check(bad, inventory)
+            self.assertEqual(len(problems), 1, main)
+            self.assertIn("axa would install ring", problems[0])
+
     def test_ring_selected_for_tls_fails(self) -> None:
         files = {
             "a/Cargo.toml": '[dependencies]\nrustls = { version = "0.23", features = ["ring"] }\n',
@@ -52,10 +64,21 @@ class CryptoInventoryTest(unittest.TestCase):
         problems = self.run_check(files, {"cargo": {"rustls": "tls"}})
         self.assertEqual(len(problems), 2)
 
-    def test_comments_and_the_sqlx_exception_pass(self) -> None:
+    def test_ring_through_a_feature_or_a_direct_dependency_fails(self) -> None:
+        files = {
+            "a/Cargo.toml": '[dependencies]\n'
+            'sqlx = { version = "0.9", features = ["tls-rustls-ring-webpki"] }\n'
+            'k = { version = "1", features = ["rustls-tls"] }\n'
+            'ring = "0.17"\n',
+            "a/src/lib.rs": "use ring::aead::AES_256_GCM;\n",
+        }
+        known = {"cargo": {"sqlx": "database", "ring": "x"}}
+        self.assertEqual(len(self.run_check(files, known)), 4)
+
+    def test_comments_and_aws_lc_rs_pass(self) -> None:
         files = {
             "a/Cargo.toml": '# "rustls-ring"\n[dependencies]\n'
-            'sqlx = { version = "0.9", features = ["tls-rustls-ring-webpki"] }\n',
+            'sqlx = { version = "0.9", features = ["tls-rustls-aws-lc-rs"] }\n',
             "a/src/lib.rs": "// rustls::crypto::ring::default_provider\n",
         }
         self.assertEqual(self.run_check(files, {"cargo": {"sqlx": "database"}}), [])

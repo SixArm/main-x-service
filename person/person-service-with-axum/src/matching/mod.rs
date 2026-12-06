@@ -20,8 +20,10 @@ use crate::models::Person;
 
 /// Adapter from the service `Person` to the canonical matcher's `Person`.
 pub mod adapter;
-/// Per-field comparison algorithms (name, DOB, gender, address, …).
 pub mod algorithms;
+/// Per-field comparison algorithms (name, DOB, gender, address, …).
+/// Candidate blocking for duplicate detection.
+pub mod blocking;
 /// Match evidence from the canonical matcher, the auto-merge gate, and
 /// value frequencies (`agents/share/match-evidence.md`).
 pub mod evidence;

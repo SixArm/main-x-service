@@ -1,6 +1,6 @@
 //! Structured postal address for a [`Place`](crate::models::place::Place).
 //!
-//! [`PostalAddress`] mirrors
+//! [`PostalAddress`](crate::models::address::PostalAddress) mirrors
 //! [schema.org/PostalAddress](https://schema.org/PostalAddress): every
 //! component is optional because source data is frequently partial (a place
 //! may carry only a country, or only a postal code). The validation layer

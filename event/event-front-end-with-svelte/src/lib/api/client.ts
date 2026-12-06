@@ -89,6 +89,20 @@ export class ApiError extends Error {
 }
 
 /**
+ * Extract a safe same-origin relative path for `rel="next"` from an HTTP
+ * `Link` header, or `null` when absent or unsafe (scheme-relative / external).
+ */
+export function nextLink(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(",")) {
+    const match = /^\s*<([^>]*)>\s*;\s*rel="?next"?\s*$/i.exec(part);
+    const url = match?.[1];
+    if (url?.startsWith("/") && !url.startsWith("//")) return url;
+  }
+  return null;
+}
+
+/**
  * Minimal fetch wrapper over the Event Service: a success is the bare JSON
  * payload, and a failure is an RFC 9457 {@link Problem}, thrown as
  * {@link ApiError}. The fetch implementation is injectable so callers can
@@ -120,6 +134,22 @@ export class ApiClient {
    */
   get<T>(path: string, opts?: RequestOptions): Promise<T> {
     return this.request<T>("GET", path, opts);
+  }
+  /**
+   * Issue a GET and return both the parsed payload and any same-origin
+   * `Link: <…>; rel="next"` target for cursor pagination.
+   * @throws {ApiError} On any non-success response.
+   */
+  async getWithLink<T>(
+    path: string,
+    opts?: RequestOptions,
+  ): Promise<{ data: T; next: string | null }> {
+    const { data, response } = await this.requestWithResponse<T>(
+      "GET",
+      path,
+      opts,
+    );
+    return { data, next: nextLink(response.headers.get("link")) };
   }
   /**
    * Issue a POST request and return the parsed payload.
@@ -160,6 +190,15 @@ export class ApiClient {
     path: string,
     opts: RequestOptions = {},
   ): Promise<T> {
+    const { data } = await this.requestWithResponse<T>(method, path, opts);
+    return data;
+  }
+
+  private async requestWithResponse<T>(
+    method: string,
+    path: string,
+    opts: RequestOptions = {},
+  ): Promise<{ data: T; response: Response }> {
     const url = this.buildUrl(path, opts.query);
     const headers: Record<string, string> = {
       ...this.defaultHeaders,
@@ -186,7 +225,7 @@ export class ApiClient {
 
     // 204 No Content carries no body (e.g. soft-delete).
     if (response.status === 204) {
-      return undefined as T;
+      return { data: undefined as T, response };
     }
 
     // Read once as text so we can tolerate empty bodies and report
@@ -210,7 +249,7 @@ export class ApiClient {
       throw new ApiError(response.status, asProblem(parsed));
     }
     // Success: the body is the payload (undefined if none).
-    return (parsed ?? undefined) as T;
+    return { data: (parsed ?? undefined) as T, response };
   }
 
   /**

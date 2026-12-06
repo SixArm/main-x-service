@@ -60,6 +60,7 @@ async fn a_pair_under_the_configured_threshold_is_found_at_a_lower_request_thres
 
     let body = json!({ "threshold": score - 0.01, "max_candidates": 1000 });
     let response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -81,4 +82,28 @@ async fn a_pair_under_the_configured_threshold_is_found_at_a_lower_request_thres
         ids.contains(&Some(ida.as_str())) && ids.contains(&Some(idb.as_str()))
     });
     assert!(found, "the pair scoring {score} should be reported: {scan}");
+    // Two records, a window of 1000: the response says nothing was left out.
+    assert_eq!(scan["all_records_scanned"], true, "{scan}");
+    assert_eq!(scan["all_pairs_compared"], true, "{scan}");
+
+    // A window of 0 compares no pair, and the response says so.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/persons/deduplicate")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "threshold": 0.5, "max_candidates": 0 })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let narrow: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(narrow["all_records_scanned"], true, "{narrow}");
+    assert_eq!(narrow["all_pairs_compared"], false, "{narrow}");
 }

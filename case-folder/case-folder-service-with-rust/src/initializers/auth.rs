@@ -1,4 +1,4 @@
-//! Builds [`AuthState`] from [`AuthConfig`], injects it as an Axum
+//! Builds [`AuthState`](crate::auth::AuthState) from [`AuthConfig`](crate::auth::AuthConfig), injects it as an Axum
 //! extension, and layers the session-guard middleware over
 //! `/api/*`.
 //!

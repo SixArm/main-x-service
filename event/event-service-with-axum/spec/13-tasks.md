@@ -422,7 +422,7 @@ clearly described manual check confirms the acceptance criterion.
     the sink's lifetime), partitioned by record `pid` per §7. Config:
     `EVENT_FLUVIO_ENDPOINT` (the broker's SC address; unset ⇒
     `LoggingSink`, unchanged default behaviour) and `EVENT_EVENT_TOPIC`
-    (default `mxi.event.events`, matching this crate's existing doubled
+    (default `mxi-event-events`, matching this crate's existing doubled
     `EVENT_EVENT_*` naming for domain-event settings). **No silent
     fallback**: an endpoint configured **without** the `fluvio` feature
     refuses to start the relay at all (logged at `error`), rather than a

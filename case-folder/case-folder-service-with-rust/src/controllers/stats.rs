@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
+use crate::main_event_service::MoveLog;
 use crate::{
     main_event_service::Client as MainEventServiceClient,
     main_place_service::{Client as MainPlaceServiceClient, PlaceType},
@@ -30,6 +31,10 @@ pub struct Stats {
     pub places: Places,
     /// Number of move events recorded in the last 24 hours.
     pub moves_24h: usize,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_truncated: bool,
 }
 
 /// Folder tallies. `total == in_cabinet + in_transit`.
@@ -89,8 +94,10 @@ pub async fn index(
     });
     let history = events.list_all().await.unwrap_or_else(|e| {
         tracing::warn!(?e, "Main Event Service unreachable; move counts will be 0");
-        vec![]
+        MoveLog::default()
     });
+    let history_truncated = history.truncated;
+    let history = history.moves;
 
     let (buildings, rooms, cabinets) = if let (Ok(b), Ok(r), Ok(c)) = (
         places.search("", Some(PlaceType::HOSPITAL)).await,
@@ -139,6 +146,7 @@ pub async fn index(
             cabinets: cabinets.len(),
         },
         moves_24h,
+        history_truncated,
     }))
 }
 

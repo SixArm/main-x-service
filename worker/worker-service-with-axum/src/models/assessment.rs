@@ -1,5 +1,5 @@
 //! Workforce **assessments** — aptitude, personality, psychometric, and
-//! selection tests recorded against a [`Worker`](crate::models::Worker).
+//! selection tests recorded against a [`Worker`].
 //!
 //! An [`Assessment`] is one administration of one instrument (a named
 //! test) to one worker. Its [`AssessmentCategory`] says what family of

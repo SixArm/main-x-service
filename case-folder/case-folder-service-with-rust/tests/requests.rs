@@ -35,6 +35,8 @@ mod auth;
 mod folders;
 #[path = "requests/home.rs"]
 mod home;
+#[path = "requests/metrics.rs"]
+mod metrics;
 #[path = "requests/moves.rs"]
 mod moves;
 #[path = "requests/patients.rs"]

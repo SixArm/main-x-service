@@ -107,6 +107,7 @@ impl App {
     ///
     /// Fails when the service's setup fails.
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         // Build the boot-time singletons (search engine, matcher, repos,
         // domain config) once and place them in the shared store, where
         // the controllers retrieve them via `FromRef<AppContext>`.
@@ -127,6 +128,14 @@ impl App {
         crate::api::rest::auth::spawn_key_refresh();
         crate::api::rest::auth::spawn_policy_watcher();
         let state = AppState::new(ctx.db.clone(), search_engine, matcher, config);
+        // Catch this replica's search index up with writes made elsewhere
+        // or missed here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(
+            ctx.db.clone(),
+            state.course_repository.clone(),
+            state.search_engine.clone(),
+            &state.config.search,
+        );
         ctx.shared_store.insert(state.clone());
         // Durable event bus (Phase 3): spawn the outbox relay worker. A
         // no-op unless the transport is `outbox` and `COURSE_EVENT_RELAY`
@@ -135,13 +144,6 @@ impl App {
         // Swagger UI and blanket auth enforcement on top of the controllers.
         // `App::router` puts axa's standard middleware, CORS included, outside.
         let router = router
-            // Observe every request on `http_requests_total{path,status}`
-            // (T-18), before merging in Swagger UI. `route_layer`, not
-            // `layer`: it must run after route matching so `MatchedPath`
-            // resolves — see `crate::metrics::track_http_requests_mw`.
-            .route_layer(axum::middleware::from_fn(
-                crate::metrics::track_http_requests_mw,
-            ))
             .merge(axa::openapi::router(
                 axa::openapi::spec_of::<ApiDoc>(),
                 "Course Service API",
@@ -164,6 +166,7 @@ impl App {
         // After the auth guard, so the lockout counts its 401s; inside the
         // telemetry layer, so a 429 is measured.
         let router = crate::client_limits::from_env(router)?;
+        crate::cursor_key::init_from_env()?;
         Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
 }
@@ -188,6 +191,11 @@ fn defaults() -> Defaults {
 }
 
 impl App {
+    /// CLI-task registration hook.
+    pub fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(crate::tasks::search::SearchReindex);
+    }
+
     /// Connect the database and build the context.
     ///
     /// # Errors
@@ -209,7 +217,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::db::MIGRATOR`]).
@@ -296,7 +308,8 @@ impl App {
             }
             Command::Db { command } => Self::db(&ctx, command).await,
             Command::Task { name, params } => {
-                let tasks = Tasks::default();
+                let mut tasks = Tasks::default();
+                Self::register_tasks(&mut tasks);
                 let Some(name) = name else {
                     for task in tasks.list() {
                         println!("{}\t{}", task.name, task.detail);

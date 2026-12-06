@@ -24,6 +24,5 @@
 - Identity-document detail editing (read-only on detail page).
 - Batch deduplication scan UI (API exists; defer until ops asks).
 - Phonetic (Soundex) list search (the service param is a documented no-op; defer until a real Soundex search path ships — §13 T-22).
-- CSRF protection on browser→BFF mutating calls (§13 follow-up).
 - Route-level auth guard (a session cookie is read, but no route redirects an unauthenticated visitor away — §13 follow-up).
 

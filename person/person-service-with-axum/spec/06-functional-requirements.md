@@ -159,3 +159,25 @@ Bidirectional Person resource conversion under `/fhir/Person`. Search
 parameters: `name`, `family`, `given`, `identifier`, `birthdate`,
 `gender`, `_count`. OperationOutcome on error.
 
+### Duplicate candidates by identifier
+
+Every person not deleted that holds one of the probe's tax ID, identifier
+values or document numbers, in any of those three places, MUST be scored
+whatever its name (up to 1,000). Values are compared ignoring case and all
+but ASCII letters and digits. Being compared does not itself flag a pair: the
+scorer decides.
+
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` active records (1 to 1,000, default 1,000) as
+scan probes, in id order, and compares each with the next `max_candidates` of
+them. Unless that compares every pair of active records, each probe MUST also
+be compared with its blocked candidates anywhere in the registry (as
+`check-duplicates`). The response MUST carry `next_after` while records are
+left, which the request's `after` continues from (AUD-M22), so calling until
+it is absent takes every record active throughout as a probe. A `limit` out of
+range or an unknown `after` is a `422`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).

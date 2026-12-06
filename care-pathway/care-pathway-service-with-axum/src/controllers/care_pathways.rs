@@ -29,7 +29,7 @@ use crate::streaming;
 /// landed.
 ///
 /// `check-duplicates` no longer scans at all — it blocks on the search
-/// index instead (see [`check_duplicates`] and
+/// index instead (see `check_duplicates` and
 /// [`CHECK_DUPLICATES_CANDIDATE_LIMIT`]). The constant lives on as the
 /// **batch** scan cap: `POST /api/care-pathways/deduplicate` (spec §13
 /// CP-T1, `crate::controllers::review_queue::deduplicate`) loads up to
@@ -46,6 +46,40 @@ pub const CHECK_DUPLICATES_SCAN_CAP: u64 = 1000;
 /// is what removes the old scale cliff, where record 1001 was
 /// unreachable however obvious a duplicate it was.
 pub const CHECK_DUPLICATES_CANDIDATE_LIMIT: usize = 200;
+
+/// Most namesakes scored beyond the search candidates.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against `query`: the index's candidates and, when
+/// they fill [`CHECK_DUPLICATES_CANDIDATE_LIMIT`] and so may have left some
+/// out, every record with exactly its name (up to 1,000).
+///
+/// A failed namesake lookup is logged and leaves the index's candidates.
+pub(crate) async fn candidate_pids(
+    db: &sqlx::PgPool,
+    index: &crate::search::SearchEngine,
+    query: &CarePathway,
+) -> crate::search::Result<Vec<uuid::Uuid>> {
+    let hits = index.candidates(query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
+    let mut pids = parse_pids(&hits);
+    if hits.len() < CHECK_DUPLICATES_CANDIDATE_LIMIT {
+        return Ok(pids);
+    }
+    match PathwayModel::pids_with_name(db, &query.name, SAME_NAME_MAX).await {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more namesakes than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<uuid::Uuid> = pids.iter().copied().collect();
+            pids.extend(same.into_iter().filter(|pid| !seen.contains(pid)));
+        }
+        Err(error) => tracing::warn!(%error, "namesake lookup failed"),
+    }
+    Ok(pids)
+}
 
 /// Default page size of `GET /api/care-pathways` (spec §6.2): what a
 /// request with no `?limit=` gets.
@@ -664,8 +698,8 @@ async fn check_duplicates(
             ),
         ));
     };
-    let candidates = index.candidates(&query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
-    let rows = PathwayModel::find_by_pids(&ctx.db, &parse_pids(&candidates)).await?;
+    let pids = candidate_pids(&ctx.db, index, &query).await?;
+    let rows = PathwayModel::find_by_pids(&ctx.db, &pids).await?;
     // The cached registry-wide value frequencies (match-evidence.md §7).
     let frequencies = crate::frequencies::current(&ctx.db).await;
     let mut hits: Vec<ScoredRef> = Vec::new();
@@ -699,6 +733,7 @@ async fn check_duplicates(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    hits.truncate(CHECK_DUPLICATES_CANDIDATE_LIMIT);
     format::json(hits)
 }
 
@@ -905,7 +940,7 @@ async fn erase(
     // as for soft delete: the database is the source of truth, and a
     // failed removal is logged and repaired by `search_reindex`, which
     // indexes only live rows.
-    streaming::deindex_best_effort(uuid);
+    streaming::deindex_best_effort(uuid).await;
     Metrics::global().care_pathway_deleted_total.inc();
     format::json(outcome)
 }

@@ -59,5 +59,8 @@ pub mod rate_limit;
 pub mod secret_hash;
 /// Command-line tasks.
 pub mod tasks;
+/// A local TLS server for the key exchange tests.
+#[cfg(test)]
+mod tls_probe;
 /// HTTP response view types.
 pub mod views;

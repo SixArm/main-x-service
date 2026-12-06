@@ -11,11 +11,10 @@
 //
 // **Kiosk exemption.** `/wards/[pid]/kiosk` (the whiteboard's
 // wall-touchscreen render, `+layout.svelte`'s `kiosk` chrome-less mode)
-// has no interactive session to sign in with — it is a public display,
-// optionally rendered with `?masked=1` to suppress patient-identifying
-// fields client-side. Gating it here would break the kiosk entirely, so
-// any path ending `/kiosk` is exempt regardless of the `masked` query
-// param, matching how `+layout.svelte` already recognises the same
+// is a public display, always rendered masked
+// (`kiosk/+page.ts`). With enforcement on it signs in once as its own kiosk
+// device account. Gating it here would break the kiosk, so any path ending
+// `/kiosk` is exempt, matching how `+layout.svelte` already recognises the same
 // path shape for its own chrome-less rendering.
 //
 // Gated at the root (not per-mutation-page, unlike person-front-end's

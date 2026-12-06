@@ -104,7 +104,7 @@ pub fn engine() -> Option<&'static SearchEngine> {
 pub enum SearchMode {
     /// Tokenised full-text over every indexed field.
     Exact,
-    /// Typo-tolerant term matching (Levenshtein ≤ [`FUZZY_DISTANCE`]).
+    /// Typo-tolerant term matching (Levenshtein ≤ `FUZZY_DISTANCE`).
     Fuzzy,
     /// Soundex codes — names that sound alike.
     Phonetic,
@@ -136,6 +136,12 @@ impl SearchEngine {
     /// guard rather than failing for ever: the only operations held
     /// across it are `delete_term` / `add_document` / `commit`, and a
     /// permanently dead index would be a worse outcome than a retry.
+    /// Hold the writer lock, to make a write wait.
+    #[cfg(test)]
+    pub(crate) fn hold_writer(&self) -> std::sync::MutexGuard<'_, IndexWriter> {
+        self.writer()
+    }
+
     fn writer(&self) -> std::sync::MutexGuard<'_, IndexWriter> {
         self.writer
             .lock()
@@ -173,6 +179,35 @@ impl SearchEngine {
     /// When the writer cannot be acquired or the commit fails.
     pub fn index_organization(&self, pid: Uuid, org: &Organization) -> Result<()> {
         let mut writer = self.writer();
+        self.replace_document(&writer, pid, org)?;
+        writer.commit().map_err(|e| err(&format!("commit: {e}")))?;
+        self.index.reload()
+    }
+
+    /// Apply a batch of upserts and deletions in one writer commit, then
+    /// reload the reader.
+    ///
+    /// # Errors
+    ///
+    /// When a document cannot be added or the commit or reload fails.
+    pub fn apply_changes(&self, upserts: &[(Uuid, Organization)], deletes: &[Uuid]) -> Result<()> {
+        if upserts.is_empty() && deletes.is_empty() {
+            return Ok(());
+        }
+        let mut writer = self.writer();
+        let s = self.index.schema();
+        for pid in deletes {
+            writer.delete_term(Term::from_field_text(s.pid, &pid.to_string()));
+        }
+        for (pid, org) in upserts {
+            self.replace_document(&writer, *pid, org)?;
+        }
+        writer.commit().map_err(|e| err(&format!("commit: {e}")))?;
+        self.index.reload()
+    }
+
+    /// Queue the replacement of `pid`'s document on `writer`, uncommitted.
+    fn replace_document(&self, writer: &IndexWriter, pid: Uuid, org: &Organization) -> Result<()> {
         let s = self.index.schema();
         let pid_str = pid.to_string();
         // Replace-in-place: same batch, so a crash between the two
@@ -193,8 +228,7 @@ impl SearchEngine {
                 s.active => "true",
             ))
             .map_err(|e| err(&format!("add document: {e}")))?;
-        writer.commit().map_err(|e| err(&format!("commit: {e}")))?;
-        self.index.reload()
+        Ok(())
     }
 
     /// Remove an organization from the index by public id. Called on

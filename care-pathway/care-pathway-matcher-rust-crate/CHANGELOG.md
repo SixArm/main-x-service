@@ -10,6 +10,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — an unusable evidence bar could prove any pair (AUD-G3)
+
+- A zero or negative `proof_bits` reported `Proven` for a pair with little or
+  no evidence. Deserializing such a `MatchConfig` now fails, and one built in
+  code never yields `Proven` (`agents/share/match-evidence.md`).
+
 ### Added — the demo binary is tested
 
 - `tests/demo.rs` runs the demo and checks each example shows what its

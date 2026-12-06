@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             (SELECT COUNT(*) FROM\n                (SELECT 1 AS one FROM course_outbox WHERE published_at IS NULL LIMIT 100000) AS p\n             ) AS \"pending!\",\n             COALESCE(\n                (SELECT EXTRACT(EPOCH FROM now() - occurred_at)::float8 FROM course_outbox\n                 WHERE published_at IS NULL ORDER BY id LIMIT 1),\n                0\n             ) AS \"oldest_age!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "oldest_age!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "9c5e80ad250b0e6e3a7fd0bbaa9938c8090f2e8ef5cadbe6a3da507c8d9298c5"
+}

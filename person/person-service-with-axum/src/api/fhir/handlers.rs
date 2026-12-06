@@ -6,14 +6,14 @@
 //! `GET /fhir/metadata` (the `CapabilityStatement`), per the family
 //! contract ([`agents/share/fhir.md`](../../../../agents/share/fhir.md)).
 //!
-//! Handlers return an Axum [`Response`] directly so every response
+//! Handlers return an Axum `Response` directly so every response
 //! carries `application/fhir+json` (§4) and every non-2xx body is a FHIR
-//! [`FhirOperationOutcome`](crate::api::fhir::FhirOperationOutcome) (§5).
-//! They share the same [`AppState`](crate::api::rest::state::AppState) as
+//! [`FhirOperationOutcome`] (§5).
+//! They share the same `AppState` as
 //! the REST API and bridge the wire ⇄ domain boundary via
-//! [`to_fhir_patient`](crate::api::fhir::to_fhir_patient) /
-//! [`to_fhir_person`](crate::api::fhir::to_fhir_person) /
-//! [`from_fhir_person`](crate::api::fhir::from_fhir_person). Writes reuse
+//! [`to_fhir_patient`] /
+//! [`to_fhir_person`] /
+//! [`from_fhir_person`]. Writes reuse
 //! the repository (so audit rows + events fire like the native path) and
 //! keep the Tantivy index in sync (index errors are logged, not fatal).
 //!
@@ -306,7 +306,7 @@ pub async fn create_fhir_patient(
     let ctx = audit_context_of(&caller, client);
     match state.person_repository.create(&person, &ctx).await {
         Ok(created) => {
-            if let Err(e) = state.search_engine.index_person(&created) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &created).await {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
                     .inc();
@@ -370,7 +370,7 @@ pub async fn update_fhir_patient(
     let ctx = audit_context_of(&caller, client);
     match state.person_repository.update(&person, &ctx).await {
         Ok(updated) => {
-            if let Err(e) = state.search_engine.index_person(&updated) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
                     .inc();

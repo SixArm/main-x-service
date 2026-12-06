@@ -28,6 +28,7 @@
 
     import SkipLink from '#lib/components/SkipLink/SkipLink.svelte';
     import Header from '#lib/components/Header/Header.svelte';
+    import Alert from '#lib/components/Alert/Alert.svelte';
     import Footer from '#lib/components/Footer/Footer.svelte';
     import NavigationMenu from '#lib/components/NavigationMenu/NavigationMenu.svelte';
 
@@ -260,6 +261,9 @@
 </Header>
 
 <main id="content" class="page-content">
+    {#if page.data?.historyTruncated}
+        <Alert type="warning">{t('common.historyTruncated')}</Alert>
+    {/if}
     {@render children()}
 </main>
 

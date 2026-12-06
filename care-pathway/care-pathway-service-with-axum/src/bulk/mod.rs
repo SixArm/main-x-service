@@ -8,7 +8,7 @@
 //! honest limits in the spec said so.
 //!
 //! This module supplies the durable half — the `bulk_jobs` table
-//! ([`crate::models::bulk_jobs`]) plus the [`store::ArtifactStore`] the
+//! ([`crate::models::bulk_jobs`]) plus the [`store::ArtifactStore`](crate::bulk::store::ArtifactStore) the
 //! output NDJSON is written to — following the family contract in
 //! [`agents/share/bulk-import-export.md`](../../../../agents/share/bulk-import-export.md)
 //! §3 and §12, and matching the person service's existing implementation
@@ -18,37 +18,37 @@
 //! table and store rather than a second migration, scoped — mirroring
 //! organization's (BLK-5) and case's own rollout — to **JSONL + CSV +
 //! TSV** (no Parquet) and the existing **local-filesystem / S3**
-//! [`store::ArtifactStore`] this crate already carries for FHIR Bulk
+//! [`store::ArtifactStore`](crate::bulk::store::ArtifactStore) this crate already carries for FHIR Bulk
 //! Data (unlike organization/case, which shipped local-only and added S3
 //! later — this crate's `store.rs` already had both, so native bulk
 //! inherits S3 for free).
 //!
 //! Module map:
-//! - [`store`] — the [`ArtifactStore`](store::ArtifactStore) abstraction
+//! - [`store`](crate::bulk::store) — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction
 //!   (local-filesystem + S3, shared with FHIR Bulk Data).
-//! - [`columns`] — the shared row-flattening declaration: the wire "bulk
+//! - [`columns`](crate::bulk::columns) — the shared row-flattening declaration: the wire "bulk
 //!   row" shape and the CSV column set built from it (§9.4).
-//! - [`jsonl`] — the streaming JSONL codec (one bulk row per line).
+//! - [`jsonl`](crate::bulk::jsonl) — the streaming JSONL codec (one bulk row per line).
 //! - [`csv`] — the CSV/TSV codec (§9.4 flattening).
-//! - [`stable_key`] — care-pathway's declared upsert key (§9.4:
+//! - [`stable_key`](crate::bulk::stable_key) — care-pathway's declared upsert key (§9.4:
 //!   deterministic identifier → provider-scoped pathway code → `pid`).
-//! - [`error_report`] — the per-row error report (§7).
-//! - [`pipeline`] — the pure-ish
-//!   [`process_import_job`](pipeline::process_import_job) /
-//!   [`process_export_job`](pipeline::process_export_job) core (the
+//! - [`error_report`](crate::bulk::error_report) — the per-row error report (§7).
+//! - `pipeline` — the pure-ish
+//!   [`process_import_job`](crate::bulk::pipeline::process_import_job) /
+//!   [`process_export_job`](crate::bulk::pipeline::process_export_job) core (the
 //!   testable heart of the worker). Reuses
 //!   [`crate::streaming::create_and_emit`] /
 //!   [`crate::streaming::update_and_emit`] for every written row, so a
 //!   bulk-imported pathway gets exactly the same event + audit +
 //!   search-index side effects as one created interactively.
-//! - [`worker`] — the axa `BackgroundWorker` that drains `bulk_jobs`.
-//! - [`handlers`] — the REST surface (§4): `POST`/`GET
+//! - [`worker`](crate::bulk::worker) — the axa `BackgroundWorker` that drains `bulk_jobs`.
+//! - [`handlers`](crate::bulk::handlers) — the REST surface (§4): `POST`/`GET
 //!   /api/care-pathways/import[/{id}]`, `POST`/`GET
 //!   /api/care-pathways/export[/{id}]`, `GET
 //!   /api/care-pathways/bulk-jobs`.
 //!
 //! Export masking + `include_soft_deleted` gating are implemented: an
-//! export defaults to the **masked** view ([`MaskingProfile::Masked`],
+//! export defaults to the **masked** view ([`MaskingProfile::Masked`](crate::bulk::MaskingProfile::Masked),
 //! reusing [`crate::privacy::mask_pathway`]) and only an elevated caller
 //! may request the **full** (unmasked) profile; every export is audited,
 //! and the audit write **gates delivery** (SEC-B8) — a failed audit write
@@ -58,7 +58,7 @@
 //! export query (`include_soft_deleted = true` is rejected — at the
 //! handler, before a job is even created — as not-yet-supported rather
 //! than silently leaking or ignoring the flag), and bulk import of the
-//! `active` column (see [`columns`]'s module docs).
+//! `active` column (see [`columns`](crate::bulk::columns)'s module docs).
 
 /// The shared row-flattening declaration (§9.4) — the wire "bulk row"
 /// shape and the CSV column set built from it.

@@ -7,9 +7,9 @@
 //! events carry the worker's opaque UUID plus a snapshot of the name and
 //! role so the audit log survives service outages and downstream renames.
 //!
-//! The [`Client`] trait keeps controllers and tests decoupled from any
+//! The `Client` trait keeps controllers and tests decoupled from any
 //! particular transport. The HTTP implementation lives in
-//! [`http`](self::http); tests use [`stub::StubClient`].
+//! `http`; tests use `stub::StubClient`.
 
 pub mod http;
 pub mod stub;

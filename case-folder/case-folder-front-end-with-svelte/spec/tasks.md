@@ -146,7 +146,7 @@
 - [ ] **ST-G1** Auth (CIS2 / OIDC) threaded through `api.*` (P0) — see [regulatory.md](regulatory.md)
 - [ ] **ST-G2** Same-origin deployment + re-enable SSR (P0)
 - [ ] **ST-G3** Per-user `movedBy` from auth context (replaces free-text)
-- [ ] **ST-G4** CSP, IG review of SVAR font CDN
+- [x] **ST-G4** CSP; SVAR fonts served by the app, so no font CDN
 
 ## Recipe: add a page
 

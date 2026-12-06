@@ -136,7 +136,7 @@ over the default `LoggingSink`; unset without the feature ⇒ unchanged
 behaviour; **set** without the feature ⇒ the relay refuses to start
 (logged, not a silent no-broker fallback that would mark rows
 published without reaching a real broker). `compose.fluvio.yaml` +
-`Dockerfile.fluvio-cli` provision a local broker for opt-in manual runs
+`ci/fluvio/` provision a local broker for opt-in manual runs
 (not part of any automated CI stage).
 
 ## OpenTelemetry OTLP export

@@ -25,6 +25,7 @@
 # Format: name<TAB>purpose<TAB>safety and security relevance
 # Blank lines and lines starting with '#' are ignored.
 #
+rcgen	Throwaway certificate for the local TLS server in the key exchange test	Test only; no safety impact
 tokio	Async runtime.	Availability-relevant. Runtime failure means unavailability, not disclosure. Industry standard.
 axum	HTTP server, extractors, routing, and response types.	SECURITY-RELEVANT. Header and path extraction feed the auth guard and the disclosure-audit context; a routing defect could reach a handler the guard believed it had covered.
 tower	Middleware composition for the service stack.	Security-relevant. The blanket auth guard is a layer in this stack; ordering determines whether it runs before a handler.
@@ -75,8 +76,8 @@ criterion	Statistical benchmarking of the matching and search paths.	Test-only. 
 bytes	Reads encoded Parquet bytes back in src/bulk/parquet_format.rs's round-trip tests (parquet::file::reader::ChunkReader is implemented for Bytes, not std::io::Cursor).	Test-only. Not present in a release artefact.
 opentelemetry-proto	Generated OTLP/gRPC protobuf types (TraceServiceServer, MetricsServiceServer) backing the in-process collector in tests/otlp_collector/, proving real export (PRO-H9).	Test-only. Not present in a release artefact.
 tokio-stream	Wraps the collector's TcpListener as an incoming connection stream for tonic's transport server in tests/otlp_collector/.	Test-only. Not present in a release artefact.
-reqwest	HTTP client for OTLP/HTTP JSON Logs SIEM export (`src/compliance/siem_export.rs`) and `tests/otlp_export.rs` HTTP round-trip proof.	Security-relevant. Ships committed `audit_log` governance metadata and chain hashes to `PERSON_SIEM_ENDPOINT` using rustls with the single `ring` crypto backend.
+reqwest	HTTP client for OTLP/HTTP JSON Logs SIEM export (`src/compliance/siem_export.rs`) and `tests/otlp_export.rs` HTTP round-trip proof.	Security-relevant. Ships committed `audit_log` governance metadata and chain hashes to `PERSON_SIEM_ENDPOINT` using rustls on `aws-lc-rs`.
 axa-test	Request-level test helpers for axa services (boot_test, request, TestServer), split out of the axa testing feature in axa 0.10.	Test-only. Not present in a release artefact.
-rustls	TLS implementation. Configured with the `ring` provider only (aws-lc-rs is deliberately absent); installed as the process default because reqwest's `rustls-no-provider` builds no provider of its own.	Security-relevant. Protects every outbound HTTPS request (key-set fetch, peer probes). A provider defect would weaken transport confidentiality and peer authentication. Widely deployed and audited; ring is the single crypto backend.
+rustls	TLS implementation, with the `aws-lc-rs` provider and `prefer-post-quantum`; installed as the process default because reqwest's `rustls-no-provider` builds no provider of its own.	Security-relevant. Protects outbound HTTPS (key-set fetch, peer probes). A provider defect would weaken transport confidentiality and peer authentication. `ring` is still compiled in through dependencies (tasks.md PQC-1, PQC-6), and database connections use it.
 getrandom	The operating-system random source for the per-process page-cursor key when CURSOR_KEY is unset outside production (src/cursor_key.rs).	Security-relevant. A weak source would make an unconfigured process's cursors forgeable; production requires CURSOR_KEY and does not use it.
-aws-smithy-http-client	HTTP client for the S3 artifact store, built explicitly on rustls with the `rustls-ring` feature (optional `s3` feature).	Security-relevant. Carries bulk export artifacts to object storage over TLS; kept on ring so no aws-lc-rs is built. Feature-gated and off by default.
+aws-smithy-http-client	HTTP client for the S3 artifact store, built on rustls with the `rustls-aws-lc` feature (optional `s3` feature).	Security-relevant. Carries bulk export artifacts to object storage over TLS. Feature-gated and off by default.

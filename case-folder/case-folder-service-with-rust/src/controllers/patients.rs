@@ -101,6 +101,10 @@ pub struct PatientShow {
     /// Merged move history across the patient's folders (empty in
     /// fallback mode, since history is keyed by patient id).
     pub history: Vec<responses::Move>,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_truncated: bool,
     /// The NHS Number, formatted for display.
     pub nhs_number: String,
     /// `true` when the Main Patient Service had no record for this NHS
@@ -142,7 +146,8 @@ pub async fn show(
     let body = if let Some(p) = &patient {
         // Patient Service hit: enrich with folders + merged history.
         let folders = things.list_for_patient(p.id).await.unwrap_or_default();
-        let history = events.list_for_patient(p.id).await.unwrap_or_default();
+        let log = events.list_for_patient(p.id).await.unwrap_or_default();
+        let history = log.moves;
         let latest = latest_move_per_folder(&history);
         let folder_items: Vec<_> = folders
             .iter()
@@ -159,6 +164,7 @@ pub async fn show(
             patient: Some(responses::patient(p, folders.len())),
             folders: folder_items,
             history: move_items,
+            history_truncated: log.truncated,
             nhs_number: nhs_display,
             patient_service_match: true,
         }
@@ -179,6 +185,7 @@ pub async fn show(
             patient: None,
             folders: folder_items,
             history: vec![],
+            history_truncated: false,
             nhs_number: nhs_display,
             patient_service_match: false,
         }

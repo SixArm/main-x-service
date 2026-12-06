@@ -14,6 +14,7 @@ import {
   SESSION_COOKIE,
   SESSION_COOKIE_OPTIONS,
   generateCsrfToken,
+  csrfFromResponse,
   sessionIdFromResponse,
 } from "#lib/server/session.js";
 import { verifyMagicLink } from "#lib/server/auth.js";
@@ -53,6 +54,12 @@ export const load: PageServerLoad = async ({ url, fetch, cookies }) => {
     return { error: "noSession" as const, title };
   }
   cookies.set(SESSION_COOKIE, sid, SESSION_COOKIE_OPTIONS);
-  cookies.set(CSRF_COOKIE, generateCsrfToken(), CSRF_COOKIE_OPTIONS);
+  // The session's own token, which the token exchange requires; a random
+  // one (for the proxy's double-submit check only) if none was issued.
+  cookies.set(
+    CSRF_COOKIE,
+    csrfFromResponse(upstream) ?? generateCsrfToken(),
+    CSRF_COOKIE_OPTIONS,
+  );
   redirect(303, "/");
 };

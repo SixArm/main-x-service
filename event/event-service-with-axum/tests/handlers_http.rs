@@ -9,7 +9,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header::LINK};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -130,6 +130,12 @@ async fn search_match_update_and_audit() {
     }
     let (status, dedup) = call(&app, "POST", "/api/events/deduplicate", Some(&json!({}))).await;
     assert!(status.is_success(), "{status} {dedup}");
+    // The response says how much of the registry the scan covered.
+    assert_eq!(dedup["all_records_scanned"], true, "{dedup}");
+    let narrow = json!({ "max_candidates": 0 });
+    let (_, dedup) = call(&app, "POST", "/api/events/deduplicate", Some(&narrow)).await;
+    let one_or_none = dedup["events_scanned"].as_u64().unwrap() <= 1;
+    assert_eq!(dedup["all_pairs_compared"], one_or_none, "{dedup}");
 }
 
 #[tokio::test]
@@ -200,4 +206,48 @@ async fn unknown_events_are_404_everywhere() {
         let (status, got) = call(&app, method, &uri, payload).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {got}");
     }
+}
+
+/// `has_more` is decided from the index, so a page the post-filters empty
+/// does not read as the end.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn search_says_whether_more_hits_follow() {
+    let app = common::create_test_router().await;
+    let token = word();
+    for day in ["01", "09", "17"] {
+        let name = format!("Seminar {token} {}", word());
+        create(&app, &event(&name, &format!("2026-08-{day}T09:00:00Z"))).await;
+    }
+    // `(total, has_more, next)` of one page.
+    let page = |uri: String| {
+        let app = app.clone();
+        async move {
+            let request = Request::builder().uri(&uri).body(Body::empty()).unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            let next = response.headers().get(LINK).map(|link| {
+                let link = link.to_str().unwrap();
+                let (target, rel) = link.split_once('>').expect("a Link header");
+                assert!(rel.contains("rel=\"next\""), "{link}");
+                target.trim_start_matches('<').to_string()
+            });
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (body["total"].as_u64(), body["has_more"].as_bool(), next)
+        }
+    };
+    let search = |query: &str| format!("/api/events/search?q={token}{query}");
+
+    let (total, more, next) = page(search("&limit=2")).await;
+    assert_eq!((total, more), (Some(2), Some(true)));
+    let next = next.expect("more hits follow");
+    assert_eq!(page(next).await, (Some(1), Some(false), None));
+    assert_eq!(page(search("&limit=3")).await, (Some(3), Some(false), None));
+    // A post-filter that empties a page does not end the walk.
+    let (total, more, next) = page(search("&limit=2&event_type=generic")).await;
+    assert_eq!((total, more), (Some(0), Some(true)));
+    assert!(next.is_some());
 }

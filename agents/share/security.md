@@ -198,9 +198,20 @@ magic-link issuance is separate and stays on.
 
 Outbound TLS prefers the hybrid `X25519MLKEM768` through `rustls` on
 `aws-lc-rs`. Database connections do not yet, because `sqlx` takes `ring`
-while `axa` selects it. Inventory, status and checks:
+while `axa` selects it. Nothing of ours selects `ring`; some dependencies
+still compile it in. Inventory, status and checks:
 [spec/post-quantum-cryptography/main-x-service.md](../../spec/post-quantum-cryptography/main-x-service.md).
 No claim of quantum safety is made.
+
+### Browser headers on the front ends
+
+Every front end sets a content security policy, `x-frame-options: DENY`,
+`x-content-type-options: nosniff` and `referrer-policy: same-origin`
+(AUD-M4, `src/lib/security-headers.ts` in each). One allowance is wider than it
+needs to be and is accepted for now: styles may be inline. The apps with data
+widgets serve the widgets' icon and text fonts themselves (`static/svar/`,
+AUD-M9), so no third party sees a visitor's address. HSTS is not set here; it
+belongs to whatever terminates TLS.
 
 ## 5. Secret handling
 

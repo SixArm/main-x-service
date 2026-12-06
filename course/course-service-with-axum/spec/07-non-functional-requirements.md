@@ -32,7 +32,7 @@ Transactional-outbox transport for the durable event bus ([`agents/share/event-b
 | `COURSE_EVENT_RELAY_INTERVAL_SECS` | `5` | Relay poll interval in seconds (floored at 1). |
 | `COURSE_EVENT_RETENTION_DAYS` | `7` | Outbox row TTL, **enforced** by the Phase-3 relay's retention sweep (published rows older than this are purged). |
 | `COURSE_FLUVIO_ENDPOINT` | — (unset ⇒ `LoggingSink`) | The real broker's SC address (e.g. `127.0.0.1:9103`). Set ⇒ the relay selects `FluvioSink` (behind this crate's `fluvio` cargo feature) instead of `LoggingSink`. Set **without** the feature compiled in ⇒ the relay refuses to start at all (logged at `error`), never a silent `LoggingSink` fallback. |
-| `COURSE_EVENT_TOPIC` | `mxi.course.events` | The Fluvio topic `FluvioSink` publishes to, per `agents/share/event-bus.md` §7's `mxi.<entity>.events` convention. |
+| `COURSE_EVENT_TOPIC` | `mxi-course-events` | The Fluvio topic `FluvioSink` publishes to, per `agents/share/event-bus.md` §7's `mxi-<entity>-events` convention. |
 
 Merge emits a `merged` outbox row for the survivor (carrying the duplicate's pid in `merged_from`) plus a `deleted` row for the duplicate, atomically in one transaction. The Phase-3 relay worker (`src/relay.rs`) drains `course_outbox` (`Model::unpublished` / `mark_published`) to an `EventSink` — the default `LoggingSink` is the no-broker dev/CI sink — stamps `published_at`, and purges published rows past the retention window; it is spawned in `App::after_routes` and is a no-op unless `COURSE_EVENT_TRANSPORT=outbox` and `COURSE_EVENT_RELAY` are set. **The real-broker `FluvioSink` (BUS-3) has landed**, behind this crate's own `fluvio` cargo feature (off by default — a default build's dependency tree is unchanged); see §13 T-23. The only remaining Phase-3 follow-up is wiring the `CourseInstance` sub-resource onto the outbox.
 
@@ -50,3 +50,56 @@ optional; default off** — with no key configured, no MAC is written and
 | `COURSE_INTEGRITY_MAC_KEY_ID` | unset | The active key's id, carried in verification output so a rotation is auditable. |
 | `COURSE_INTEGRITY_MAC_KEYS_RETIRED` | unset | Retired key material, still accepted for verifying rows written under an older key. |
 
+### Outbox metrics
+
+`GET /metrics.prom` MUST report the event outbox, whether or not a relay
+runs: `course_outbox_pending` (unpublished rows, counted up to 100000),
+`course_outbox_oldest_pending_age_seconds`, `course_outbox_sample_ok` (0 when
+the backlog could not be read within two seconds) and
+`course_outbox_send_failures_total` (failed sends by this process's relay).
+A failed read MUST NOT fail the scrape.
+
+### Concurrent search-index writes
+
+Search-index writes arriving together MUST all be applied. The index
+allows one writer at a time, so the service serialises them. A write that
+still fails MUST be logged.
+
+### Search catch-up
+
+The index write runs on a blocking thread (`spawn_blocking`), never on the
+async runtime, so a slow write cannot hold up a request waiting for a
+database connection. Every engine a process opens
+on one index directory shares one write lock, so they wait for each other
+rather than fail with `LockBusy`; a rebuild holds it until it commits.
+A request's own index write (REST and FHIR handlers) does the same,
+through `search::index_off_runtime` / `delete_off_runtime`, and the response
+waits for it (AUD-M21).
+
+Each replica keeps its own index. A write the replica missed, or one made by
+another replica or in SQL, MUST reach it without a rebuild, normally within
+5 seconds: undeleted courses are indexed again and deleted ones removed. A
+change that commits late MUST still be read, and a failed index write MUST NOT
+move the replica's cursor past it. Indexing a course again MUST replace its
+document, and after a merge the survivor MUST be indexed as stored.
+
+### Rebuilding the search index
+
+`course-service task search_reindex` MUST replace the index with every
+course that is not deleted, in one commit: until it succeeds, and if it
+fails, the previous index stays. It is run with the service stopped.
+
+### Duplicate candidates among namesakes
+
+Duplicate detection and match score the top 50 name-search hits. When that
+block is full they MUST also score every course not deleted with exactly the
+probe's name, ignoring case (from the probe's provider, when it names one), up
+to 1,000, with a warning at that limit, and return at most the 50 best.
+Batch deduplication keeps its own `max_candidates`.
+
+### Request metrics
+
+Every answer MUST be counted in `http_requests_total` on
+`GET /metrics.prom`, labelled `path`, `status`, where `path` is the matched route
+template, or `unmatched`: never a raw path. Refusals, rate limits,
+timeouts and caught panics count too.

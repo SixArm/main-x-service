@@ -6,8 +6,8 @@
 //! Mirrors [`crate::reconcile`]'s shape with the verb flipped: instead of
 //! pulling a service's authoritative edges and repairing this aggregator's
 //! own read-model, this job pulls **person** and **worker** identity data,
-//! scores every same-block pair through [`super::compare_identity`] /
-//! [`super::generate_candidates`], and **POSTs** the survivors to person's
+//! scores every same-block pair through `super::compare_identity` /
+//! `super::generate_candidates`, and **POSTs** the survivors to person's
 //! `POST /api/persons/{id}/links` — a write against a *peer's* API, never
 //! against this aggregator's own storage. The aggregator stays read-only to
 //! the world (OQ-9(c)): it never gains a link-write endpoint of its own;
@@ -40,7 +40,7 @@
 //!   `LINK_GRAPH_RECONCILE_TOKEN`), sent on every outbound call this job
 //!   makes (fetch **and** POST) — SEC-B7: a loopback URL may go
 //!   token-less, any remote host refuses to start without one
-//!   ([`crate::reconcile::source_auth_ok`], reused rather than
+//!   (`crate::reconcile::source_auth_ok`, reused rather than
 //!   reimplemented).
 //! - `LINK_GRAPH_SUGGEST_SECS` (default 3600) — the run interval, coarser
 //!   than reconcile's 300s default because this job does real `O(pairs)`
@@ -80,20 +80,20 @@
 //! ## Scale controls (T-33, OQ-9(d))
 //!
 //! Two configured caps (plus cursor pagination following signed
-//! `Link: rel="next"` URLs up to [`MAX_PAGES`] pages per pass):
+//! `Link: rel="next"` URLs up to `MAX_PAGES` pages per pass):
 //!
 //! - **`LINK_GRAPH_SUGGEST_MAX_CANDIDATES`** (default `50`, same shape as
 //!   `BatchDeduplicationRequest::max_candidates`) — read by
-//!   [`max_candidates_from_env`], passed straight through to
-//!   [`super::generate_candidates_bounded`] (see that module's "Scale
+//!   `max_candidates_from_env`, passed straight through to
+//!   `super::generate_candidates_bounded` (see that module's "Scale
 //!   control 1" doc section for the design). Bounds same-block
 //!   comparisons per person anchor, so one pathological block cannot make
 //!   a single pass do unbounded work.
 //! - **`LINK_GRAPH_SUGGEST_MAX_EDGES_PER_RUN`** (default `200`) — read by
-//!   [`max_edges_per_run_from_env`]. When [`super::generate_candidates_bounded`]
-//!   returns more candidates than this, [`run_suggestion_pass`] `POST`s
+//!   `max_edges_per_run_from_env`. When `super::generate_candidates_bounded`
+//!   returns more candidates than this, [`run_suggestion_pass`](crate::suggest::job::run_suggestion_pass) `POST`s
 //!   only the **highest-confidence** `max_edges_per_run` of them (sorted
-//!   descending on [`super::IdentityMatchScore::confidence`], ties broken
+//!   descending on `super::IdentityMatchScore::confidence`, ties broken
 //!   on the `(person, worker)` id pair for full determinism) — an
 //!   identifier-ceiling match is stronger evidence than a borderline
 //!   probabilistic one, so if a run must be cut short the strongest
@@ -102,7 +102,7 @@
 //!   same data (the fetch is idempotent) and will find them again. The
 //!   number dropped is both logged (`tracing::warn!`, so an operator
 //!   watching logs sees the cap binding) and included in
-//!   [`SuggestionRunStats::dropped`], which is durably recorded per pass
+//!   [`SuggestionRunStats::dropped`](crate::suggest::job::SuggestionRunStats::dropped), which is durably recorded per pass
 //!   (see "Durable per-run audit" below) — a live gauge or a log line
 //!   alone would not survive past the next scrape/restart, and an
 //!   operator asking "was the cap binding last week" needs an answer
@@ -111,7 +111,7 @@
 //! ## Audit — every POST, and every run's counts (T-33)
 //!
 //! **Every POST.** This job's only write is the `POST
-//! {person}/{id}/links` [`HttpSuggestionSink::post_suggestion`] makes,
+//! {person}/{id}/links` `HttpSuggestionSink::post_suggestion` makes,
 //! and that request lands on person's own `create_link` handler
 //! (`person-service-with-axum/src/api/rest/links.rs`) — the exact same
 //! handler an operator's own link write goes through. `create_link`
@@ -139,7 +139,7 @@
 //! a candidate count, a post/fail/drop split) and OQ-9(d) specifically
 //! asks for it to be *auditable after the fact*, which a gauge cannot
 //! give — a gauge holds only the latest value and is lost across a
-//! process restart or a missed scrape. So [`run_periodic`] does both:
+//! process restart or a missed scrape. So `run_periodic` does both:
 //! it mirrors reconcile's gauge-plus-log pattern (the
 //! `link_graph_suggestion_last_run` gauge vec,
 //! [`crate::metrics::Metrics`]) for live/alertable visibility, **and**
@@ -148,7 +148,7 @@
 //! because its own state, the read-model itself, already **is** durable
 //! and queryable; this job writes nothing durable of its own to double
 //! as that record). A pass that fails at the fetch step (the only error
-//! [`run_suggestion_pass`] can return) records nothing, matching
+//! [`run_suggestion_pass`](crate::suggest::job::run_suggestion_pass) can return) records nothing, matching
 //! `run_periodic`'s existing log-and-retry posture for that case.
 
 use async_trait::async_trait;
@@ -346,7 +346,7 @@ fn probe_from_wire(record: &WireRecord) -> IdentityProbe {
 /// The **real** identity source: pages `GET {base_url}?limit=`, following
 /// signed `Link: rel="next"` cursors across person's and worker's
 /// database-backed collection-list endpoints (see module docs), mapping
-/// each hit to an `(EntityRef, IdentityProbe)` via [`probe_from_wire`].
+/// each hit to an `(EntityRef, IdentityProbe)` via `probe_from_wire`.
 pub struct HttpIdentitySource {
     entity_type: EntityType,
     base_url: String,
@@ -637,7 +637,7 @@ fn resolve_sources(
 /// Build the configured sources/sink from the environment
 /// (`LINK_GRAPH_SUGGEST_URL_PERSON` / `_WORKER` / `LINK_GRAPH_SUGGEST_TOKEN`),
 /// or `None` when the job is not configured to run (`LINK_GRAPH_SUGGEST_URL_PERSON`
-/// unset) or refuses to (SEC-B7, [`resolve_sources`]).
+/// unset) or refuses to (SEC-B7, `resolve_sources`).
 #[must_use]
 pub fn sources_from_env() -> Option<(HttpIdentitySource, HttpIdentitySource, HttpSuggestionSink)> {
     let person_url = std::env::var("LINK_GRAPH_SUGGEST_URL_PERSON").ok();

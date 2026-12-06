@@ -17,12 +17,12 @@
 //!
 //! | Framework | Module |
 //! |---|---|
-//! | **HIPAA** — audit controls, integrity, accounting of disclosures | [`audit_chain`], [`disclosure`] |
-//! | **GDPR Art. 17** — erasure by redaction | [`erasure`] |
-//! | Row-level record integrity (out-of-band edit detection) | [`record_integrity`] |
-//! | External-witness checkpoints (tail-deletion detection) | [`checkpoint`] |
-//! | Keyed integrity MAC (forgery resistance) | [`mac`] |
-//! | IEC 62304 §8.1.2 / ISO 27001 A.8 — SOUP register, SBOM, build provenance | [`soup`] |
+//! | **HIPAA** — audit controls, integrity, accounting of disclosures | [`audit_chain`](crate::compliance::audit_chain), [`disclosure`](crate::compliance::disclosure) |
+//! | **GDPR Art. 17** — erasure by redaction | [`erasure`](crate::compliance::erasure) |
+//! | Row-level record integrity (out-of-band edit detection) | [`record_integrity`](crate::compliance::record_integrity) |
+//! | External-witness checkpoints (tail-deletion detection) | [`checkpoint`](crate::compliance::checkpoint) |
+//! | Keyed integrity MAC (forgery resistance) | [`mac`](crate::compliance::mac) |
+//! | IEC 62304 §8.1.2 / ISO 27001 A.8 — SOUP register, SBOM, build provenance | [`soup`](crate::compliance::soup) |
 //!
 //! What is deliberately **not** adopted yet: the GDPR residency /
 //! lawful-basis / Art. 9 declarations, and the FHIR **ONC/HTI**

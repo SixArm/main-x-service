@@ -2,23 +2,24 @@
 //! assessment endpoints (`api::rest::assessments`).
 //!
 //! Pure persistence over [`crate::db::models::worker_assessments`]:
-//! [`insert`] records a new administration, [`list_for_worker`] reads
-//! one worker's live assessments (newest first), [`find`] fetches one
+//! [`insert`](crate::db::assessments::insert) records a new administration, [`list_for_worker`](crate::db::assessments::list_for_worker) reads
+//! one worker's live assessments (newest first), [`find`](crate::db::assessments::find) fetches one
 //! **scoped to its worker** (so a caller cannot read or mutate another
-//! worker's record through a guessed id), [`update`] replaces the
-//! mutable columns, and [`soft_delete`] withdraws a record while
+//! worker's record through a guessed id), [`update`](crate::db::assessments::update) replaces the
+//! mutable columns, and `soft_delete` withdraws a record while
 //! keeping the audit trail intact.
 //!
-//! The row ↔ domain conversion lives here too ([`to_domain`],
-//! [`from_domain`]): the domain [`Assessment`] uses `chrono` dates and
+//! The row ↔ domain conversion lives here too ([`to_domain`](crate::db::assessments::to_domain),
+//! `from_domain`): the domain [`Assessment`](crate::models::assessment::Assessment) uses `chrono` dates and
 //! typed enums, the row stores `time::Date` and lowercase wire tokens
 //! with the per-scale results as JSONB. An unparsable token or
 //! malformed `results` payload is a data-integrity error, not a panic —
-//! [`to_domain`] returns [`crate::Error`] so a bad row surfaces as a
+//! [`to_domain`](crate::db::assessments::to_domain) returns [`crate::Error`] so a bad row surfaces as a
 //! `500` with a message rather than taking the process down (security
 //! invariant 2: never panic on stored/untrusted input).
 
 use axa::postgres_sqlx::Db;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -34,6 +35,7 @@ use crate::db::not_updated;
 use crate::models::assessment::{
     Assessment, AssessmentCategory, AssessmentResult, AssessmentStatus,
 };
+use crate::tasks::assessment_reencrypt::{RowDisposition, classify_row};
 
 /// Convert a stored row into the domain [`Assessment`] using the configured
 /// column-encryption keys.
@@ -217,7 +219,8 @@ async fn write_hashed(
         )
     } else {
         // Every column but the key: a full-row update. A row that is gone
-        // is an error.
+        // is an error, and so is a write that would clear a withdrawal: only
+        // a copy read before it could ask for that (`tasks.md` AUD-C3).
         sqlx::query_as!(
             AssessmentRaw,
             "UPDATE worker_assessments
@@ -225,7 +228,7 @@ async fn write_hashed(
                  administered_on = $7, expires_on = $8, administered_by = $9, notes = $10,
                  results = $11, created_at = $12, updated_at = $13, deleted_at = $14,
                  content_hash = $15, content_hash_sha3 = $16, content_mac = $17
-             WHERE id = $1
+             WHERE id = $1 AND (deleted_at IS NULL OR $14::timestamptz IS NOT NULL)
              RETURNING id, worker_id, category, instrument, provider, status,
                        administered_on, expires_on, administered_by, notes, results,
                        created_at, updated_at, deleted_at, content_hash, content_hash_sha3,
@@ -327,6 +330,64 @@ pub async fn rows_for_verification(db: impl Into<Db<'_>>, limit: i64) -> Result<
          FROM worker_assessments
          ORDER BY updated_at DESC, id DESC
          LIMIT $1",
+        limit,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// [`find`], locking the row until the caller's transaction ends.
+///
+/// An edit or withdrawal reads through this, so what it writes back is what
+/// is stored, not a copy another writer has since replaced.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] when the query fails.
+pub async fn find_for_update(
+    conn: &mut PgConnection,
+    worker_id: Uuid,
+    id: Uuid,
+) -> Result<Option<row::Model>> {
+    let row = sqlx::query_as!(
+        AssessmentRaw,
+        "SELECT id, worker_id, category, instrument, provider, status, administered_on,
+                expires_on, administered_by, notes, results, created_at, updated_at,
+                deleted_at, content_hash, content_hash_sha3, content_mac
+         FROM worker_assessments
+         WHERE id = $1 AND worker_id = $2 AND deleted_at IS NULL
+         FOR UPDATE",
+        id,
+        worker_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(Into::into))
+}
+
+/// Up to `limit` rows, withdrawn ones included, with an id above `after`, in
+/// id order: the keyset a pass over the whole table walks.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] when the query fails.
+pub async fn rows_after(
+    db: impl Into<Db<'_>>,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<row::Model>> {
+    let mut conn = db.into().acquire().await?;
+    let rows = sqlx::query_as!(
+        AssessmentRaw,
+        "SELECT id, worker_id, category, instrument, provider, status, administered_on,
+                expires_on, administered_by, notes, results, created_at, updated_at,
+                deleted_at, content_hash, content_hash_sha3, content_mac
+         FROM worker_assessments
+         WHERE $1::uuid IS NULL OR id > $1
+         ORDER BY id
+         LIMIT $2",
+        after,
         limit,
     )
     .fetch_all(&mut *conn)
@@ -459,7 +520,7 @@ fn apply_change_with_keys(
 
 /// Decrypt `stored` with any held active/retired key and re-encrypt
 /// `results` and `notes` under the active key, returning an updated row ready
-/// for [`write_hashed`].
+/// for `write_hashed`.
 ///
 /// # Errors
 ///
@@ -489,16 +550,44 @@ pub fn reencrypt_model_with_keys(stored: &row::Model, keys: &CipherKeySet) -> Re
     Ok(updated)
 }
 
-/// Re-encrypt an assessment row under the active data key and recompute its
-/// record integrity digests/MAC.
+/// Re-encrypt assessment `id` under the active data key and recompute its
+/// record integrity digests/MAC. Returns whether it wrote.
+///
+/// The row is locked, read again and classified inside one transaction, so a
+/// rotation neither undoes an edit or withdrawal made since it was listed nor
+/// rewrites a row that is already current or gone (`tasks.md` AUD-C3).
 ///
 /// # Errors
 ///
 /// Returns [`crate::Error::Internal`] on crypto failure or
 /// [`crate::Error::Database`] on DB failure.
-pub async fn reencrypt_row(db: impl Into<Db<'_>>, stored: row::Model) -> Result<row::Model> {
-    let reencrypted = reencrypt_model_with_keys(&stored, data_encryption::keys())?;
-    write_hashed(db, reencrypted, false).await
+pub async fn reencrypt_row(db: &PgPool, id: Uuid, keys: &CipherKeySet) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let locked: Option<row::Model> = sqlx::query_as!(
+        AssessmentRaw,
+        "SELECT id, worker_id, category, instrument, provider, status, administered_on,
+                expires_on, administered_by, notes, results, created_at, updated_at,
+                deleted_at, content_hash, content_hash_sha3, content_mac
+         FROM worker_assessments
+         WHERE id = $1
+         FOR UPDATE",
+        id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .map(Into::into);
+    let Some(stored) = locked else {
+        return Ok(false);
+    };
+    if !matches!(
+        classify_row(&stored, keys),
+        RowDisposition::NeedsInitialEncryption | RowDisposition::NeedsKeyRotation
+    ) {
+        return Ok(false);
+    }
+    write_hashed(&mut *tx, reencrypt_model_with_keys(&stored, keys)?, false).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Soft-delete (withdraw) an assessment: stamp `deleted_at = now()`.

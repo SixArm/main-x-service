@@ -213,7 +213,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "في السرير الفارغ الذي ينتظر التنظيف استخدم Start clean ثم Clean done (أو Deep clean done عند الحاجة إلى تنظيف عميق) لإعادته إلى الخدمة.",
     "tour.s1.step.4":
-      "تحقق من وقت «as of» فوق اللوحة؛ ولشاشة الحائط افتح عرض الكشك للجناح وأضف ?masked=1 إلى العنوان لإخفاء أسماء المرضى.",
+      "تحقق من وقت «as of» فوق اللوحة؛ ولشاشة الحائط افتح عرض الكشك للجناح فهو يخفي أسماء المرضى دائمًا.",
     "tour.s2.title": "عرض المستشفى في لمحة",
     "tour.s2.summary":
       "صفحة واحدة بأرقام السعة لكل جناح، ليرى مدير الأسرّة أين الأسرّة وأين يتزايد الضغط.",
@@ -405,7 +405,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "Ar wely gwag sy'n aros am lanhau defnyddiwch Start clean, yna Clean done (neu Deep clean done pan fo angen glanhau dwfn) i'w ddychwelyd i'r gwasanaeth.",
     "tour.s1.step.4":
-      "Gwiriwch yr amser «as of» uwchben y bwrdd; ar gyfer sgrin wal agorwch olwg kiosk y ward, ac ychwanegwch ?masked=1 at y cyfeiriad i guddio enwau cleifion.",
+      "Gwiriwch yr amser «as of» uwchben y bwrdd; ar gyfer sgrin wal agorwch olwg kiosk y ward, sydd bob amser yn cuddio enwau cleifion.",
     "tour.s2.title": "Gweld yr ysbyty ar un olwg",
     "tour.s2.summary":
       "Un dudalen o rifau capasiti ar gyfer pob ward, fel y gall rheolwr gwelyau weld ble mae gwelyau a ble mae pwysau'n cynyddu.",
@@ -599,7 +599,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "Nutzen Sie bei einem leeren Bett, das auf Reinigung wartet, „Start clean“ und dann „Clean done“ (oder „Deep clean done“, wenn eine Grundreinigung nötig ist), um es wieder in Betrieb zu nehmen.",
     "tour.s1.step.4":
-      "Prüfen Sie die Stand-Uhrzeit über dem Board; für eine Wandanzeige öffnen Sie die Kiosk-Ansicht der Station und ergänzen ?masked=1 in der Adresse, um Patientennamen auszublenden.",
+      "Prüfen Sie die Stand-Uhrzeit über dem Board; für eine Wandanzeige öffnen Sie die Kiosk-Ansicht der Station sie blendet Patientennamen immer aus.",
     "tour.s2.title": "Das Krankenhaus auf einen Blick sehen",
     "tour.s2.summary":
       "Eine Seite mit Kapazitätszahlen für jede Station, damit eine Bettenmanagerin oder ein Bettenmanager sieht, wo Betten sind und wo der Druck steigt.",
@@ -790,7 +790,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "On an empty bed awaiting cleaning use Start clean, then Clean done (or Deep clean done when a deep clean is required) to return it to service.",
     "tour.s1.step.4":
-      "Check the as-of time above the board; for a wall display open the ward's kiosk view, and add ?masked=1 to the address to hide patient names.",
+      "Check the as-of time above the board; for a wall display open the ward's kiosk view, which always hides patient names.",
     "tour.s2.title": "See the hospital at a glance",
     "tour.s2.summary":
       "One page of capacity numbers for every ward, so a bed manager can see where beds are and where pressure is building.",
@@ -983,7 +983,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "En una cama vacía pendiente de limpieza usa Start clean y luego Clean done (o Deep clean done si hace falta una limpieza a fondo) para devolverla al servicio.",
     "tour.s1.step.4":
-      "Comprueba la hora «as of» sobre el tablero; para una pantalla de pared abre la vista de quiosco de la sala y añade ?masked=1 a la dirección para ocultar los nombres.",
+      "Comprueba la hora «as of» sobre el tablero; para una pantalla de pared abre la vista de quiosco de la sala que siempre oculta los nombres.",
     "tour.s2.title": "Ver el hospital de un vistazo",
     "tour.s2.summary":
       "Una página con las cifras de capacidad de cada sala, para que el gestor de camas vea dónde hay camas y dónde crece la presión.",
@@ -1176,7 +1176,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "Sur un lit vide en attente de nettoyage, utilisez Start clean puis Clean done (ou Deep clean done si un nettoyage approfondi est requis) pour le remettre en service.",
     "tour.s1.step.4":
-      "Vérifiez l'heure « as of » au-dessus du tableau ; pour un écran mural, ouvrez la vue kiosque du service et ajoutez ?masked=1 à l'adresse pour masquer les noms des patients.",
+      "Vérifiez l'heure « as of » au-dessus du tableau ; pour un écran mural, ouvrez la vue kiosque du service qui masque toujours les noms des patients.",
     "tour.s2.title": "Voir l'hôpital d'un coup d'œil",
     "tour.s2.summary":
       "Une page de chiffres de capacité pour chaque service, afin que le gestionnaire de lits voie où sont les lits et où la pression monte.",
@@ -1365,7 +1365,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "सफ़ाई की प्रतीक्षा वाले खाली बिस्तर पर Start clean और फिर Clean done (गहरी सफ़ाई ज़रूरी हो तो Deep clean done) चुनें ताकि वह फिर सेवा में आ जाए।",
     "tour.s1.step.4":
-      "बोर्ड के ऊपर «as of» समय देखें; दीवार स्क्रीन के लिए वार्ड का किओस्क दृश्य खोलें और मरीज़ों के नाम छिपाने के लिए पते में ?masked=1 जोड़ें।",
+      "बोर्ड के ऊपर «as of» समय देखें; दीवार स्क्रीन के लिए वार्ड का किओस्क दृश्य खोलें वह मरीज़ों के नाम हमेशा छिपाता है।",
     "tour.s2.title": "अस्पताल एक नज़र में देखें",
     "tour.s2.summary":
       "हर वार्ड के क्षमता आँकड़ों वाला एक पृष्ठ, ताकि बेड मैनेजर देख सके कि बिस्तर कहाँ हैं और दबाव कहाँ बढ़ रहा है।",
@@ -1538,7 +1538,7 @@ const STRINGS = {
     "tour.s1.step.3":
       "在等待清洁的空床上先点 Start clean，再点 Clean done（需要深度清洁时点 Deep clean done），使床位重新投入使用。",
     "tour.s1.step.4":
-      "查看白板上方的“as of”时间；用于墙面屏时打开该病区的自助显示视图，并在地址后加 ?masked=1 以隐藏患者姓名。",
+      "查看白板上方的“as of”时间；用于墙面屏时打开该病区的自助显示视图，该视图始终隐藏患者姓名。",
     "tour.s2.title": "一览全院情况",
     "tour.s2.summary":
       "一个页面汇总每个病区的容量数据，方便床位管理员了解床位在哪里、压力在哪里增加。",

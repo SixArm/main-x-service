@@ -265,9 +265,15 @@ fn components() -> Value {
                             "correlated": { "type": "boolean" }, "frequency_adjusted": { "type": "boolean" } } } } } },
                 "BatchDeduplicationRequest": { "type": "object", "properties": {
                     "threshold": { "type": "number", "format": "double", "nullable": true, "description": "Score threshold overriding the matcher's is_match verdict" },
-                    "auto_merge_threshold": { "type": "number", "format": "double", "default": 0.95, "description": "Score at or above which a `proven` pair is marked automerged" } } },
+                    "auto_merge_threshold": { "type": "number", "format": "double", "default": 0.95, "description": "Score at or above which a `proven` pair is marked automerged" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "nullable": true, "description": "Most records scanned as probes (default 1000)." },
+                    "after": { "type": "string", "format": "uuid", "nullable": true, "description": "The previous response's `next_after`." } } },
                 "BatchDeduplicationResponse": { "type": "object", "properties": {
-                    "cases_scanned": { "type": "integer" }, "duplicates_found": { "type": "integer" },
+                    "cases_scanned": { "type": "integer" },
+                    "all_records_scanned": { "type": "boolean", "description": "Every active record was loaded as a scan probe." },
+                    "all_pairs_compared": { "type": "boolean", "description": "Every pair of active records was scored." },
+                    "next_after": { "type": "string", "format": "uuid", "description": "Pass as `after` to continue; absent when no record is left." },
+                    "duplicates_found": { "type": "integer" },
                     "auto_merged": { "type": "integer" }, "queued_for_review": { "type": "integer" },
                     "review_items": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewQueueItem" } } } },
                 "ReviewQueueItem": { "type": "object", "properties": {

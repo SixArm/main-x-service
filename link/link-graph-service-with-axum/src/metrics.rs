@@ -1,6 +1,6 @@
 //! Prometheus metrics for the link-graph aggregator (spec §9 / T-21).
 //!
-//! A process-wide [`Registry`](prometheus::Registry) holds one **counter**
+//! A process-wide [`Registry`] holds one **counter**
 //! (events processed, labeled by kind — incremented in
 //! [`crate::events::apply_event`]) and two **gauges** (edge counts by
 //! status; per-topic consumer lag) that are refreshed from the database at

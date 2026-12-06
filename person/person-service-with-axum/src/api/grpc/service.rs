@@ -4,7 +4,7 @@
 //! `search_engine` / `matcher` — the same handles
 //! [`crate::api::rest::handlers`] calls — and to the shared validation
 //! ([`crate::validation::validate_person`]), duplicate-detection
-//! ([`crate::api::rest::handlers::check_duplicates_internal`]), and
+//! (`crate::api::rest::handlers::check_duplicates_internal`), and
 //! auth (`crate::api::rest::auth`) modules. Nothing here reimplements a
 //! REST business rule; this file is wire conversion (`proto::Person` ⇄
 //! [`crate::models::Person`]) plus RPC-shaped error mapping
@@ -13,7 +13,7 @@
 //!
 //! ## Auth parity with REST — what matches, what does not (yet)
 //!
-//! [`grpc_enforce`] is the gRPC counterpart of
+//! `grpc_enforce` is the gRPC counterpart of
 //! [`crate::api::rest::auth::enforce`] (REST's blanket-guard
 //! middleware): `PERSON_REQUIRE_AUTH` off ⇒ every RPC is open, exactly
 //! today's REST default; on ⇒ a missing/invalid bearer (in the
@@ -26,14 +26,14 @@
 //! `GetPerson` honours a `mask` obligation exactly as
 //! `crate::api::rest::handlers::get_person` does. `GetPerson` also
 //! writes the HIPAA §164.528 disclosure-accounting audit row REST
-//! writes on every read (T-36): [`grpc_access_context`] is the
+//! writes on every read (T-36): `grpc_access_context` is the
 //! gRPC-metadata counterpart of the Axum
 //! [`crate::compliance::disclosure::AccessContext`] extractor. The
-//! client's address comes from [`grpc_client_addr`], and user-agent stays
+//! client's address comes from `grpc_client_addr`, and user-agent stays
 //! `None`, same as REST. `ListPersons` now also
 //! applies REST's SEC-G3 per-record read-visibility filtering/masking
 //! (T-37), via the shared, `pub(crate)`
-//! [`crate::api::rest::handlers::search_result_disposition`] — a denied
+//! `crate::api::rest::handlers::search_result_disposition` — a denied
 //! record is omitted (never revealed to exist) and a `mask`-obligated
 //! one is redacted, exactly as REST's `list_persons`/`search_persons`
 //! do; this RPC's proto has no client-requested `mask_sensitive` field,
@@ -286,7 +286,7 @@ fn person_from_proto(p: proto::Person) -> Result<Person, Status> {
 #[tonic::async_trait]
 impl proto::person_service_server::PersonService for PersonGrpcService {
     /// Validates ([`crate::validation::validate_person`]) and real-time
-    /// duplicate-checks ([`check_duplicates_internal`]) exactly as
+    /// duplicate-checks (`check_duplicates_internal`) exactly as
     /// `POST /api/persons` does — the same functions, not
     /// reimplementations of them.
     async fn create_person(
@@ -331,7 +331,8 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .create(&person, &ctx)
             .await
             .map_err(|e| Status::internal(format!("failed to create person: {e}")))?;
-        if let Err(e) = self.state.search_engine.index_person(&created) {
+        if let Err(e) = crate::search::index_off_runtime(&self.state.search_engine, &created).await
+        {
             crate::metrics::METRICS
                 .person_search_index_failures_total
                 .inc();
@@ -345,7 +346,7 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
     /// applies them — same [`auth::authorize_record`] call, same
     /// [`crate::privacy::mask_person`] on a `mask` obligation, and now
     /// (T-36) the same HIPAA §164.528 disclosure-accounting audit row,
-    /// via [`grpc_access_context`] in place of the Axum extractor.
+    /// via `grpc_access_context` in place of the Axum extractor.
     async fn get_person(
         &self,
         request: Request<proto::GetPersonRequest>,
@@ -394,7 +395,7 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
 
     /// SEC-G3 per-record read-visibility filtering/masking, exactly as
     /// REST's `list_persons`/`search_persons` apply it via the shared
-    /// [`search_result_disposition`] (T-37, module docs): a record the
+    /// `search_result_disposition` (T-37, module docs): a record the
     /// caller may not read is omitted entirely (concealment, not just a
     /// denial the caller could infer existence from), and a
     /// `mask`-obligated one is redacted.
@@ -471,7 +472,9 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .delete(&id, &ctx)
             .await
             .map_err(|e| Status::internal(format!("failed to delete person: {e}")))?;
-        if let Err(e) = self.state.search_engine.delete_person(&id.to_string()) {
+        if let Err(e) =
+            crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
+        {
             crate::metrics::METRICS
                 .person_search_index_failures_total
                 .inc();

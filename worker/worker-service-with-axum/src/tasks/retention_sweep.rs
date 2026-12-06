@@ -74,7 +74,7 @@ impl Task for RetentionSweep {
             let config = Config::from_env().map_err(|e| Error::string(&e.to_string()))?;
             let engine = SearchEngine::new(&config.search.index_path)
                 .map_err(|e| Error::string(&e.to_string()))?;
-            Some(engine)
+            Some(std::sync::Arc::new(engine))
         } else {
             None
         };

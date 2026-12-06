@@ -55,7 +55,7 @@ and treats every request as the current version.
 ## Prerequisites
 
 - Rust stable (the workspace pins it via `rust-toolchain.toml`)
-- A running PostgreSQL 14+ (boot-time only; no tables created)
+- A running PostgreSQL, tested with 18 (boot-time only; no tables created)
 - Optional external services (the API soft-fails or returns `503` when
   any of them is unreachable — see [spec/api-contract.md](spec/api-contract.md)):
   - **Main Patient Service** on `http://localhost:5151` — env override `MAIN_PATIENT_SERVICE_BASE_URL`
@@ -95,6 +95,19 @@ curl http://localhost:5150/healthz
 curl http://localhost:5150/api/stats
 curl http://localhost:5150/api/folders
 ```
+
+## Container image
+
+`Dockerfile` builds the server on `debian:13-slim` and runs it as a non-root
+user on port 5150. Build from the repository root:
+
+```sh
+podman build -f case-folder/case-folder-service-with-rust/Dockerfile -t case-folder-service .
+```
+
+It has no database. Outside development it refuses to start without
+`AUTH_SECRET`, and it needs the `MAIN_*_SERVICE_BASE_URL` settings to reach
+its five upstream services.
 
 ## Stub mode (no upstream services required)
 

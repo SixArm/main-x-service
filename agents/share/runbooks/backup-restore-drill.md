@@ -71,14 +71,16 @@ volumes). Start the service against `$RESTORE_DB_URL` and wait for
 ### Step 4 — Verify audit chain, record integrity, and checkpoint
 
 ```sh
-curl -fsS "http://127.0.0.1:${PORT}/api/audit/verify?limit=1000"
-curl -fsS "http://127.0.0.1:${PORT}/api/records/verify?limit=100"
+curl -fsS "http://127.0.0.1:${PORT}/api/audit/verify?limit=10000&after=0"
+curl -fsS "http://127.0.0.1:${PORT}/api/records/verify?limit=500&after=00000000-0000-0000-0000-000000000000"
 curl -fsS -X POST "http://127.0.0.1:${PORT}/api/audit/checkpoint/verify" \
   -H "content-type: application/json" -d @checkpoint.json
 ```
 
 All three must report `verified: true` / `honoured: true` with zero `breaks`
-and zero `mismatched` records. Investigate any `mismatched` or `breaks` entries
+and zero `mismatched` records. `verified: true` speaks only for the page read:
+repeat each of the first two with `after=<next_after>` until `next_after` is
+`null`, then compare the summed `rows` and `records` with the table counts. Investigate any `mismatched` or `breaks` entries
 before admitting traffic.
 
 ### Step 5 — Verify cold search rebuild (`SEARCH-1`) and reconcile outbox
@@ -120,12 +122,51 @@ python3 scripts/run-restore-drill.py --ephemeral --build \
 # Staging drill:
 python3 scripts/run-restore-drill.py \
   --dump-file /path/to/person_backup.dump \
+  --manifest /path/to/person_backup.manifest.json \
+  --checkpoint-file /path/to/checkpoint.json \
   --restore-db-url "postgres://.../person_restore" \
   --mac-key-file /run/secrets/person_mac.key \
   --verify-family "KnownFamily" \
   --environment "staging-uk" \
   --accepted-by "Jane Doe (Deployment Owner)"
 ```
+
+---
+
+### Independent evidence
+
+Nothing the restored copy says about itself shows what it should hold. Capture
+these **with the backup**, and keep them away from the database:
+
+- **Checkpoint** (`--checkpoint-file`): the body of
+  `GET /api/audit/checkpoint` on the live service.
+- **Manifest** (`--manifest`): the archive's digest and the row counts it was
+  taken from. Take the counts from the same snapshot as the dump (writes
+  stopped, or `pg_dump --snapshot`), or parity will fail honestly.
+
+  ```json
+  {"dump_sha256": "<sha256sum of the archive>",
+   "row_counts": {"persons": 0, "audit_log": 0, "event_outbox": 0}}
+  ```
+
+- The deployment's MAC key (`--mac-key-file`) and a family name known to be in
+  the backup (`--verify-family`).
+
+Each control is `PASS`, `FAIL` or `UNVERIFIED`; the record's verdict is the
+worst of them. A control with nothing to compare against is `UNVERIFIED`,
+which is not an acceptance. Exit status: 0 `PASS`, 1 `FAIL`, 2 refused
+arguments, 3 `UNVERIFIED`.
+
+`audit_chain` and `records` are `PASS` only if every restored row was
+checked (the runner reads every page); otherwise `UNVERIFIED`, with the counts
+in the evidence column. Some rows cannot yet be checked, so a drill is
+`UNVERIFIED` when:
+
+- any person has no hash, which includes people erased before 2026-12-05;
+- any audit row is unchained.
+
+An erased person now carries digests of the tombstone (`AUD-C14`). Erasing an
+older tombstone again stamps them.
 
 ---
 
@@ -161,7 +202,7 @@ of the open **`patient-flow` P0 production gates** declared in
 |---|---|---|
 | `PF-T-G1` | Clinical safety case (DCB0129 / DCB0160) + named Clinical Safety Officer (CSO) | Open — organisational / deployment owner deliverable |
 | `PF-T-G2` | Information Governance: DPIA, DSP Toolkit, retention schedule, subject-access slice | Open — controller / IG lead deliverable |
-| `PF-T-G3` | Security activation: `PATIENT_FLOW_REQUIRE_AUTH` on, ABAC policy mounted, TLS 1.2+, masked corridor mode verified | Partial — code & corridor redaction (`?masked=1` + ABAC `mask`) implemented; live instance activation check via `scripts/check-nhs-wales-conformance.py --service patient-flow` required |
+| `PF-T-G3` | Security activation: `PATIENT_FLOW_REQUIRE_AUTH` on, ABAC policy mounted, TLS 1.2+, masked corridor mode verified | Partial — code & corridor redaction (kiosk device identity, `?masked=1`, ABAC `mask`) implemented; live instance activation check via `scripts/check-nhs-wales-conformance.py --service patient-flow` required |
 | `PF-T-G4` | Resilience: HA deployment + failover test + paper fallback procedure | Open — deployment topology & ward operational sign-off required |
 
 ### Drill acceptance sign-off template

@@ -6,7 +6,7 @@
 //! `search_engine` / `matcher` — the same handles
 //! [`crate::api::rest::handlers`] calls — and to the shared validation
 //! ([`crate::validation::validate_worker`]), duplicate-detection
-//! ([`crate::api::rest::handlers::check_duplicates_internal`]), and
+//! (`crate::api::rest::handlers::check_duplicates_internal`), and
 //! auth (`crate::api::rest::auth`) modules. Nothing here reimplements a
 //! REST business rule; this file is wire conversion (`proto::Worker` ⇄
 //! [`crate::models::Worker`]) plus RPC-shaped error mapping
@@ -15,7 +15,7 @@
 //!
 //! ## Auth parity with REST — what matches, what does not (yet)
 //!
-//! [`grpc_enforce`] is the gRPC counterpart of
+//! `grpc_enforce` is the gRPC counterpart of
 //! [`crate::api::rest::auth::enforce`] (REST's blanket-guard
 //! middleware): `WORKER_REQUIRE_AUTH` off ⇒ every RPC is open, exactly
 //! today's REST default; on ⇒ a missing/invalid bearer (in the
@@ -37,7 +37,7 @@
 //! blanket `Read` check today); and `UpdateWorker` entirely (no RPC for
 //! it yet). As with person's repository, this crate's `WorkerRepository`
 //! methods' audit rows are built from [`auth::audit_context_of`], with the
-//! client's address from [`grpc_client_addr`].
+//! client's address from `grpc_client_addr`.
 
 use std::net::SocketAddr;
 use std::sync::OnceLock;
@@ -276,7 +276,7 @@ fn worker_from_proto(w: proto::Worker) -> Result<Worker, Status> {
 #[tonic::async_trait]
 impl proto::worker_service_server::WorkerService for WorkerGrpcService {
     /// Validates ([`crate::validation::validate_worker`]) and real-time
-    /// duplicate-checks ([`check_duplicates_internal`]) exactly as
+    /// duplicate-checks (`check_duplicates_internal`) exactly as
     /// `POST /api/workers` does — the same functions, not
     /// reimplementations of them.
     async fn create_worker(
@@ -323,7 +323,11 @@ impl proto::worker_service_server::WorkerService for WorkerGrpcService {
             )
             .await
             .map_err(|e| Status::internal(format!("failed to create worker: {e}")))?;
-        if let Err(e) = self.state.search_engine.index_worker(&created) {
+        if let Err(e) = crate::search::index_off_runtime(&self.state.search_engine, &created).await
+        {
+            crate::metrics::METRICS
+                .worker_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC CreateWorker: failed to index in search engine: {e}");
         }
         Ok(Response::new(worker_to_proto(&created)))
@@ -436,7 +440,12 @@ impl proto::worker_service_server::WorkerService for WorkerGrpcService {
             .delete(&id, &auth::audit_context_of(&caller, client))
             .await
             .map_err(|e| Status::internal(format!("failed to delete worker: {e}")))?;
-        if let Err(e) = self.state.search_engine.delete_worker(&id.to_string()) {
+        if let Err(e) =
+            crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
+        {
+            crate::metrics::METRICS
+                .worker_search_index_failures_total
+                .inc();
             tracing::warn!("gRPC DeleteWorker: failed to remove from search engine: {e}");
         }
         Ok(Response::new(proto::DeleteWorkerResponse {}))

@@ -108,6 +108,14 @@ impl EventPublisher for InMemoryEventPublisher {
     /// Log the event and append it to the in-memory buffer.
     async fn publish(&self, event: PlaceEvent) -> crate::Result<()> {
         tracing::debug!(?event.kind, ?event.entity_id, "place event emitted");
+        // Every committed write comes here once, over REST or FHIR. A merge
+        // soft-deletes its duplicate and announces only `PlaceMerged`.
+        let metrics = &crate::metrics::METRICS;
+        match event.kind {
+            EventKind::PlaceCreated => metrics.place_created_total.inc(),
+            EventKind::PlaceUpdated => metrics.place_updated_total.inc(),
+            EventKind::PlaceDeleted | EventKind::PlaceMerged => metrics.place_deleted_total.inc(),
+        }
         self.events
             .lock()
             .map_err(|_| crate::Error::Streaming("events mutex poisoned".into()))?

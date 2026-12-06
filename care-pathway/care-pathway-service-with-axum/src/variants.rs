@@ -2,13 +2,13 @@
 //! Pure, DB-free: transforms one instance's segments into a compact
 //! "pathway string" (`referral-diagnostics-treatment+follow_up-…`)
 //! through a chain of **named, defaulted, echoed** parameters
-//! ([`VariantParams`]), then aggregates a cohort of such strings into a
+//! ([`VariantParams`](crate::variants::VariantParams)), then aggregates a cohort of such strings into a
 //! frequency/coverage Pareto plus per-position ("line") duration
-//! quantiles ([`summarize_variants`]).
+//! quantiles ([`summarize_variants`](crate::variants::summarize_variants)).
 //!
 //! No suppression decision is baked in beyond the one the acceptance
 //! criterion itself asks for — folding small variants into a disclosed
-//! `suppressed_instances` count ([`summarize_variants`]'s
+//! `suppressed_instances` count ([`summarize_variants`](crate::variants::summarize_variants)'s
 //! `min_cell_count` parameter, always supplied by the caller, never
 //! read from the environment here, so this module stays pure and its
 //! tests stay deterministic). `src/controllers/tba.rs`'s `variants`
@@ -16,14 +16,14 @@
 //!
 //! ## The pipeline, in order
 //!
-//! 1. [`eras_from_segments`] — one [`Era`] per segment, sorted by start.
+//! 1. [`eras_from_segments`](crate::variants::eras_from_segments) — one [`Era`](crate::variants::Era) per segment, sorted by start.
 //!    A still-open segment's end is stood in by the caller's `as_of_ms`.
 //! 2. **`min_segment_days`** — eras shorter than this are dropped
 //!    outright (never merged into a neighbour).
 //! 3. **`collapse_gap_days`** — chronologically adjacent eras of the
 //!    *same* stage separated by a gap no larger than this become one
 //!    era. An actual time overlap (gap `<= 0`) always collapses too.
-//! 4. **`combination_window_days`** — [`combine_overlaps`] resolves
+//! 4. **`combination_window_days`** — [`combine_overlaps`](crate::variants::combine_overlaps) resolves
 //!    every remaining time overlap between *different* stages into up
 //!    to three non-overlapping pieces (see that function's own doc
 //!    comment for the FRFS/LRFS geometry this crate uses, adapted from
@@ -38,7 +38,7 @@
 //!    combination era (its label contains `+`) is exempt — the name is
 //!    "post-combination," what is left *around* a combination, not the
 //!    combination block itself (see `drop_post_combination_stubs`).
-//! 6. **`filter`** ([`FilterMode`]) — `all` (default, nothing
+//! 6. **`filter`** ([`FilterMode`](crate::variants::FilterMode)) — `all` (default, nothing
 //!    collapsed), `changes` (consecutive duplicate labels collapsed),
 //!    or `first` (only each label's first occurrence anywhere in the
 //!    sequence survives). `all` is this crate's default, not

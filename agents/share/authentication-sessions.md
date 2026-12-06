@@ -234,6 +234,16 @@ avoid, and **opaque tokens with introspection** removes the exposure by
 removing offline verification — the property this whole design is built
 around.
 
+### 5.2 Cross-service smoke test
+
+`scripts/ci-check.sh auth-smoke` (`scripts/auth-smoke-test.py`, both CI
+pipelines) boots the authentication service and the organization service
+with `ORGANIZATION_REQUIRE_AUTH` on, signs a user in, and requires that
+the peer accepts the issued token and answers `401` to none, garbage, a
+tampered token, one signed with a key it does not hold, and one for another
+audience; a write by a user with no write attribute is `403`. It proves one
+peer: every peer shares the verifier, but not its own configuration names.
+
 ## 6. Front-end — the BFF pattern (no token in the browser)
 
 The SvelteKit front-ends are independent SPAs per entity. To honour
@@ -250,6 +260,15 @@ each front-end uses its **own SvelteKit server as a Backend-For-Frontend
 - This removes `mxi_access_token` / `localStorage` usage entirely and
   removes cross-origin credentialed-cookie complexity.
 - CSRF (§4) protects the browser↔BFF mutating calls.
+- **The BFF keeps the session's CSRF token.** `POST /api/auth/token` is
+  cookie-authenticated, so it answers `403` unless the token the
+  authentication service issued with the session is echoed in
+  `X-CSRF-Token`. At sign-in the BFF re-hosts that token (from the
+  upstream `__Host-mxi_csrf` `Set-Cookie`) on its own origin, sends it on
+  every exchange, including the one sign-out makes, and clears it at
+  sign-out. A value the BFF mints itself does not work. In the
+  authentication front end the re-hosted cookie is httpOnly; in the other
+  front ends it is readable, and doubles as the browser→BFF token.
 
 > This reverses the prior SPA-talks-directly-to-the-API assumption in the
 > front-end specs (`event.fetch` + `new ApiClient` with a client-held

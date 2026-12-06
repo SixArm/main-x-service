@@ -171,6 +171,15 @@ masking. Index stays synchronised with database writes.
   is `proven`. A `consistent` or `contradicted` pair is queued `Pending`
   whatever its score (match-evidence.md §4). `AutoMerged` is a marker:
   the service performs no automatic merge itself.
+- **A proven pair is always flagged (AUD-M18).** A candidate whose
+  evidence is `proven` is returned by `check-duplicates`, refuses a create
+  with `409`, and is queued `pending` by the batch scan **whatever its
+  score**: below the matcher's `threshold_score`, the check's bar, or the
+  request's `threshold`. Its `is_match` and `score` are unchanged. Where a
+  list is capped, proven candidates come first. A pair below the request's
+  `threshold` is never merged or marked `AutoMerged`, whatever
+  `auto_merge_threshold` is. `match` returns it when its score meets the
+  caller's own `threshold`. Test: `tests/identifier_duplicates.rs`.
 - Review queue (`Pending` / `Confirmed` / `Rejected` / `AutoMerged`),
   each item storing the pair's evidence (`review_queue.evidence`, §10).
 - Merge transfers identifiers (credentials!), names, addresses,
@@ -267,3 +276,25 @@ persistence §10.5, endpoints §9.2).
 tests, and it does not decide hiring outcomes — the suitability mean is
 a reported figure, not a recommendation.
 
+### Duplicate candidates by identifier
+
+Every worker not deleted that holds one of the probe's tax ID, identifier
+values or document numbers, in any of those three places, MUST be scored
+whatever its name (up to 1,000). Values are compared ignoring case and all
+but ASCII letters and digits. Being compared does not itself flag a pair: the
+scorer decides.
+
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` active records (1 to 1,000, default 1,000) as
+scan probes, in id order, and compares each with the next `max_candidates` of
+them. Unless that compares every pair of active records, each probe MUST also
+be compared with its blocked candidates anywhere in the registry (as
+`check-duplicates`). The response MUST carry `next_after` while records are
+left, which the request's `after` continues from (AUD-M22), so calling until
+it is absent takes every record active throughout as a probe. A `limit` out of
+range or an unknown `after` is a `422`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).

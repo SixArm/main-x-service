@@ -4,8 +4,8 @@
 //! the NHS ODS CodeSystems: organisation roles, relationship types, record
 //! classes, record use types, practitioner roles, and ONS geography names.
 //! They are reference data, not per-organisation instance data — the instance
-//! shapes that *use* these codes live in [`ods`](crate::models::ods) (e.g.
-//! [`OrganizationRole`](crate::models::ods::OrganizationRole) references a role
+//! shapes that *use* these codes live in [`ods`] (e.g.
+//! [`OrganizationRole`] references a role
 //! code defined by [`OdsRoleReference`]). All are aligned with the United
 //! Kingdom National Health Service England Organisation Data Terminology FHIR
 //! API.

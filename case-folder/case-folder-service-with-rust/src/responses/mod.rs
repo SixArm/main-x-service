@@ -392,13 +392,28 @@ pub struct List<T: Serialize> {
     /// The query that produced this list, echoed back; omitted when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 impl<T: Serialize> List<T> {
+    /// Say whether the items are only part of what exists.
+    #[must_use]
+    pub fn truncated(mut self, truncated: bool) -> Self {
+        self.truncated = truncated;
+        self
+    }
+
     /// Wrap `items` in a list envelope with no associated query.
     #[must_use]
     pub fn new(items: Vec<T>) -> Self {
-        Self { items, query: None }
+        Self {
+            items,
+            query: None,
+            truncated: false,
+        }
     }
 
     /// Wrap `items` in a list envelope, echoing the search `query`.
@@ -414,6 +429,7 @@ impl<T: Serialize> List<T> {
         Self {
             items,
             query: if q.is_empty() { None } else { Some(q) },
+            truncated: false,
         }
     }
 }

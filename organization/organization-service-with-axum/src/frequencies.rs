@@ -7,29 +7,29 @@
 //! service sees the population, so the service counts it here.
 //!
 //! - **What is counted.** For each component in the matcher's
-//!   [`FREQUENCY_COMPONENTS`] (for this crate, `name`), each active
-//!   record contributes each distinct [`frequency_key`] it holds once.
+//!   `FREQUENCY_COMPONENTS` (for this crate, `name`), each active
+//!   record contributes each distinct `frequency_key` it holds once.
 //!   For `name` that is the legal-suffix-stripped form of `name`,
 //!   `legal_name` and every `alternate_names` entry — the same keys the
 //!   matcher compares and looks up. A share is `count / population`.
-//! - **Small populations.** Below [`MIN_FREQUENCY_POPULATION`] records
-//!   the source is [`Frequencies::None`], which behaves exactly like the
+//! - **Small populations.** Below [`MIN_FREQUENCY_POPULATION`](crate::frequencies::MIN_FREQUENCY_POPULATION) records
+//!   the source is [`Frequencies::None`](crate::frequencies::Frequencies::None), which behaves exactly like the
 //!   matcher's `NoFrequencies`: a share counted over a few hundred
 //!   records is noise.
 //! - **Batch `deduplicate`** builds a table from the records the scan
-//!   loaded ([`from_records`]).
+//!   loaded ([`from_records`](crate::frequencies::from_records)).
 //! - **Create-time, `check-duplicates` and bulk import** use a
-//!   process-wide cached table ([`current`]). It is process-wide rather
+//!   process-wide cached table ([`current`](crate::frequencies::current)). It is process-wide rather
 //!   than on `AppContext` because the bulk worker holds only a
 //!   `PgPool`, and it sits beside the search index (also a process
 //!   global, `crate::search::engine()`). It is rebuilt lazily on use:
 //!   the first call builds it inline (one bounded scan; concurrent first
 //!   callers wait for that one scan rather than each running their
-//!   own), and a call that finds it older than [`FREQUENCY_MAX_AGE`]
+//!   own), and a call that finds it older than [`FREQUENCY_MAX_AGE`](crate::frequencies::FREQUENCY_MAX_AGE)
 //!   keeps answering from the old table while one background task
 //!   rebuilds it. So no request ever waits longer than one scan.
 //! - **Bound.** The scan pages through the repository and stops at
-//!   [`FREQUENCY_SCAN_CAP`] records. Above the cap the table is a
+//!   [`FREQUENCY_SCAN_CAP`](crate::frequencies::FREQUENCY_SCAN_CAP) records. Above the cap the table is a
 //!   sample (the oldest records), not a census.
 
 use std::sync::atomic::{AtomicBool, Ordering};

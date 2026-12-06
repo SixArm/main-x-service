@@ -18,6 +18,7 @@ pub mod review_queue;
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::Result;
@@ -49,7 +50,7 @@ pub async fn create_connection(config: &DatabaseConfig) -> Result<PgPool> {
         .map_err(|e| crate::Error::Pool(e.to_string()))
 }
 
-/// Storage-agnostic CRUD interface for [`Thing`] records.
+/// Storage-agnostic CRUD interface for `Thing` records.
 #[async_trait::async_trait]
 pub trait ThingRepository: Send + Sync {
     /// Insert a new thing; returns the stored form.
@@ -62,6 +63,14 @@ pub trait ThingRepository: Send + Sync {
     async fn soft_delete(&self, id: &Uuid) -> Result<()>;
     /// List non-deleted things, newest first, with limit/offset paging.
     async fn list(&self, limit: u64, offset: u64) -> Result<Vec<Thing>>;
+
+    /// Up to `limit` things not deleted, newest first, older than the row
+    /// `before`: the batch scan's walk. A position by row, unlike an offset,
+    /// holds when rows are deleted (AUD-M22).
+    async fn list_before(&self, before: Option<Uuid>, limit: u64) -> Result<Vec<Thing>>;
+
+    /// Whether the row `id` exists, soft-deleted or not.
+    async fn row_exists(&self, id: &Uuid) -> Result<bool>;
     /// Record a merge of `duplicate` into `main`.
     async fn record_merge(&self, rec: &MergeRecord) -> Result<MergeRecord>;
     /// Apply the `survivor`'s row + child updates and soft-delete the
@@ -435,6 +444,41 @@ impl ThingRepository for PgThingRepository {
         Ok(out)
     }
 
+    async fn list_before(&self, before: Option<Uuid>, limit: u64) -> Result<Vec<Thing>> {
+        let rows = sqlx::query_as!(
+            ThingRow,
+            "SELECT id, name, description, disambiguating_description, additional_type,
+                    url, main_entity_of_page, owner, subject_of, potential_action,
+                    is_deleted, content_hash, content_hash_sha3, content_mac,
+                    deleted_at, created_at, updated_at
+             FROM things
+             WHERE is_deleted = false
+               AND ($1::uuid IS NULL
+                    OR (created_at, id) < (SELECT created_at, id FROM things WHERE id = $1))
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+            before,
+            to_i64(limit),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let mut conn = self.db.acquire().await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(Self::hydrate(&mut conn, row).await?);
+        }
+        Ok(out)
+    }
+
+    async fn row_exists(&self, id: &Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM things WHERE id = $1) AS "exists!""#,
+            id,
+        )
+        .fetch_one(&self.db)
+        .await?)
+    }
+
     /// Persist a merge-history row (a snapshot of the transferred data),
     /// giving every merge a durable audit record. Returns the input clone
     /// unchanged since the row is fully caller-supplied.
@@ -532,6 +576,18 @@ pub async fn count_active(db: &PgPool) -> Result<u64> {
         .fetch_one(db)
         .await?;
     Ok(u64::try_from(n).unwrap_or_default())
+}
+
+/// The thing `id` as stored, soft-deleted or not, for integrity
+/// verification. `get_by_id` hides a soft-deleted row, so reading through
+/// it left deleted records unchecked (AUD-C11).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Thing>> {
+    let mut conn = db.acquire().await?;
+    PgThingRepository::read_thing(&mut conn, id, true).await
 }
 
 /// The rows `GET /api/records/verify` recomputes, most recently updated
@@ -848,6 +904,216 @@ fn parse_ident_type(property_id: &str, custom_label: Option<String>) -> Identifi
 }
 
 pub use audit::AuditLogRepository;
+
+/// Ids of the things that belong in the search index (every one not
+/// deleted), in id order, `limit` of them after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM things
+         WHERE is_deleted = false AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Ids of things not deleted sharing a globally unique identifier among
+/// `identifiers`; `limit` at most.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_with_identifier(
+    db: &PgPool,
+    identifiers: &[ThingIdentifier],
+    limit: i64,
+) -> Result<Vec<Uuid>> {
+    let (properties, values): (Vec<String>, Vec<String>) = identifiers
+        .iter()
+        .filter(|id| id.is_deterministic() && !id.value.trim().is_empty())
+        .map(|id| (ident_type_parts(&id.property_id).0, id.value.clone()))
+        .unzip();
+    if values.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar!(
+        r#"SELECT DISTINCT t.id AS "id!"
+         FROM UNNEST($1::text[], $2::text[]) AS probe(property_id, value)
+         JOIN thing_identifiers i
+           ON i.property_id = probe.property_id AND i.value = probe.value
+         JOIN things t ON t.id = i.thing_id
+         WHERE t.is_deleted = false
+         LIMIT $3"#,
+        &properties,
+        &values,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Ids of the things not deleted whose name is exactly `name`, ignoring
+/// case, `limit` of them in id order.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_with_name(
+    db: &sqlx::PgPool,
+    name: &str,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM things
+         WHERE is_deleted = false AND lower(name) = lower($1)
+         ORDER BY id LIMIT $2",
+        name,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Minimal projection of a `things` row used by [`search_changes_after`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Thing identifier.
+    pub id: Uuid,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
+    /// Whether the record has been soft-deleted.
+    pub is_deleted: bool,
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE thing_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `things` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
+    db: &PgPool,
+    after: (i64, Uuid),
+    before_xid: i64,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, p.is_deleted
+         FROM thing_search_changes c
+         JOIN things p ON p.id = c.thing_id
+         WHERE (c.change_xid, c.thing_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.thing_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchLagSnapshot {
+    /// Rows after the cursor that the replica has not applied.
+    pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
+}
+
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
+    db: &PgPool,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
+) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM thing_search_changes c
+           JOIN things p ON p.id = c.thing_id
+           WHERE (c.change_xid, c.thing_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.thing_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path. They
 /// require a migrated `PostgreSQL` via `DB_URL` and are skipped by a

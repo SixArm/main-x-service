@@ -1,12 +1,12 @@
 //! NHS ODS (Organisation Data Service) domain types.
 //!
 //! These are the *instance* shapes that hang off an
-//! [`Organization`](crate::models::organization::Organization): its roles
+//! [`Organization`]: its roles
 //! ([`OrganizationRole`]), directional relationships
 //! ([`OrganizationRelationship`]), merger/acquisition links
 //! ([`OrganizationSuccession`]), and the small enums and
 //! [`DatePeriod`] they share. The matching lookup tables (code → name) for the
-//! codes referenced here live in [`codesystem`](crate::models::codesystem).
+//! codes referenced here live in [`codesystem`].
 //!
 //! All enums serialize in `snake_case` to match the JSON wire format, and the
 //! `RC1`/`RC2` and `Full`/`RefOnly` mappings follow the ODS CodeSystem. Aligned

@@ -1,7 +1,7 @@
 //! The import/export pipeline — the testable core of the bulk worker
 //! (`agents/share/bulk-import-export.md` §6, §7).
 //!
-//! [`process_import_job`] and [`process_export_job`] carry the whole
+//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
 //! per-row / per-job logic and take their collaborators (database
 //! connection) as arguments, so the axa background worker
 //! ([`crate::bulk::worker`]) is a thin adapter and the logic is
@@ -15,7 +15,7 @@
 //! **creates**. A **keyless** row ([`stable_key::is_keyless`] — no
 //! agency-scoped case number, no pid of its own) instead runs the same
 //! search-blocked matcher duplicate detection
-//! [`crate::controllers::cases::check_duplicates`] uses: a likely
+//! `crate::controllers::cases::check_duplicates` uses: a likely
 //! duplicate (score ≥ [`crate::bulk::IMPORT_REVIEW_THRESHOLD`]) still
 //! **creates** the row (a bulk load must never silently drop legitimate
 //! data) but also queues a `provenance = "import"` pair in
@@ -44,7 +44,7 @@
 //! **Export**: honours the case list/search filter, paging matching
 //! records into a JSONL or CSV buffer per the job's [`BulkFormat`]. By
 //! default (the [`MaskingProfile::Masked`] profile) every record is run
-//! through [`crate::controllers::cases::mask_case`] before encoding —
+//! through `crate::controllers::cases::mask_case` before encoding —
 //! see [`crate::bulk`]'s module docs, "Export governance", for why this
 //! reuses the single-record masked view rather than inventing a new
 //! redaction rule, and for the documented per-row-ABAC scope limitation.
@@ -54,7 +54,6 @@
 use axa::postgres_sqlx::Db;
 use case_matcher::{Case, MatchConfig, MatchingEngine};
 use sqlx::{PgConnection, PgPool};
-use uuid::Uuid;
 
 use crate::models::{ModelError, ModelResult};
 
@@ -165,7 +164,7 @@ pub fn clamp_export_limit(requested: u64) -> u64 {
 
 /// Apply the export masking profile to a batch of records (§8): the
 /// default [`MaskingProfile::Masked`] runs each record through
-/// [`mask_case`]; [`MaskingProfile::Full`] returns them unchanged. Pure
+/// `mask_case`; [`MaskingProfile::Full`] returns them unchanged. Pure
 /// and DB-free so it is unit-testable without a database.
 #[must_use]
 pub fn apply_masking(records: Vec<Case>, masking_profile: MaskingProfile) -> Vec<Case> {
@@ -286,14 +285,6 @@ async fn import_upsert_on(
     }
 }
 
-/// Parse index hits into UUIDs, dropping any that will not parse (same
-/// posture as [`crate::controllers::cases`]'s private `parse_pids`).
-fn parse_pids(hits: &[String]) -> Vec<Uuid> {
-    hits.iter()
-        .filter_map(|s| Uuid::parse_str(s).ok())
-        .collect()
-}
-
 /// One decoded import row, format-agnostic — the shape
 /// [`decode_import_rows`] normalises both [`jsonl`] and [`csv`] down to.
 struct ImportRow {
@@ -369,15 +360,10 @@ struct KeylessDuplicate {
 /// finds nothing, or nothing clears the threshold.
 async fn find_keyless_duplicate(db: &PgPool, case: &Case) -> Option<KeylessDuplicate> {
     let engine = crate::search::engine()?;
-    let candidate_pids = engine
-        .candidates(
-            case,
-            crate::controllers::cases::CHECK_DUPLICATES_CANDIDATE_LIMIT,
-        )
-        .ok()?;
-    let rows = CaseModel::find_by_pids(db, &parse_pids(&candidate_pids))
+    let pids = crate::controllers::cases::candidate_pids(db, engine, case)
         .await
         .ok()?;
+    let rows = CaseModel::find_by_pids(db, &pids).await.ok()?;
 
     let matcher = MatchingEngine::new(MatchConfig::default());
     // The cached registry-wide value frequencies (match-evidence.md §7).

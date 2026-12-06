@@ -4,7 +4,7 @@
 //! Bulk operations move opaque byte artifacts — the uploaded input file,
 //! the export output, and the per-row error report — that are referenced
 //! from `bulk_jobs.{input,result,error_report}_url`. Storage is behind
-//! the [`ArtifactStore`] trait so a future backend is a new
+//! the [`ArtifactStore`](crate::bulk::store::ArtifactStore) trait so a future backend is a new
 //! implementation, not a call-site rewrite.
 //!
 //! ## Scope: local-filesystem only (this rollout step)
@@ -12,7 +12,7 @@
 //! Unlike person's / care-pathway's bulk modules, this crate does **not**
 //! ship an S3-compatible backend. BLK-5 is scoped to JSONL + CSV and
 //! local storage; a deployment needing durable object storage is a
-//! follow-up, not built here. [`LocalFsArtifactStore`] is a direct port
+//! follow-up, not built here. [`LocalFsArtifactStore`](crate::bulk::store::LocalFsArtifactStore) is a direct port
 //! of care-pathway's (and person's, pre-S3) local backend.
 //!
 //! The trait is still **async**, even though its only implementation
@@ -25,7 +25,7 @@
 //! surface is small, is cheaper than paying it later across a live
 //! worker + handlers.
 //!
-//! [`ArtifactStore::presigned_get`] is kept (default `Ok(None)`) for the
+//! [`ArtifactStore::presigned_get`](crate::bulk::store::ArtifactStore::presigned_get) is kept (default `Ok(None)`) for the
 //! same forward-compatibility reason: a local `file://` reference is
 //! never fetchable by a remote client, so `None` is the honest answer
 //! today, and a future S3 backend only has to override the default

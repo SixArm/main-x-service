@@ -2,7 +2,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| FR-1 | List page MUST issue `GET /api/events/search?q=…` on mount and on search submission. |
+| FR-1 | List page MUST issue `GET /api/events/search?q=…` on mount and on search submission. While the response names a next page (`Link: rel="next"`, relayed by the proxy), it MUST offer "Load more" and show the count as `N+`. |
 | FR-2 | List page MUST expose a `fuzzy` toggle wired into the search query. (Phonetic search is **not** a service search parameter — Soundex is internal to the matcher only — so no phonetic toggle is implemented; deferred as §13 T-22.) |
 | FR-3 | Create page MUST capture HTTP 409 from `POST /api/events` and render the match candidates from `error.details`. |
 | FR-4 | Create page MUST surface inline field-level validation (name + start date required, end date >= start date, door time <= start date). |

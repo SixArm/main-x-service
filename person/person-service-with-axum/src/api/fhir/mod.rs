@@ -1,20 +1,20 @@
 //! HL7 FHIR R5 interop for the Person resource.
 //!
 //! Provides the bidirectional mapping between the internal domain
-//! [`Person`](crate::models::Person) and the wire-level [`FhirPerson`](crate::api::fhir::FhirPerson): [`to_fhir_person`](crate::api::fhir::to_fhir_person) for
-//! outbound responses and [`from_fhir_person`](crate::api::fhir::from_fhir_person) for inbound requests. The
+//! `Person` and the wire-level [`FhirPerson`](crate::api::fhir::FhirPerson): `to_fhir_person` for
+//! outbound responses and `from_fhir_person` for inbound requests. The
 //! FHIR resource shapes live in [`resources`](crate::api::fhir::resources), bundle handling in
 //! [`bundle`](crate::api::fhir::bundle), search-parameter parsing in [`search_parameters`](crate::api::fhir::search_parameters), and
 //! the Axum endpoints in [`handlers`](crate::api::fhir::handlers). Per
 //! `agents/share/fhir.md`'s "lossless where the model allows, explicit
-//! where it does not" principle, [`from_fhir_person`](crate::api::fhir::from_fhir_person) parses every
+//! where it does not" principle, `from_fhir_person` parses every
 //! field FHIR carries an equivalent for (name array, marital status,
 //! multiple-birth, managing-organization reference, identifier-type
 //! coding); the one field it cannot parse with confidence —
 //! `managingOrganization` present but not a literal
 //! `"Organization/<uuid>"` reference — is rejected with an
 //! `OperationOutcome` rather than silently dropped (see
-//! [`parse_managing_organization`]). See `spec/14-implementation-status.md`
+//! `parse_managing_organization`). See `spec/14-implementation-status.md`
 //! §14.2 for the remaining, genuine model gap (multiple-birth order).
 
 use crate::Result;
@@ -443,7 +443,7 @@ fn parse_fhir_contact_point(
 /// Returns [`crate::Error::Validation`] on an invalid UUID, when no name
 /// entry is present, or when `managingOrganization` is present but is
 /// not a well-formed `"Organization/<uuid>"` literal reference (see
-/// [`parse_managing_organization`]).
+/// `parse_managing_organization`).
 pub fn from_fhir_person(fhir_person: &FhirPerson) -> Result<Person> {
     use crate::models::Gender;
     use chrono::Utc;

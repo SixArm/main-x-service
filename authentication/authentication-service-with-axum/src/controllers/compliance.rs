@@ -26,7 +26,7 @@
 //! the admin handler's own `access=admin` check).
 //!
 //! This handler is gated on the same basis: it requires a valid PASETO
-//! bearer ([`AuthUser`]), `401` without one. **Not** admin-gated — the
+//! bearer ([`AuthUser`](crate::auth::AuthUser)), `401` without one. **Not** admin-gated — the
 //! response discloses no PII (row counts and row ids only, never an
 //! email), so the elevated `access=admin` bar `recent_audit` applies for
 //! its email-carrying rows would be stricter than the disclosure
@@ -34,7 +34,7 @@
 //!
 //! The reason to gate at all is **not** disclosure — it is cost. The
 //! handler does real work on every call: a DB read of up to
-//! [`VERIFY_MAX_LIMIT`] rows, then three digest recomputations
+//! [`VERIFY_MAX_LIMIT`](crate::controllers::compliance::VERIFY_MAX_LIMIT) rows, then three digest recomputations
 //! (SHA-256, SHA-3, HMAC) per row. That is CPU + DB load an anonymous
 //! caller could trigger repeatedly at no cost to themselves — an
 //! unauthenticated denial-of-service surface even though the boolean

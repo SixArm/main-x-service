@@ -27,10 +27,48 @@ use crate::models::{Event, Location, Party};
 pub mod index;
 pub mod query;
 
+mod write_lock;
+
 pub use index::{EventIndex, EventIndexSchema, IndexStats};
+use write_lock::{WriteGuard, WriteLock};
+
+/// A replacement of the whole index, from [`SearchEngine::rebuild`].
+pub struct Rebuild<'a> {
+    engine: &'a SearchEngine,
+    writer: tantivy::IndexWriter,
+    /// Held while `writer` lives; declared after it, so dropped after it.
+    _lock: WriteGuard,
+}
+
+impl Rebuild<'_> {
+    /// Add one record to the replacement.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the document cannot be added.
+    pub fn add(&mut self, event: &Event) -> Result<()> {
+        self.writer
+            .add_document(build_doc(event, self.engine.index.schema()))
+            .map_err(|e| crate::Error::Search(format!("add document: {e}")))?;
+        Ok(())
+    }
+
+    /// Swap the replacement in.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the commit or reload fails.
+    pub fn commit(mut self) -> Result<()> {
+        self.writer
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("commit: {e}")))?;
+        self.engine.index.reload()?;
+        Ok(())
+    }
+}
 
 /// High-level facade over the Tantivy [`EventIndex`].
 pub struct SearchEngine {
+    /// Held across each write: Tantivy allows one writer per directory.
+    write_lock: std::sync::Arc<WriteLock>,
     /// The underlying index (schema + reader/writer).
     index: EventIndex,
 }
@@ -43,20 +81,81 @@ impl SearchEngine {
     /// Returns an error if the index directory cannot be created or the
     /// index cannot be opened.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
-        Ok(Self {
-            index: EventIndex::create_or_open(index_path)?,
+        let index = EventIndex::create_or_open(index_path.as_ref())?;
+        let write_lock = WriteLock::for_directory(index_path.as_ref());
+        Ok(Self { write_lock, index })
+    }
+
+    /// Apply a batch of upserts and deletions in one writer commit, then
+    /// reload the reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Search`] if the writer cannot be created,
+    /// adding a document fails, or committing or reloading fails.
+    pub fn apply_changes(&self, upserts: &[Event], deletes: &[String]) -> Result<()> {
+        if upserts.is_empty() && deletes.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock_writer();
+        let mut writer = self.index.writer(50)?;
+        for event_id in deletes {
+            writer.delete_term(self.id_term(event_id));
+        }
+        let schema = self.index.schema();
+        for event in upserts {
+            writer.delete_term(self.id_term(&event.id.to_string()));
+            writer
+                .add_document(build_doc(event, schema))
+                .map_err(|e| crate::Error::Search(format!("add_document: {e}")))?;
+        }
+        writer
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("commit: {e}")))?;
+        self.index.reload()?;
+        Ok(())
+    }
+
+    /// Start replacing the whole index. Nothing changes for readers until
+    /// [`Rebuild::commit`]; dropping it instead leaves the index as it was.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if another process or write holds
+    /// the index.
+    pub fn rebuild(&self) -> Result<Rebuild<'_>> {
+        let lock = self.lock_writer();
+        let writer = self.index.writer(100)?;
+        writer
+            .delete_all_documents()
+            .map_err(|e| crate::Error::Search(format!("clear: {e}")))?;
+        Ok(Rebuild {
+            engine: self,
+            writer,
+            _lock: lock,
         })
     }
 
-    /// Add (or re-add) one event to the index.
+    /// The term matching exactly one event's document.
+    fn id_term(&self, id: &str) -> Term {
+        Term::from_field_text(self.index.schema().id, id)
+    }
+
+    /// Wait for the single writer.
+    fn lock_writer(&self) -> WriteGuard {
+        self.write_lock.acquire()
+    }
+
+    /// Add one event to the index, replacing any document with the same id.
     ///
     /// # Errors
     ///
     /// Returns an error if the document cannot be written or the commit
     /// fails.
     pub fn index_event(&self, event: &Event) -> Result<()> {
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(50)?;
         let s = self.index.schema();
+        writer.delete_term(self.id_term(&event.id.to_string()));
         let d = build_doc(event, s);
         writer
             .add_document(d)
@@ -78,9 +177,11 @@ impl SearchEngine {
     /// Returns an error if any document cannot be written or the commit
     /// fails.
     pub fn index_events(&self, events: &[Event]) -> Result<()> {
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(100)?;
         let s = self.index.schema();
         for event in events {
+            writer.delete_term(self.id_term(&event.id.to_string()));
             writer
                 .add_document(build_doc(event, s))
                 .map_err(|e| crate::Error::Search(format!("add_document: {e}")))?;
@@ -247,6 +348,7 @@ impl SearchEngine {
     ///
     /// Returns an error if the delete commit fails.
     pub fn delete_event(&self, event_id: &str) -> Result<()> {
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(50)?;
         let s = self.index.schema();
         let term = Term::from_field_text(s.id, event_id);
@@ -422,9 +524,133 @@ fn extract_ids(
     ids
 }
 
+/// [`SearchEngine::index_event`] on the blocking pool. The write waits for
+/// the writer lock and commits to disk, which must not hold a runtime
+/// thread (AUD-M21).
+///
+/// # Errors
+///
+/// As [`SearchEngine::index_event`], or when the blocking task fails.
+pub async fn index_off_runtime(engine: &std::sync::Arc<SearchEngine>, event: &Event) -> Result<()> {
+    let (engine, event) = (std::sync::Arc::clone(engine), event.clone());
+    tokio::task::spawn_blocking(move || engine.index_event(&event))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
+/// [`SearchEngine::delete_event`] on the blocking pool, as
+/// [`index_off_runtime`].
+///
+/// # Errors
+///
+/// As [`SearchEngine::delete_event`], or when the blocking task fails.
+pub async fn delete_off_runtime(engine: &std::sync::Arc<SearchEngine>, id: &str) -> Result<()> {
+    let (engine, id) = (std::sync::Arc::clone(engine), id.to_string());
+    tokio::task::spawn_blocking(move || engine.delete_event(&id))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request-path write waiting for the writer lock must not hold the
+    /// runtime thread (AUD-M21): on this one-thread runtime the timer still
+    /// fires while the write waits.
+    #[tokio::test]
+    async fn a_waiting_index_write_does_not_hold_the_runtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let engine = std::sync::Arc::new(SearchEngine::new(dir.path()).expect("engine"));
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Arc::clone(&engine);
+        let holder = std::thread::spawn(move || {
+            let _guard = held.lock_writer();
+            locked.send(()).expect("signal");
+            // The timeout frees a write that blocked this test's only thread.
+            let _ = released.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        is_locked.recv().expect("locked");
+
+        let record = evt("Held", Utc::now());
+        for removing in [false, true] {
+            let write = async {
+                if removing {
+                    delete_off_runtime(&engine, "absent").await
+                } else {
+                    index_off_runtime(&engine, &record).await
+                }
+            };
+            tokio::select! {
+                _ = write => panic!("removing={removing}: the write held the runtime"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+        release.send(()).expect("release");
+        holder.join().expect("holder");
+    }
+
+    /// No request handler writes the index on a runtime thread (AUD-M21):
+    /// they go through the `_off_runtime` functions.
+    #[test]
+    fn request_handlers_write_the_index_off_the_runtime() {
+        fn scan(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for path in entries.map(|e| e.expect("entry").path()) {
+                if path.is_dir() {
+                    scan(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source");
+                    let code: String = text.split_whitespace().collect();
+                    if code.contains("search_engine.index_")
+                        || code.contains("search_engine.delete_")
+                    {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        scan(&src.join("api"), &mut found);
+        scan(&src.join("controllers"), &mut found);
+        assert!(found.is_empty(), "blocking index writes in {found:?}");
+    }
+
+    /// A rebuild keeps the write lock until it is committed or dropped, so
+    /// a write made meanwhile waits instead of failing (AUD-M13).
+    #[test]
+    fn a_write_during_a_rebuild_waits_for_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let rebuild = first.rebuild().expect("rebuild");
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the write did not wait");
+        rebuild.commit().expect("commit");
+        writing.join().expect("join").expect("write");
+    }
+
+    /// Tantivy allows one writer per directory, so a second engine on the same
+    /// directory has to wait for it rather than fail with `LockBusy`.
+    #[test]
+    fn a_second_engine_on_one_directory_waits_for_the_writer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let held = first.lock_writer();
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the second engine did not wait");
+        drop(held);
+        writing.join().expect("join").expect("write");
+    }
     use crate::models::{Event, EventType, Party, PartyKind};
     use chrono::{DateTime, TimeZone, Utc};
     use tempfile::TempDir;
@@ -432,6 +658,74 @@ mod tests {
     /// Build a minimal event for indexing tests.
     fn evt(name: &str, when: DateTime<Utc>) -> Event {
         Event::new(name, when)
+    }
+
+    /// Indexing an event again replaces its document: the old name stops
+    /// matching and the event is listed once (`tasks.md` AUD-G9).
+    #[test]
+    fn indexing_an_event_again_replaces_the_document() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let mut record = evt(
+            "Harbour",
+            Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0).unwrap(),
+        );
+        eng.index_event(&record).unwrap();
+        record.name = "Quay".to_string();
+        eng.index_event(&record).unwrap();
+        eng.index_events(std::slice::from_ref(&record)).unwrap();
+        assert_eq!(eng.search("Harbour", 10).unwrap(), Vec::<String>::new());
+        assert_eq!(eng.search("Quay", 10).unwrap(), vec![record.id.to_string()]);
+    }
+
+    /// A rebuild that is abandoned, as when a record cannot be read, leaves
+    /// the old index in place.
+    #[test]
+    fn an_abandoned_rebuild_changes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let record = evt(
+            "Harbour",
+            Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0).unwrap(),
+        );
+        eng.index_event(&record).unwrap();
+        drop(eng.rebuild().unwrap());
+        eng.index_event(&evt(
+            "Quay",
+            Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0).unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            eng.search("Harbour", 10).unwrap(),
+            vec![record.id.to_string()]
+        );
+    }
+
+    /// Writes arriving together must all land (AUD-M10): Tantivy allows
+    /// one writer per directory, and a refused write leaves a record that
+    /// duplicate detection cannot see.
+    #[test]
+    fn concurrent_writes_are_all_indexed() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let records: Vec<Event> = (0..8)
+            .map(|i| {
+                evt(
+                    &format!("Harbour {i}"),
+                    Utc.with_ymd_and_hms(2026, 3, 1, 9, 0, 0).unwrap(),
+                )
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            let writes: Vec<_> = records
+                .iter()
+                .map(|r| scope.spawn(|| eng.index_event(r)))
+                .collect();
+            for write in writes {
+                write.join().unwrap().expect("concurrent index write");
+            }
+        });
+        assert_eq!(eng.search("Harbour", 50).unwrap().len(), records.len());
     }
 
     /// An indexed event is found by a token from its name.

@@ -39,6 +39,14 @@ Transitions (each is an API action, audited, evented, with
 
 Invariants:
 
+- Releasing or closing a `reserved` bed returns the BedRequest it was
+  allocated to to `open`, with no bed (audited and emitted as
+  `bed_request_reopened`), so an `allocated` request always names a
+  reserved bed and a bed is never held for two.
+- A `reserved` bed takes only the patient it is reserved for: an
+  admission MUST name the allocated BedRequest, and a transfer MUST be
+  moving the patient that request is for. Otherwise `422`. The bed row
+  lock makes this hold when an allocation and a placement race.
 - A bed is `occupied` **iff** exactly one active stay's `bed_pid`
   points at it. The service enforces this transactionally.
 - `vacate` sets `deep_clean_required = true` when the departing stay

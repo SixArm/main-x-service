@@ -44,7 +44,7 @@ pub type SinkError = Box<dyn std::error::Error + Send + Sync>;
 /// `event_id` carried in `payload`.
 #[async_trait::async_trait]
 pub trait EventSink: Send + Sync {
-    /// Ship one event: `entity` selects the topic (`mxi.<entity>.events`),
+    /// Ship one event: `entity` selects the topic (`mxi-<entity>-events`),
     /// `key` is the partition key (the record `pid`), `payload` is the full
     /// canonical envelope.
     ///
@@ -73,7 +73,7 @@ impl EventSink for LoggingSink {
         payload: &serde_json::Value,
     ) -> std::result::Result<(), SinkError> {
         tracing::info!(
-            topic = format!("mxi.{entity}.events"),
+            topic = format!("mxi-{}-events", entity.replace('_', "-")),
             key,
             payload = %payload,
             "relay: published outbox event"
@@ -105,6 +105,7 @@ pub async fn drain_once<S: EventSink + ?Sized>(db: &PgPool, sink: &S, batch: u64
             Err(err) => {
                 // Leave this row (and everything after it, to keep per-pid
                 // order) unpublished; retry on the next tick.
+                crate::outbox_metrics::record_send_failure();
                 tracing::warn!(id = row.id, error = %err, "relay send failed; will retry");
                 break;
             }
@@ -138,7 +139,8 @@ impl FluvioSink {
     ///
     /// When the cluster connection or the producer handshake fails.
     pub async fn connect(endpoint: &str, topic: &str) -> std::result::Result<Self, SinkError> {
-        let config = fluvio::FluvioConfig::new(endpoint);
+        let security = crate::fluvio_connection::Settings::from_env().security(endpoint)?;
+        let config = crate::fluvio_connection::client_config(endpoint, security);
         let client = fluvio::Fluvio::connect_with_config(&config).await?;
         let producer = client.topic_producer(topic).await?;
         Ok(Self { producer })
@@ -225,13 +227,13 @@ pub fn fluvio_endpoint() -> Option<String> {
 }
 
 /// The topic events publish to (`EVENT_EVENT_TOPIC`, default
-/// `mxi.event.events` per §7's `mxi.<entity>.events` convention).
+/// `mxi-event-events` per §7's `mxi-<entity>-events` convention).
 #[must_use]
 pub fn event_topic() -> String {
     std::env::var("EVENT_EVENT_TOPIC")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "mxi.event.events".to_string())
+        .unwrap_or_else(|| "mxi-event-events".to_string())
 }
 
 /// How many drain ticks between retention purges (purge is cheaper and
@@ -326,6 +328,12 @@ pub fn spawn(db: PgPool) {
              (falling back to the logging sink would mark outbox rows published without \
              ever reaching a real broker)"
         );
+        return;
+    }
+    if let Some(endpoint) = endpoint.as_deref()
+        && let Err(reason) = crate::fluvio_connection::check(endpoint)
+    {
+        tracing::error!("{reason}; the relay will NOT start");
         return;
     }
     let interval = interval_secs();

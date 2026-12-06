@@ -5,7 +5,7 @@ use utoipa::ToSchema;
 
 /// A credential a course can award — schema.org/EducationalOccupationalCredential.
 ///
-/// Attached to a [`Course`](crate::models::course::Course) via
+/// Attached to a `Course` via
 /// `educational_credential_awarded` / `occupational_credential_awarded`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EducationalCredential {

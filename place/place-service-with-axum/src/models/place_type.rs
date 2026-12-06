@@ -1,8 +1,8 @@
 //! Classification of a [`Place`](crate::models::place::Place), drawn from the
 //! [schema.org/Place](https://schema.org/Place) subtype hierarchy.
 //!
-//! [`PlaceType`] is a closed set of common categories plus an open-ended
-//! [`Other`](PlaceType::Other) escape hatch for anything not enumerated. In
+//! [`PlaceType`](crate::models::place_type::PlaceType) is a closed set of common categories plus an open-ended
+//! [`Other`](crate::models::place_type::PlaceType::Other) escape hatch for anything not enumerated. In
 //! matching it contributes a binary signal: equal types score 1.0, unequal
 //! types score 0.0.
 //!

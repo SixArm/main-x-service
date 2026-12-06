@@ -20,7 +20,7 @@
   `Link` pagination on `GET /api/things`, and `GET`+`PUT /api/things/{id}`;
   `main_event_service::http` uses snake_case `generic`/`scheduled`/`offline`
   enums, `"event_type=FolderMove"` marker keyword, unique `TRANSACTIONID` +
-  move URL, and 100-row paginated `GET /api/events/search`). Verified by
+  move URL, and the cursor-paged, newest-first `GET /api/events?keyword=`). Verified by
   loopback mock HTTP tests and live integration testing against running
   `thing-service` and `event-service` servers (`tests/upstream_contract.rs`).
 

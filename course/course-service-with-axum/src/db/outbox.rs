@@ -254,6 +254,30 @@ fn to_i64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+/// Unpublished rows (counted up to 100000, so a long outage cannot make a
+/// scrape expensive) and the age in seconds of the next one to send, `0`
+/// when there is none.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn backlog(db: &sqlx::PgPool) -> Result<(i64, f64)> {
+    let row = sqlx::query!(
+        r#"SELECT
+             (SELECT COUNT(*) FROM
+                (SELECT 1 AS one FROM course_outbox WHERE published_at IS NULL LIMIT 100000) AS p
+             ) AS "pending!",
+             COALESCE(
+                (SELECT EXTRACT(EPOCH FROM now() - occurred_at)::float8 FROM course_outbox
+                 WHERE published_at IS NULL ORDER BY id LIMIT 1),
+                0
+             ) AS "oldest_age!""#
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((row.pending, row.oldest_age))
+}
+
 /// DB-free pins for the pure envelope→row mapping: every field maps, the
 /// full envelope survives as the payload, a non-UUID pid is rejected, and
 /// the kind tokens match the envelope's lowercase serde form.

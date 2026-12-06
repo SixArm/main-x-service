@@ -1,7 +1,7 @@
 //! The import/export pipeline — the testable core of the bulk worker
 //! (`agents/share/bulk-import-export.md` §6, §7; crate spec §10.7).
 //!
-//! [`process_import_job`] and [`process_export_job`] carry the whole
+//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
 //! per-row / per-job logic and take a plain `&PgPool`, so the
 //! axa background worker ([`crate::bulk::worker`]) is a thin adapter
 //! and the logic is exercised directly by request-level tests without
@@ -53,7 +53,7 @@ use uuid::Uuid;
 use axa::Error;
 use organization_matcher::{Confidence, MatchConfig, MatchResult, MatchingEngine, Organization};
 
-use crate::controllers::organizations::CHECK_DUPLICATES_CANDIDATE_LIMIT;
+use crate::controllers::organizations::candidate_pids;
 use crate::models::organizations::Model as OrgModel;
 use crate::models::review_queue::{self, NewReviewItem};
 use crate::privacy::mask_organization;
@@ -400,20 +400,16 @@ async fn find_keyless_duplicate(
         );
         return None;
     };
-    let hits = match engine.candidates(org, CHECK_DUPLICATES_CANDIDATE_LIMIT) {
-        Ok(hits) => hits,
+    let pids = match candidate_pids(db, engine, org).await {
+        Ok(pids) => pids,
         Err(e) => {
             tracing::warn!("bulk import: candidate search failed: {e}");
             return None;
         }
     };
-    if hits.is_empty() {
+    if pids.is_empty() {
         return None;
     }
-    let pids: Vec<Uuid> = hits
-        .iter()
-        .filter_map(|s| Uuid::parse_str(s).ok())
-        .collect();
     let rows = match OrgModel::find_by_pids(db, &pids).await {
         Ok(rows) => rows,
         Err(e) => {

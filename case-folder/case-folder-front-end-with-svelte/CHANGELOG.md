@@ -10,6 +10,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security — widget fonts served by this app (AUD-M9)
+
+- The SVAR widgets' icon font and Open Sans are served from `static/svar/`,
+  every widget theme is given `fonts={false}`, and `cdn.svar.dev` is no
+  longer in the content security policy.
+
+### Security — content security policy and frame protection
+
+- Every page now carries a content security policy,
+  `x-frame-options: DENY`, `x-content-type-options: nosniff` and
+  `referrer-policy: same-origin`. Before, none was set (AUD-M4).
+- A deployment that framed this app, or added a script, font or API from
+  another origin, must change `src/lib/security-headers.ts`.
+
+### Added — a warning when move history is cut off
+
+- Dashboard, move history, alerts, reports, folder, patient, worker, volume
+  and place pages now say when older moves are not shown. The service already
+  reported it; the client dropped the flag.
+
 ### Changed
 
 - Read an error's reason from the RFC 9457 problem the service now answers

@@ -4,12 +4,22 @@ Complete endpoint reference: [`agents/restful.md`](../agents/restful.md).
 
 | Tier | Surface |
 |---|---|
-| REST (Axum) | 20 endpoints under `/api/health`, `/api/whoami`, `/api/events/*`, `/api/audit/*`, and the compliance pair `/api/records/verify` + `/api/audit/verify` (§13, 2026-07-28) |
+| REST (Axum) | 21 endpoints under `/api/health`, `/api/whoami`, `/api/events/*`, `/api/audit/*`, and the compliance pair `/api/records/verify` + `/api/audit/verify` (§13, 2026-07-28) |
 | Auth (Axum) | `GET /api/whoami` — echo the verified PASETO bearer-token claims (`401` without a valid token) |
 | FHIR R5 (Axum) | Live `Appointment` surface — `/fhir/Appointment{,/{id}}` (read/create/update/delete/search) + `GET /fhir/metadata` (`CapabilityStatement`); `application/fhir+json`, `OperationOutcome` errors, searchset Bundle (see §6.8) |
 | gRPC (Tonic) | Real server (T-6, 2026-09-02): `CreateEvent` / `GetEvent` / `ListEvents` / `DeleteEvent` on `EventService`, generated from `proto/event.proto`, spawned on `grpc_port` alongside the REST router. No `UpdateEvent` RPC yet, and the proto `Event` message is a partial projection (identification + time-window fields only) — see spec §13 T-6 |
 | Web UI | None in this crate (backend-only axa service, no view tier). The operator UI is the sibling [`event-front-end-with-svelte`](../../event-front-end-with-svelte/spec/index.md). |
 | Docs | Swagger UI at `/swagger-ui` |
+
+`GET /api/events[?keyword=&limit=&cursor=&mask_sensitive=]` (AUD-C10) lists
+active events latest `start_date` first (ties by id), as a bare array.
+`keyword` keeps events carrying exactly that keyword (at most 512 bytes).
+Paging is by signed cursor ([restful.md](../../../agents/share/restful.md)):
+`limit` defaults to 50, above 500 is a `422`, and `Link: rel="next"` is
+sent while rows follow. `CURSOR_KEY` signs it and is required in
+production. A row written between pages can repeat one, so a reader keeps
+ids it has seen. Search (`/api/events/search`) is ranked by relevance and
+pages the same way, `limit` defaulting to 10.
 
 All REST endpoints return bare JSON on success and an RFC 9457 problem
 (`application/problem+json`) on failure (`spec/restful` §1.3). A `500`
@@ -22,9 +32,9 @@ Match results (`MatchResponse`, in the `409` body's
 `score_breakdown` and `evidence` (`MatchEvidence`); batch and stored
 `ReviewQueueItem`s carry `evidence` too, optional so an item without it
 still deserialises. The review queue (T-15, §6.4) is
-`GET /api/events/review-queue[?status=&limit=]` (default 100, at most
-500, a `limit` of `0` or above 500 or an unknown status a `422`; no
-cursor until repo `tasks.md` CUR-1) and
+`GET /api/events/review-queue[?status=&limit=&cursor=]` (default 100, at
+most 500, paged by signed cursor; a `limit` of `0` or above 500, a cursor
+the service did not sign or an unknown status is a `422`) and
 `POST /api/events/review-queue/{id}/decision` (`404` unknown id, `422`
 already decided). Under ABAC the decision derives as `write`; the scan,
 which can now merge, stays `destructive`. All are in the OpenAPI schema. See §6.2 and

@@ -10,6 +10,7 @@ mod boards;
 mod flows;
 mod infection_flags;
 mod persistence;
+mod reservations;
 mod topology;
 mod transfers;
 

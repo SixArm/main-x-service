@@ -19,6 +19,22 @@ export const SESSION_COOKIE_OPTIONS = {
   sameSite: "lax",
 } as const;
 
+/**
+ * The session's CSRF token (`agents/share/authentication-sessions.md` §4):
+ * issued by the authentication service, re-hosted on this origin at
+ * sign-in, and echoed in `X-CSRF-Token` on the token exchange. Readable by
+ * the browser (not httpOnly), which echoes it on mutating proxy requests.
+ */
+export const CSRF_COOKIE = "__Host-mxi_csrf";
+
+/** Cookie attributes for the CSRF token — NOT httpOnly. */
+export const CSRF_COOKIE_OPTIONS = {
+  path: "/",
+  httpOnly: false,
+  secure: true,
+  sameSite: "lax",
+} as const;
+
 /** Extract `__Host-mxi_session` from a single `Set-Cookie` header line. */
 export function parseSessionId(setCookie: string): string | null {
   const prefix = `${SESSION_COOKIE}=`;
@@ -75,4 +91,39 @@ export function requireSignedIn(locals: App.Locals): void {
   if (locals.sessionId === null) {
     redirect(303, "/signin");
   }
+}
+
+/** The CSRF token the authentication service issued with the session (its
+ *  `__Host-mxi_csrf` `Set-Cookie`), or `null` when absent. `POST
+ *  /api/auth/token` answers 403 unless this value is echoed in
+ *  `X-CSRF-Token`, so the BFF has to keep it. */
+export function csrfFromResponse(response: Response): string | null {
+  const headers = response.headers as Headers & {
+    getSetCookie?: () => string[];
+  };
+  const lines = headers.getSetCookie?.() ?? [
+    response.headers.get("set-cookie") ?? "",
+  ];
+  const prefix = `${CSRF_COOKIE}=`;
+  for (const line of lines) {
+    const segment = line
+      .split(";")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith(prefix));
+    if (segment && segment.length > prefix.length) {
+      return segment.slice(prefix.length);
+    }
+  }
+  return null;
+}
+
+/**
+ * Double-submit check: the `X-CSRF-Token` request header must be present
+ * and equal to the `__Host-mxi_csrf` cookie.
+ */
+export function verifyCsrf(
+  cookieValue: string | undefined | null,
+  headerValue: string | undefined | null,
+): boolean {
+  return Boolean(cookieValue) && cookieValue === headerValue;
 }

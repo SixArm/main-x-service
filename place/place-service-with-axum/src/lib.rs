@@ -65,11 +65,15 @@ pub mod error;
 /// HL7 FHIR R5 interop: the `Location` resource conversions, wire
 /// types, and search-parameter parsing for the mounted `/fhir` endpoints.
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// `GeoJSON` (RFC 7946) rendering of a place, for `GET /api/places/{id}/geojson`.
 pub mod geojson;
 pub mod matching;
 pub mod metrics;
 pub mod models;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 pub mod privacy;
 /// Durable event bus **Phase 3** — the transactional-outbox relay worker:
 /// a background loop that drains unpublished `event_outbox` rows to an
@@ -78,7 +82,11 @@ pub mod privacy;
 /// and `PLACE_EVENT_RELAY` are both set (see `agents/share/event-bus.md`).
 pub mod relay;
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 pub mod streaming;
+/// Command-line tasks.
+pub mod tasks;
 pub mod validation;
 
 /// Re-export the crate's error type and its `Result` alias at the crate

@@ -99,7 +99,7 @@
         </p>
     {/if}
     <div class="calendar-wrap" data-testid="expiry-calendar">
-        <Willow>
+        <Willow fonts={false}>
             <Calendar {events} view="month" readonly {init} />
         </Willow>
     </div>

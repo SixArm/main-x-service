@@ -18,7 +18,7 @@
 --   * JSONB is retained ONLY for opaque snapshots (audit old/new values,
 --     merge transferred_data, review-queue score_breakdown).
 --
--- Target: PostgreSQL 15+.
+-- Target and tested: PostgreSQL 18.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE care_pathway_search_changes\n         SET change_xid = pg_current_xact_id()::text::bigint\n         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "bcb4be471f40cd986ae14fa1fef5de2b768a240e9435944cddcc03d91c0aa511"
+}

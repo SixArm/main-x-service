@@ -52,15 +52,30 @@ async fn post(app: &axum::Router, uri: &str, place: &Place) -> (StatusCode, Valu
     (status, parsed)
 }
 
+/// A check-digit-valid GLN no other test uses: a shared one now makes
+/// records duplicates whatever their names (AUD-M16).
+fn unique_gln() -> String {
+    let body = format!("50{:010}", uuid::Uuid::new_v4().as_u128() % 10_u128.pow(10));
+    let sum: u32 = body
+        .chars()
+        .zip([1, 3].into_iter().cycle())
+        .map(|(digit, weight)| digit.to_digit(10).expect("digit") * weight)
+        .sum();
+    format!("{body}{}", (10 - sum % 10) % 10)
+}
+
+/// The names here are ones no other suite creates: the database is shared and
+/// an equal name is a duplicate.
+///
 /// A place with a telephone number and a globally-unique, check-digit-valid
 /// GLN identifier, which deterministically short-circuits the matcher to
 /// 1.0 (see `src/validation/mod.rs::gln_is_valid`'s doctest for the same
 /// real GS1 example), so a probe sharing the GLN is a reliable duplicate
 /// hit regardless of name-index blocking specifics.
-fn phoned_place(name: &str) -> Place {
+fn phoned_place(name: &str, gln: &str) -> Place {
     let mut place = Place::new(name);
     place.telephone = Some("+1-555-867-5309".into());
-    place.identifiers = vec![PlaceIdentifier::gln("0614141999996")];
+    place.identifiers = vec![PlaceIdentifier::gln(gln)];
     place
 }
 
@@ -68,15 +83,25 @@ fn phoned_place(name: &str) -> Place {
 #[ignore = "requires PostgreSQL; run with DB_URL=… cargo test --test masking_check_duplicates -- --ignored"]
 async fn check_duplicates_masks_candidates_when_requested() {
     let app = test_router().await;
+    let gln = unique_gln();
 
-    let (status, _) = post(&app, "/api/places", &phoned_place("Central Park")).await;
-    assert_eq!(status, StatusCode::CREATED, "seed place should create");
+    let (status, body) = post(
+        &app,
+        "/api/places",
+        &phoned_place("Quillfeather Gardens", &gln),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "seed place should create: {body}"
+    );
 
     // Default (no ?mask_sensitive): unmasked, matching search's own default.
     let (status, body) = post(
         &app,
         "/api/places/check-duplicates",
-        &phoned_place("Central Park (duplicate probe)"),
+        &phoned_place("Quillfeather Gardens (duplicate probe)", &gln),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -95,7 +120,7 @@ async fn check_duplicates_masks_candidates_when_requested() {
     let (status, body) = post(
         &app,
         "/api/places/check-duplicates?mask_sensitive=true",
-        &phoned_place("Central Park (masked probe)"),
+        &phoned_place("Quillfeather Gardens (masked probe)", &gln),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -117,8 +142,14 @@ async fn check_duplicates_masks_candidates_when_requested() {
 #[ignore = "requires PostgreSQL; run with DB_URL=… cargo test --test masking_check_duplicates -- --ignored"]
 async fn create_409_masks_the_duplicate_candidate_when_requested() {
     let app = test_router().await;
+    let gln = unique_gln();
 
-    let (status, _) = post(&app, "/api/places", &phoned_place("Emma's Diner")).await;
+    let (status, _) = post(
+        &app,
+        "/api/places",
+        &phoned_place("Brindlewick Diner", &gln),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "seed place should create");
 
     // The 409 duplicate body respects the same query flag as create's own
@@ -127,7 +158,7 @@ async fn create_409_masks_the_duplicate_candidate_when_requested() {
     let (status, body) = post(
         &app,
         "/api/places?mask_sensitive=true",
-        &phoned_place("Emma's Diner (duplicate probe)"),
+        &phoned_place("Brindlewick Diner (duplicate probe)", &gln),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

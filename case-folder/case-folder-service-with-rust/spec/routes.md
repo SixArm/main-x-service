@@ -43,6 +43,7 @@ Main Worker Service. The tracker just proxies its search endpoint.
 | Method | Route                       | Controller         | Body | Success                       | Failure                                                |
 | ------ | --------------------------- | ------------------ | ---- | ----------------------------- | ------------------------------------------------------ |
 | GET    | `/healthz`                  | `healthz::index`   | —    | `200 {"status":"ok"}`         | —                                                      |
+| GET    | `/metrics.prom`             | `metrics::metrics_prom` | — | `200` Prometheus text: `case_folder_http_requests_total{status}` | —                                  |
 | GET    | `/api/stats`                | `stats::index`     | —    | `200 Stats`                   | upstream warnings logged, zeros returned               |
 | GET    | `/api/folders`              | `folders::index`   | —    | `200 List<Folder>`            | `503` if Thing service is down                         |
 | POST   | `/api/folders`              | `folders::create`  | JSON | `201` + `Location` + `Folder` | `422` validation, `503` upstream                       |

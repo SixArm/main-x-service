@@ -8,6 +8,174 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Changed (breaking) — a remote Fluvio broker needs TLS (BUS-4)
+
+- Fluvio connections can now use mutual TLS: `WORKER_FLUVIO_TLS_DOMAIN`,
+  `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE`. A broker that is not
+  on loopback and has none is refused, and the relay does not start,
+  unless `WORKER_FLUVIO_ALLOW_INSECURE=true`. Before this, events always
+  crossed the network in clear.
+
+### Changed — a proven pair is flagged whatever its score (AUD-M18)
+
+- A candidate whose evidence is `proven`, such as one sharing a unique
+  identifier, now appears in `check-duplicates`, refuses a create with
+  `409` and is queued `pending` by `deduplicate`, even when its score is
+  low. It is never merged on that account.
+
+### Changed — column encryption uses `aws-lc-rs`
+
+- AES-256-GCM moved from `ring` to `aws-lc-rs`. The envelope is unchanged:
+  a test opens one written by the earlier implementation.
+
+### Changed — an erased record verifies (AUD-C14)
+
+- Erasure stamps digests and the MAC over the tombstone instead of nulling
+  them, and marks the row in the new `erased_at` column (two migrations).
+  Records erased earlier are marked but stay `unhashed` until erased
+  again.
+
+### Fixed — record metrics never moved (AUD-M28)
+
+- The `worker` created, updated, deleted and matched counters, the match-score
+  histogram and the search-duration histogram were exported and never
+  updated.
+
+### Fixed — requests were not counted (AUD-M27)
+
+- `http_requests_total` was declared and never incremented. So was `http_request_duration_seconds`. Both now update on every answer.
+
+### Fixed — a write during an index rebuild failed as busy (AUD-M13)
+
+- A rebuild holds the directory's write lock until it is committed or
+  dropped, so another engine in the process waits for it.
+
+### Fixed — background index writes block the runtime (AUD-M26)
+
+- The retention sweep writes the search index on the blocking
+  pool. `retention::sweep` takes `&Arc<SearchEngine>`.
+
+### Added — batch deduplicate reaches the whole registry (AUD-M22)
+
+- `deduplicate` takes `limit` and `after` and answers `next_after`, so
+  successive calls take every active record as a probe; probes are also
+  compared with their blocked candidates.
+
+### Fixed — request-path index writes run off the runtime (AUD-M21)
+
+- A handler's search index write waited for the writer lock and committed on
+  a runtime thread. It now runs on the blocking pool, and the response still
+  waits for it.
+
+### Fixed — a merge moves cross-service links to the survivor (AUD-M24)
+
+- The merged worker's links stayed on the retired record, so the survivor
+  did not list them and erasing it did not withdraw them. They now move in
+  the merge transaction. Where the survivor already holds the same link, the
+  other is withdrawn. Links stranded by earlier merges are not repaired.
+
+### Added — `deduplicate` says what it covered (AUD-M19)
+
+- The response has `all_records_scanned` and `all_pairs_compared`. A scan
+  reads only part of a large registry, and nothing said so before. The
+  coverage itself is unchanged.
+
+### Fixed — search catch-up blocked the async runtime
+
+- Catch-up wrote the index on an async worker thread. A slow write could hold
+  up other tasks, the one returning a database connection included, until
+  requests timed out waiting for one. The write now runs off the runtime.
+- Two search engines on one index directory in one process now share a write
+  lock, instead of the second failing with `LockBusy`.
+
+### Added — search catch-up (AUD-G9)
+
+- Each replica now catches its search index up with writes made elsewhere or
+  missed here, as person-service does. New migration, four
+  `worker_search_*` metrics, `SEARCH_SYNC_INTERVAL_MS` and
+  `SEARCH_SYNC_BATCH_SIZE`. The first start after upgrading reads every
+  worker once.
+
+### Fixed — stale names in search (AUD-G9)
+
+- An update or merge added a second search document and kept the old one, so
+  a worker was still found by a replaced name. Indexing now replaces the
+  document. Run `task search_reindex` once to clear old copies.
+
+### Fixed — default event topic (AUD-G13)
+
+- The default topic is now `mxi-worker-events`; Fluvio refuses the dots used
+  before, so the real-broker relay could not publish with the default.
+
+### Fixed — duplicates missed by name-only candidate selection
+
+- A worker sharing a tax ID, identifier or passport with a new record under a
+  different family name was never compared. They are now, so a worker who
+  changed family name is flagged and creating the new record can answer `409`
+  (AUD-M17). Whether the pair is flagged is still the matcher's score.
+- Migration `2026120500000003` indexes those values.
+
+### Fixed — duplicates missed among namesakes
+
+- When more workers matched a family name and birth year than the name search
+  returns, a duplicate could be left out and not flagged.
+  Namesakes sharing the birth date or first given name are now compared too,
+  up to 1,000 (AUD-M15). A match response still holds at most 100. New index migration `2026120500000001`.
+
+### Added — `task search_reindex`
+
+- `worker-service task search_reindex` rebuilds the search index from the
+  database in one commit. Stop the service first (AUD-M11).
+
+### Fixed — concurrent writes left records out of the search index
+
+- A write arriving while another was indexing failed with `LockBusy`: the
+  record was saved but not indexed, so search and duplicate detection could
+  not see it. Index writes now take turns (AUD-M10).
+- To recover records already missed, run `task search_reindex` (below).
+
+### Added — outbox metrics
+
+- `/metrics.prom` now reports the event outbox backlog, the age of the next
+  row to send, whether that read worked, and failed sends
+  (`worker_outbox_*`, AUD-M6).
+
+### Fixed — soft-deleted records were never verified
+
+- `/api/records/verify` skipped every soft-deleted record, so an edit to one,
+  or a deletion made directly in the database, went unreported. `integrity_resign` skipped them too, leaving their MACs on a retiring key; it now re-signs them, and stops on a row it cannot read.
+- A deleted record whose digests were never restamped on deletion will now be
+  reported as mismatched.
+
+### Fixed — SIEM export counted rejected records as delivered
+
+- A collector's OTLP partial success was ignored. The batch's `seq` range
+  and rejected count are now kept in `siem_export_rejections` (run the
+  migration), counted by `worker_siem_rejected_records_total` and logged as an
+  error. They are not replayed; OTLP does not say which records they were.
+- Redirects are no longer followed: a redirected export became a `GET` whose
+  `200` read as delivery.
+- A `2xx` with a body that is not an OTLP response now retains the cursor.
+
+### Fixed — assessment writes against one another, and key rotation
+
+- Key rotation rewrote each assessment from an earlier read, so it could undo
+  an edit or a withdrawal. It now locks and re-reads each row. REST update and
+  delete had the same race and now lock too; an edit that overlaps a
+  withdrawal answers `404`.
+- `assessment_reencrypt` examined only the newest 10,000 rows, so a key could
+  look unused while rows still needed it. It now examines every row, reports
+  `remaining` by key id and exits non-zero while any remain.
+- **Breaking:** `limit:` is refused; use `batch:` for the batch size. A
+  dry run that finds rows to move now exits non-zero.
+
 ### Fixed — erasure and retention against concurrent writes
 
 - A retention sweep could erase a record that had been reactivated or

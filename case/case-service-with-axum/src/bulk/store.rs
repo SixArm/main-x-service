@@ -4,11 +4,11 @@
 //! Bulk operations move opaque byte artifacts — the uploaded input file,
 //! the export output, and the per-row error report — that are referenced
 //! from `bulk_jobs.{input,result,error_report}_url`. Storage is behind
-//! the [`ArtifactStore`] trait so the concrete backend is config-driven.
+//! the [`ArtifactStore`](crate::bulk::store::ArtifactStore) trait so the concrete backend is config-driven.
 //!
 //! ## Scope decision (BLK-5)
 //!
-//! Only [`LocalFsArtifactStore`] is implemented in this rollout — no S3
+//! Only [`LocalFsArtifactStore`](crate::bulk::store::LocalFsArtifactStore) is implemented in this rollout — no S3
 //! object-store backend, matching the task's bound (S3 was a
 //! person-specific extra, BLK-4, built after CSV/review-routing). The
 //! trait itself is nonetheless written **async**, following
@@ -18,8 +18,8 @@
 //! artifact write. Writing it async now means a future S3 rollout
 //! ("BLK-6"-shaped) is an **additive** `impl ArtifactStore for
 //! S3ArtifactStore`, not a breaking signature change to every call site
-//! in [`super::pipeline`] and [`super::worker`] that already await it.
-//! [`from_backend`] treats `s3` as a real, named-but-unimplemented
+//! in `super::pipeline` and `super::worker` that already await it.
+//! [`from_backend`](crate::bulk::store::from_backend) treats `s3` as a real, named-but-unimplemented
 //! request (a clear error) rather than silently falling back to local
 //! storage — the same "asking for a backend you can't have is an error,
 //! not a silent substitution" posture care-pathway's own `s3`-without-the-feature

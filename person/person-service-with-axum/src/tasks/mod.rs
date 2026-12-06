@@ -8,5 +8,7 @@ pub mod integrity_key;
 pub mod integrity_resign;
 /// Report or apply configured record & audit retention rules (`NW-13`).
 pub mod retention_sweep;
+/// Rebuild the search index from the database.
+pub mod search;
 /// `seed_examples` — load `examples/data/persons.jsonl` for the tutorials.
 pub mod seed_examples;

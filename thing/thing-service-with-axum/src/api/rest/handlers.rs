@@ -90,7 +90,7 @@ pub async fn metrics_prom() -> impl IntoResponse {
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::METRICS.render(),
+        crate::metrics::METRICS.render() + &crate::outbox_metrics::scrape().await,
     )
 }
 
@@ -156,7 +156,14 @@ pub async fn create_thing(
             // update, event publish, or audit write must not fail the create
             // (the record is already durably persisted), so errors are dropped
             // with `let _ =`.
-            let _ = state.search_engine.index_thing(&stored);
+            if let Err(error) =
+                crate::search::index_off_runtime(&state.search_engine, &stored).await
+            {
+                crate::metrics::METRICS
+                    .thing_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index index_thing failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(ThingEvent::new(
@@ -213,8 +220,22 @@ pub async fn update_thing(
     let old = state.thing_repository.get_by_id(&id).await.ok().flatten();
     match state.thing_repository.update(&thing).await {
         Ok(stored) => {
-            let _ = state.search_engine.delete_thing(&id.to_string());
-            let _ = state.search_engine.index_thing(&stored);
+            if let Err(error) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .thing_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index delete_thing failed");
+            }
+            if let Err(error) =
+                crate::search::index_off_runtime(&state.search_engine, &stored).await
+            {
+                crate::metrics::METRICS
+                    .thing_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index index_thing failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(ThingEvent::new(
@@ -248,7 +269,14 @@ pub async fn delete_thing(
     let old = state.thing_repository.get_by_id(&id).await.ok().flatten();
     match state.thing_repository.soft_delete(&id).await {
         Ok(()) => {
-            let _ = state.search_engine.delete_thing(&id.to_string());
+            if let Err(error) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .thing_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index delete_thing failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(ThingEvent::new(
@@ -301,6 +329,10 @@ pub async fn search_things(
     State(state): State<AppState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
+    // Observed when it drops, on every way out.
+    let _timer = crate::metrics::METRICS
+        .thing_search_duration_seconds
+        .start_timer();
     // Clamp the caller-supplied limit (default 10) to a hard ceiling of 100
     // so a single request can never ask the index for an unbounded page.
     let limit = q.limit.unwrap_or(10).min(100);
@@ -408,8 +440,8 @@ pub struct ListResponse {
 /// Returns `200` with a [`ListResponse`], newest first, and a
 /// `Link: rel="next"` header carrying a signed cursor while more rows
 /// follow (from [`axa::cursor_pagination`]). Omitting `limit` returns the
-/// first [`LIST_DEFAULT_LIMIT`] rows. A `limit` that is zero, not a
-/// number, or above [`LIST_MAX_LIMIT`], or a cursor this service did not
+/// first `LIST_DEFAULT_LIMIT` rows. A `limit` that is zero, not a
+/// number, or above `LIST_MAX_LIMIT`, or a cursor this service did not
 /// sign for this query, is a `422` coded `invalid_page`.
 #[utoipa::path(get, path = "/api/things", tag = "things",
     params(ListQuery),
@@ -510,6 +542,58 @@ pub enum MatchStrengthSchema {
     NonMatch,
 }
 
+/// Name-search hits scored per probe, and the most candidates returned.
+const NAME_BLOCK: usize = 50;
+
+/// Most records sharing the probe's exact name that are also scored.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against a probe: those chosen by its name, and every
+/// record sharing a globally unique identifier with it.
+async fn candidate_ids(state: &AppState, thing: &Thing) -> Vec<Uuid> {
+    let mut ids = name_candidate_ids(state, &thing.name).await;
+    // A shared globally unique identifier is decisive whatever the name.
+    match crate::db::ids_with_identifier(&state.db, &thing.identifiers, SAME_NAME_MAX).await {
+        Ok(shared) => {
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(shared.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "identifier lookup failed"),
+    }
+    ids
+}
+
+/// The candidates chosen by name: the name-search hits and, when that block
+/// is full and so may have left some out, every record with exactly that name.
+async fn name_candidate_ids(state: &AppState, name: &str) -> Vec<Uuid> {
+    let hits = state
+        .search_engine
+        .search_by_name(name, NAME_BLOCK)
+        .unwrap_or_default();
+    let full = hits.len() >= NAME_BLOCK;
+    let mut ids: Vec<Uuid> = hits
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    if !full {
+        return ids;
+    }
+    match crate::db::ids_with_name(&state.db, name, SAME_NAME_MAX).await {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more records share this name than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(same.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "same-name lookup failed"),
+    }
+    ids
+}
+
 /// Score a request thing against existing records, sorted descending.
 ///
 /// `mask_sensitive`: when `true`, each candidate's `thing` is redacted
@@ -528,18 +612,12 @@ async fn find_candidates(
     // Blocking step: use the name index to fetch up to 50 likely candidates
     // rather than scoring the whole table. This bounds the O(candidates) scoring
     // loop below.
-    let ids = state
-        .search_engine
-        .search_by_name(&thing.name, 50)
-        .unwrap_or_default();
+    let ids = candidate_ids(state, thing).await;
     // Value frequencies for the evidence (match-evidence.md §7): the
     // cached table, rebuilt lazily when older than ten minutes.
     let frequencies = state.frequencies.current(&state.thing_repository).await;
     let mut out = Vec::new();
-    for id in ids {
-        let Ok(uuid) = Uuid::parse_str(&id) else {
-            continue;
-        };
+    for uuid in ids {
         // Never score a record against itself (matters on update/dedup paths).
         if uuid == thing.id {
             continue;
@@ -566,6 +644,7 @@ async fn find_candidates(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    out.truncate(NAME_BLOCK);
     out
 }
 
@@ -583,6 +662,7 @@ pub async fn match_thing(
     Json(thing): Json<Thing>,
 ) -> impl IntoResponse {
     let candidates = find_candidates(&state, &thing, false).await;
+    crate::metrics::METRICS.record_match(candidates.iter().map(|c| c.score));
     ok(StatusCode::OK, candidates)
 }
 
@@ -709,7 +789,21 @@ pub async fn merge_things(
             return fail(&e);
         }
     };
-    let _ = state.search_engine.delete_thing(&dup.id.to_string());
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &dup.id.to_string()).await
+    {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_thing failed");
+    }
+    // The survivor gained the duplicate's names and identifiers.
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &main).await {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index of merge survivor failed");
+    }
 
     let record = MergeRecord {
         id: Uuid::new_v4(),
@@ -760,6 +854,9 @@ pub struct BatchDeduplicationRequest {
     /// whatever its score (match-evidence.md §4).
     #[serde(default)]
     pub auto_merge_threshold: Option<f64>,
+    /// Continue after this record: the previous response's `next_after`.
+    #[serde(default)]
+    pub after: Option<Uuid>,
 }
 
 /// Default [`BatchDeduplicationRequest::auto_merge_threshold`], the
@@ -804,12 +901,12 @@ pub struct ReviewQueueItem {
     pub thing_id_b: Uuid,
     /// Overall match score for the pair, in `[0.0, 1.0]`.
     pub match_score: f64,
-    /// Confidence band label (lowercased [`MatchConfidence`] variant).
+    /// Confidence band label (lowercased `MatchConfidence` variant).
     pub match_quality: String,
     /// How the pair was detected (always `batch_deduplication` here).
     pub detection_method: String,
     /// Per-component score breakdown explaining [`match_score`](Self::match_score)
-    /// (spec §13 T-12) — the matcher's own [`MatchBreakdown`](crate::matching::scoring::MatchBreakdown),
+    /// (spec §13 T-12) — the matcher's own `MatchBreakdown`,
     /// serialized verbatim. `None` only for a row scanned before this field
     /// existed.
     pub score_breakdown: Option<serde_json::Value>,
@@ -833,6 +930,15 @@ pub struct ReviewQueueItem {
 pub struct BatchDeduplicationResponse {
     /// Number of things scanned.
     pub things_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    pub all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    pub all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<Uuid>,
     /// Number of duplicate pairs found.
     pub duplicates_found: usize,
     /// Number of pairs marked `automerged`: score at or above the
@@ -845,7 +951,25 @@ pub struct BatchDeduplicationResponse {
     pub review_items: Vec<ReviewQueueItem>,
 }
 
+/// The stored form of one scanned pair.
+fn new_review_item(r: &ReviewQueueItem) -> crate::db::review_queue::NewReviewItem {
+    crate::db::review_queue::NewReviewItem {
+        record_id_a: r.thing_id_a,
+        record_id_b: r.thing_id_b,
+        match_score: r.match_score,
+        match_quality: r.match_quality.clone(),
+        detection_method: r.detection_method.clone(),
+        score_breakdown: r.score_breakdown.clone(),
+        evidence: r
+            .evidence
+            .as_ref()
+            .and_then(|e| serde_json::to_value(e).ok()),
+        status: review_status_token(&r.status).to_string(),
+    }
+}
+
 /// Batch deduplication scan over all active things.
+#[allow(clippy::too_many_lines)] // linear scan, persist, report
 #[utoipa::path(post, path = "/api/things/deduplicate", tag = "matching",
     request_body = BatchDeduplicationRequest,
     responses((status = 200, body = BatchDeduplicationResponse)))]
@@ -872,47 +996,105 @@ pub async fn deduplicate(
             .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let threshold = req.threshold.unwrap_or_else(|| state.matcher.threshold());
-    let things = match state.thing_repository.list(limit, 0).await {
+    if limit == 0 {
+        return ApiProblem::new("validation", "max_candidates must be at least 1")
+            .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(after) = req.after {
+        match state.thing_repository.row_exists(&after).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return ApiProblem::new("validation", "after names no thing")
+                    .respond(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            Err(e) => return fail(&e),
+        }
+    }
+    // One more than the scan takes, to tell whether any are left.
+    let mut things = match state
+        .thing_repository
+        .list_before(req.after, limit + 1)
+        .await
+    {
         Ok(rows) => rows,
         Err(e) => return fail(&e),
     };
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let more = things.len() > take;
+    things.truncate(take);
+    let next_after = if more {
+        things.last().map(|record| record.id)
+    } else {
+        None
+    };
+    let all_records_scanned = req.after.is_none() && !more;
+    let scanned = things.len();
+    // With records outside this page, find each probe's likely duplicates
+    // among them, as `check-duplicates` does.
+    let mut outside: Vec<(usize, usize)> = Vec::new();
+    if !all_records_scanned {
+        let page: std::collections::HashSet<Uuid> = things.iter().map(|r| r.id).collect();
+        // Where each record outside the page was loaded to.
+        let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
+        for i in 0..scanned {
+            for id in candidate_ids(&state, &things[i]).await {
+                if page.contains(&id) {
+                    continue;
+                }
+                let j = if let Some(j) = at.get(&id) {
+                    *j
+                } else {
+                    let record = match state.thing_repository.get_by_id(&id).await {
+                        Ok(Some(record)) => record,
+                        // Deleted, or the index lags the table.
+                        Ok(None) => continue,
+                        Err(e) => return fail(&e),
+                    };
+                    at.insert(id, things.len());
+                    things.push(record);
+                    things.len() - 1
+                };
+                outside.push((i, j));
+            }
+            tokio::task::yield_now().await;
+        }
+    }
     // Value frequencies from the records this scan loaded
     // (match-evidence.md §7); below the minimum population, none.
     let frequencies = frequencies_from(&things);
     let mut review_items = Vec::new();
-    // Upper-triangular pair iteration: j starts at i+1 so each pair is
-    // scored once and no record is compared with itself. Every pair at
-    // or above the threshold becomes a review item (the person/worker
-    // report shape): `automerged` only when the score clears the
-    // auto-merge threshold AND the evidence is `proven`, else `pending`.
-    for i in 0..things.len() {
-        for j in (i + 1)..things.len() {
-            let result = state
-                .matcher
-                .score_with_frequencies(&things[i], &things[j], &frequencies);
-            if result.score >= threshold {
-                // The auto-merge gate (match-evidence.md §4).
-                let status =
-                    if permits_auto_merge(result.score, auto_merge_threshold, &result.evidence) {
-                        ReviewStatus::AutoMerged
-                    } else {
-                        ReviewStatus::Pending
-                    };
-                review_items.push(ReviewQueueItem {
-                    id: Uuid::new_v4(),
-                    thing_id_a: things[i].id,
-                    thing_id_b: things[j].id,
-                    match_score: result.score,
-                    match_quality: confidence_label(&result.confidence).to_string(),
-                    detection_method: "batch_deduplication".to_string(),
-                    score_breakdown: serde_json::to_value(&result.breakdown).ok(),
-                    evidence: Some(result.evidence),
-                    status,
-                    reviewed_by: None,
-                    created_at: chrono::Utc::now(),
-                    reviewed_at: None,
-                });
-            }
+    // Upper-triangular over the page, so each pair is scored once and no
+    // record is compared with itself; then the pairs reaching out. Every
+    // pair at or above the threshold becomes a review item: `automerged`
+    // only when the score clears the auto-merge threshold AND the evidence
+    // is `proven`, else `pending`.
+    let within = (0..scanned).flat_map(|i| (i + 1..scanned).map(move |j| (i, j)));
+    for (i, j) in within.chain(outside) {
+        let result = state
+            .matcher
+            .score_with_frequencies(&things[i], &things[j], &frequencies);
+        if result.score >= threshold {
+            // The auto-merge gate (match-evidence.md §4).
+            let status = if permits_auto_merge(result.score, auto_merge_threshold, &result.evidence)
+            {
+                ReviewStatus::AutoMerged
+            } else {
+                ReviewStatus::Pending
+            };
+            review_items.push(ReviewQueueItem {
+                id: Uuid::new_v4(),
+                thing_id_a: things[i].id,
+                thing_id_b: things[j].id,
+                match_score: result.score,
+                match_quality: confidence_label(&result.confidence).to_string(),
+                detection_method: "batch_deduplication".to_string(),
+                score_breakdown: serde_json::to_value(&result.breakdown).ok(),
+                evidence: Some(result.evidence),
+                status,
+                reviewed_by: None,
+                created_at: chrono::Utc::now(),
+                reviewed_at: None,
+            });
         }
     }
     // Persist the scan into the stored review queue: normalized-pair
@@ -920,22 +1102,7 @@ pub async fn deduplicate(
     // decision (`status` is never touched on conflict). The response
     // reports the STORED rows, so item ids are stable across scans and
     // prior decisions show through.
-    let new_items: Vec<crate::db::review_queue::NewReviewItem> = review_items
-        .iter()
-        .map(|r| crate::db::review_queue::NewReviewItem {
-            record_id_a: r.thing_id_a,
-            record_id_b: r.thing_id_b,
-            match_score: r.match_score,
-            match_quality: r.match_quality.clone(),
-            detection_method: r.detection_method.clone(),
-            score_breakdown: r.score_breakdown.clone(),
-            evidence: r
-                .evidence
-                .as_ref()
-                .and_then(|e| serde_json::to_value(e).ok()),
-            status: review_status_token(&r.status).to_string(),
-        })
-        .collect();
+    let new_items: Vec<_> = review_items.iter().map(new_review_item).collect();
     let rows = match crate::db::review_queue::upsert(&state.db, &new_items).await {
         Ok(rows) => rows,
         Err(e) => {
@@ -959,7 +1126,11 @@ pub async fn deduplicate(
     ok(
         StatusCode::OK,
         BatchDeduplicationResponse {
-            things_scanned: things.len(),
+            things_scanned: scanned,
+            all_records_scanned,
+            // Every pair is scored only when one page held every record.
+            all_pairs_compared: all_records_scanned,
+            next_after,
             duplicates_found,
             auto_merged,
             queued_for_review,
@@ -1270,7 +1441,7 @@ pub async fn verify_record_integrity(
     // which is the whole point, since an identifier edit lives there.
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        match state.thing_repository.get_by_id(&row.id).await {
+        match crate::db::read_for_verification(&state.db, row.id).await {
             Ok(Some(thing)) => records.push(crate::compliance::record_integrity::StoredRecord {
                 thing,
                 sha256: row.content_hash,
@@ -1278,9 +1449,8 @@ pub async fn verify_record_integrity(
                 mac: row.content_mac,
                 is_deleted: row.is_deleted,
             }),
-            // A row that vanished between the two queries, or is
-            // soft-deleted (the getter hides those), is skipped rather
-            // than reported: neither is a finding.
+            // A row that vanished between the two queries is skipped
+            // rather than reported: it is not a finding.
             Ok(None) => {}
             Err(e) => {
                 return ApiProblem::new(

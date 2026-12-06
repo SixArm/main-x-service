@@ -6,8 +6,8 @@
 //! merging, masking, audit queries), and returns bare JSON
 //! ([`ok`](crate::api::ok)) or an RFC 9457 problem
 //! ([`ApiProblem`](crate::api::ApiProblem)) with the appropriate HTTP status. The `#[utoipa::path(...)]` attributes feed the
-//! OpenAPI document assembled in [`super::ApiDoc`]; the route table that maps
-//! paths to these functions lives in [`super::workers_routes`].
+//! OpenAPI document assembled in `super::ApiDoc`; the route table that maps
+//! paths to these functions lives in `super::workers_routes`.
 //!
 //! Handlers are not shown with runnable doctests: they require a live
 //! [`AppState`] (database, search index, matcher) that cannot be constructed
@@ -20,7 +20,6 @@ use axa::extract::{Json, Path, Query};
 use axum::extract::OriginalUri;
 use axum::response::Response;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
-use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -83,7 +82,7 @@ pub async fn metrics_prom() -> impl IntoResponse {
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::METRICS.render(),
+        crate::metrics::METRICS.render() + &crate::outbox_metrics::scrape().await,
     )
 }
 
@@ -178,7 +177,10 @@ pub async fn create_worker(
             // Step 5 — index in the search engine. A failure here is logged but
             // NOT fatal: the record exists in the DB and can be re-indexed
             // later, so we still return 201 rather than rolling back.
-            if let Err(e) = state.search_engine.index_worker(&worker) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &worker).await {
+                crate::metrics::METRICS
+                    .worker_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to index worker in search engine: {}", e);
             }
 
@@ -482,7 +484,10 @@ pub async fn update_worker(
         Ok(worker) => {
             // Refresh the search index; index failure is logged, not fatal
             // (the DB is the source of truth), so we still return 200.
-            if let Err(e) = state.search_engine.index_worker(&worker) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &worker).await {
+                crate::metrics::METRICS
+                    .worker_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to update worker in search engine: {}", e);
             }
 
@@ -548,7 +553,12 @@ pub async fn delete_worker(
         Ok(()) => {
             // Drop the worker from the search index so it stops appearing in
             // results; index failure is logged, not fatal.
-            if let Err(e) = state.search_engine.delete_worker(&id.to_string()) {
+            if let Err(e) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .worker_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to delete worker from search engine: {}", e);
             }
 
@@ -622,6 +632,10 @@ pub async fn search_workers(
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
+    // Observed when it drops, on every way out.
+    let _timer = crate::metrics::METRICS
+        .worker_search_duration_seconds
+        .start_timer();
     let page = match page_of(&uri, limits(SEARCH_DEFAULT_LIMIT, MAX_LIMIT)) {
         Ok(page) => page,
         Err(refused) => return invalid_page(&refused),
@@ -892,28 +906,20 @@ pub async fn match_worker(
     caller: MaybeAuthUser,
     Json(payload): Json<MatchRequest>,
 ) -> impl IntoResponse {
-    // Blocking step: narrow the universe to candidates sharing family name +
-    // birth year so the matcher scores O(candidates) records, not every worker.
-    let family_name = &payload.worker.name.family;
-    let birth_year = payload.worker.birth_date.map(|d| d.year());
-
-    let candidate_ids = state
-        .search_engine
-        .search_by_name_and_year(family_name, birth_year, 100);
+    // Blocking step: narrow the universe to likely candidates so the matcher scores O(candidates) records, not every worker.
+    let candidate_ids = crate::matching::blocking::candidate_ids(
+        state.worker_repository.as_ref(),
+        &state.search_engine,
+        &payload.worker,
+        100,
+    )
+    .await;
 
     match candidate_ids {
         Ok(ids) => {
             // Fetch full worker records from database
             let mut candidates = Vec::new();
-            for worker_id_str in ids {
-                let worker_id = match Uuid::parse_str(&worker_id_str) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!("Failed to parse worker ID {}: {}", worker_id_str, e);
-                        continue;
-                    }
-                };
-
+            for worker_id in ids {
                 match state.worker_repository.get_by_id(&worker_id).await {
                     Ok(Some(worker)) => candidates.push(worker),
                     Ok(None) => {
@@ -947,6 +953,7 @@ pub async fn match_worker(
                 }
             };
 
+            crate::metrics::METRICS.record_match(match_results.iter().map(|m| m.score));
             // Keep only candidates at/above the requested threshold (default
             // 0.5), cap to `limit`, and label each with the matcher's
             // confidence band so the caller can triage.
@@ -954,7 +961,8 @@ pub async fn match_worker(
             let matches: Vec<MatchResponse> = match_results
                 .into_iter()
                 .filter(|m| m.score >= threshold)
-                .take(payload.limit)
+                // At most the match block, however many namesakes were scored.
+                .take(payload.limit.min(100))
                 .map(|m| candidate_view(MatchResponse::from_result(m, "probabilistic"), &masked))
                 .collect();
 
@@ -995,26 +1003,24 @@ pub(crate) async fn check_duplicates_internal(
     worker: &Worker,
     caller: &MaybeAuthUser,
 ) -> Vec<MatchResponse> {
-    let family_name = &worker.name.family;
-    let birth_year = worker.birth_date.map(|d| d.year());
-
-    let Ok(candidate_ids) =
-        state
-            .search_engine
-            .search_by_name_and_year(family_name, birth_year, 50)
+    let Ok(candidate_ids) = crate::matching::blocking::candidate_ids(
+        state.worker_repository.as_ref(),
+        &state.search_engine,
+        worker,
+        50,
+    )
+    .await
     else {
         return Vec::new();
     };
 
     let mut candidates = Vec::new();
-    for id_str in candidate_ids {
-        if let Ok(pid) = Uuid::parse_str(&id_str) {
-            if pid == worker.id {
-                continue; // Skip self
-            }
-            if let Ok(Some(p)) = state.worker_repository.get_by_id(&pid).await {
-                candidates.push(p);
-            }
+    for pid in candidate_ids {
+        if pid == worker.id {
+            continue; // Skip self
+        }
+        if let Ok(Some(found)) = state.worker_repository.get_by_id(&pid).await {
+            candidates.push(found);
         }
     }
 
@@ -1034,11 +1040,17 @@ pub(crate) async fn check_duplicates_internal(
         return Vec::new();
     };
 
-    // Surface only candidates at/above the 0.7 review threshold, best-first,
-    // capped at 10 — these are what `create_worker` returns in its 409 details.
-    match_results
+    // Surface candidates at/above the 0.7 review threshold, and any whose
+    // evidence is `proven` whatever its score, capped at 10 — these are what
+    // `create_worker` returns in its 409 details. Proven pairs come first so
+    // the cap cannot drop one; each group stays best-first.
+    let mut flagged: Vec<_> = match_results
         .into_iter()
-        .filter(|m| m.score >= 0.7)
+        .filter(|m| m.score >= 0.7 || m.evidence.is_proven())
+        .collect();
+    flagged.sort_by_key(|m| !m.evidence.is_proven());
+    flagged
+        .into_iter()
         .take(10)
         .map(|m| {
             candidate_view(
@@ -1280,10 +1292,18 @@ pub async fn merge_workers(
 
     // Post-merge search-index updates are best-effort: the merge is already
     // committed, so failures here are logged but do not fail the response.
-    if let Err(e) = state.search_engine.delete_worker(&duplicate.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+    {
+        crate::metrics::METRICS
+            .worker_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to remove duplicate from search index: {}", e);
     }
-    if let Err(e) = state.search_engine.index_worker(&merged) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &merged).await {
+        crate::metrics::METRICS
+            .worker_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to update search index for merged worker: {}", e);
     }
 
@@ -1312,10 +1332,13 @@ pub async fn merge_workers(
 
 // ─── Batch Deduplication ────────────────────────────────────────────────────
 
-/// Scans all active workers pairwise for duplicates.
+/// Most records one batch-deduplicate request takes as probes.
+const DEDUPLICATE_PAGE_MAX: usize = 1_000;
+
+/// Scans a page of active workers for duplicates.
 ///
-/// For each worker, blocks against the workers that follow it (so each pair is
-/// considered once), scores them, and for pairs at or above `threshold`
+/// Each probe in the page is scored against the workers that follow it and
+/// its blocked candidates; for pairs at or above `threshold`
 /// records a [`crate::models::ReviewQueueItem`] — `AutoMerged` only when the
 /// score clears `auto_merge_threshold` **and** the matcher's evidence is
 /// `proven`, otherwise `Pending` (`agents/share/match-evidence.md` §4). A
@@ -1340,27 +1363,116 @@ pub async fn batch_deduplicate(
     State(state): State<AppState>,
     Json(req): Json<crate::models::BatchDeduplicationRequest>,
 ) -> impl IntoResponse {
-    // Get all active workers
-    let workers = match state.worker_repository.list_active(1000, 0).await {
+    let limit = req.limit.unwrap_or(DEDUPLICATE_PAGE_MAX);
+    if limit == 0 || limit > DEDUPLICATE_PAGE_MAX {
+        return ApiProblem::new(
+            "validation",
+            format!("limit must be between 1 and {DEDUPLICATE_PAGE_MAX}"),
+        )
+        .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(after) = req.after {
+        match state.worker_repository.row_exists(&after).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return ApiProblem::new("validation", "after names no worker")
+                    .respond(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            Err(e) => {
+                return ApiProblem::new("database_error", format!("Failed to list workers: {e}"))
+                    .respond(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+    // One more than the scan takes, to tell whether any are left.
+    let take = u64::try_from(limit).unwrap_or(u64::MAX);
+    let mut workers = match state
+        .worker_repository
+        .list_active_after(req.after, take + 1)
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             return ApiProblem::new("database_error", format!("Failed to list workers: {e}"))
                 .respond(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-
+    let more = workers.len() > limit;
+    workers.truncate(limit);
+    let next_after = if more {
+        workers.last().map(|record| record.id)
+    } else {
+        None
+    };
+    let all_records_scanned = req.after.is_none() && !more;
     let workers_scanned = workers.len();
+    let all_pairs_compared =
+        all_records_scanned && req.max_candidates.saturating_add(1) >= workers_scanned;
     let frequencies = crate::matching::FrequencySource::from_workers(&workers);
+    // Unless every pair is scored anyway, also score each probe against its
+    // blocked candidates, wherever they are (as `check-duplicates` does).
+    let mut blocked: Vec<Vec<usize>> = vec![Vec::new(); workers_scanned];
+    if !all_pairs_compared {
+        // Where each record was loaded to.
+        let mut at: std::collections::HashMap<Uuid, usize> =
+            workers.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+        for (i, found) in blocked.iter_mut().enumerate() {
+            let ids = match crate::matching::blocking::candidate_ids(
+                state.worker_repository.as_ref(),
+                &state.search_engine,
+                &workers[i],
+                50,
+            )
+            .await
+            {
+                Ok(ids) => ids,
+                Err(e) => {
+                    return ApiProblem::new("unavailable", format!("Search unavailable: {e}"))
+                        .respond(StatusCode::SERVICE_UNAVAILABLE);
+                }
+            };
+            for id in ids {
+                let j = if let Some(j) = at.get(&id) {
+                    *j
+                } else {
+                    match state.worker_repository.get_by_id(&id).await {
+                        Ok(Some(record)) => {
+                            at.insert(id, workers.len());
+                            workers.push(record);
+                            workers.len() - 1
+                        }
+                        // Deleted, or the index lags the table.
+                        Ok(None) => continue,
+                        Err(e) => {
+                            return ApiProblem::new(
+                                "database_error",
+                                format!("Failed to read worker: {e}"),
+                            )
+                            .respond(StatusCode::INTERNAL_SERVER_ERROR);
+                        }
+                    }
+                };
+                if j != i {
+                    found.push(j);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    }
     let mut review_items = Vec::new();
     let mut seen_pairs: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::new();
 
-    for (i, worker) in workers.iter().enumerate() {
+    for (i, worker) in workers.iter().take(workers_scanned).enumerate() {
         // Compare each worker only with the ones that FOLLOW it, so every
         // unordered pair {a, b} is considered exactly once.
-        let candidates: Vec<_> = workers[i + 1..]
-            .iter()
-            .take(req.max_candidates)
-            .cloned()
+        // The window of records that follow it in the page, then the blocked
+        // candidates that window leaves out.
+        let window =
+            i + 1..workers_scanned.min(i.saturating_add(req.max_candidates).saturating_add(1));
+        let candidates: Vec<_> = window
+            .clone()
+            .chain(blocked[i].iter().copied().filter(|j| !window.contains(j)))
+            .map(|j| workers[j].clone())
             .collect();
 
         if candidates.is_empty() {
@@ -1378,7 +1490,9 @@ pub async fn batch_deduplicate(
         });
 
         for m in matches {
-            if m.score < req.threshold {
+            // A proven pair is queued whatever its score; it is never merged
+            // on that account marked for merging (see `status` below).
+            if m.score < req.threshold && !m.evidence.is_proven() {
                 continue;
             }
 
@@ -1402,11 +1516,17 @@ pub async fn batch_deduplicate(
             // `auto_merge_threshold` AND the evidence is `proven` (a shared
             // unique identifier, or enough bits). `consistent` and
             // `contradicted` pairs are queued Pending whatever their score.
-            let status = crate::models::ReviewStatus::for_scan(
-                m.score,
-                req.auto_merge_threshold,
-                &m.evidence,
-            );
+            // A pair here only because its evidence is proven is below
+            // `threshold`, and stays pending whatever `auto_merge_threshold` says.
+            let status = if m.score < req.threshold {
+                crate::models::ReviewStatus::Pending
+            } else {
+                crate::models::ReviewStatus::for_scan(
+                    m.score,
+                    req.auto_merge_threshold,
+                    &m.evidence,
+                )
+            };
 
             review_items.push(crate::models::ReviewQueueItem {
                 id: Uuid::new_v4(),
@@ -1469,6 +1589,9 @@ pub async fn batch_deduplicate(
 
     let response = crate::models::BatchDeduplicationResponse {
         workers_scanned,
+        all_records_scanned,
+        all_pairs_compared,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         queued_for_review: queued,
@@ -1938,7 +2061,10 @@ pub async fn erase_worker(
     // A failure here is logged rather than fatal: the durable data is
     // already gone and the transaction has committed, so refusing the
     // response would misreport a completed erasure as a failure.
-    if let Err(e) = state.search_engine.delete_worker(&id.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await {
+        crate::metrics::METRICS
+            .worker_search_index_failures_total
+            .inc();
         tracing::error!(%e, worker_id = %id, "erased the record but failed to drop it from the search index");
     }
 
@@ -2093,7 +2219,7 @@ pub async fn verify_record_integrity(
             row.content_mac,
             row.deleted_at.map(|d| d.timestamp_micros()),
         );
-        match state.worker_repository.get_by_id(&id).await {
+        match crate::db::repositories::read_for_verification(&state.db, id).await {
             Ok(Some(worker)) => {
                 records.push(crate::compliance::record_integrity::StoredRecord {
                     worker,

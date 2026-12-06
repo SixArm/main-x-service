@@ -14,8 +14,13 @@
 //! - `Error::Database` / `Error::Search` / `Error::Matching` / etc → 500
 
 use crate::api::{ApiProblem, ok};
+use axa::cursor_pagination::{CursorLimits, CursorPage};
 use axa::extract::{Json, Path, Query};
-use axum::{extract::State, http::StatusCode, response::IntoResponse};
+use axum::{
+    extract::{OriginalUri, State},
+    http::{StatusCode, header::LINK},
+    response::{IntoResponse, Response},
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -84,7 +89,7 @@ pub async fn not_implemented(State(_state): State<AppState>) -> impl IntoRespons
     tag = "metrics",
 )]
 pub async fn metrics_prom() -> impl IntoResponse {
-    let body = crate::metrics::Metrics::global().render();
+    let body = crate::metrics::Metrics::global().render() + &crate::outbox_metrics::scrape().await;
     (
         [(
             axum::http::header::CONTENT_TYPE,
@@ -96,16 +101,34 @@ pub async fn metrics_prom() -> impl IntoResponse {
 
 // ────────────────── Query / body types ──────────────────
 
-/// Pagination query string for plain list endpoints. Reserved for the
-/// `GET /api/courses` route (currently parked behind `not_implemented`).
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct ListQuery {
-    /// Page size; defaults to 20 via `default_limit`.
-    #[serde(default = "default_limit")]
-    pub limit: u64,
-    /// Rows to skip before the page; defaults to 0.
-    #[serde(default)]
-    pub offset: u64,
+/// Page sizes of `GET /api/courses/search`: a larger `limit` is refused, not
+/// clamped (`agents/share/restful.md`).
+const SEARCH_LIMITS: CursorLimits = CursorLimits {
+    default_limit: 20,
+    max_limit: 500,
+};
+
+/// Page sizes of `GET /api/courses/review-queue`.
+const REVIEW_QUEUE_LIMITS: CursorLimits = CursorLimits {
+    default_limit: 100,
+    max_limit: 500,
+};
+
+/// The page `uri` names, or the `422` that refuses it.
+// The error is the response to send, as `axum` handlers return it.
+#[allow(clippy::result_large_err)]
+fn page_of(uri: &axum::http::Uri, limits: CursorLimits) -> Result<CursorPage, Response> {
+    CursorPage::new(crate::cursor_key::key(), limits, uri).map_err(|refused| {
+        ApiProblem::new("invalid_page", refused.to_string()).respond(refused.status())
+    })
+}
+
+/// `response`, naming the next page in `Link` while rows follow.
+fn with_next(page: &CursorPage, more: bool, mut response: Response) -> Response {
+    if more && let Some(link) = page.next_link() {
+        response.headers_mut().insert(LINK, link);
+    }
+    response
 }
 
 /// Query string for `GET /api/courses/search`. An empty / absent `q`
@@ -114,12 +137,15 @@ pub struct ListQuery {
 pub struct SearchQuery {
     /// Free-text query; empty/absent → paged list of all courses.
     pub q: Option<String>,
-    /// Maximum hits to return; defaults to 20 via `default_limit`.
-    #[serde(default = "default_limit")]
-    pub limit: u64,
-    /// Rows to skip (only meaningful on the empty-query list path).
+    /// Page size (default 20, at most 500; anything else is a `422`). Read
+    /// from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: u64,
+    pub limit: Option<String>,
+    /// From the previous page's `Link: rel="next"`. Read from the URI by
+    /// [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
     /// When `true`, route through the Tantivy fuzzy matcher.
     #[serde(default)]
     pub fuzzy: bool,
@@ -133,7 +159,7 @@ pub struct SearchQuery {
 }
 
 /// Default page size (20) used by `#[serde(default = ...)]` on the
-/// `limit` fields of [`ListQuery`], [`SearchQuery`], and [`AuditQuery`].
+/// `limit` field of [`AuditQuery`].
 fn default_limit() -> u64 {
     20
 }
@@ -220,7 +246,10 @@ pub async fn create_course(
         Ok(c) => c,
         Err(e) => return error_response(&e),
     };
-    if let Err(e) = state.search_engine.index_course(&created) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &created).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("indexing course after create failed: {e}");
     }
     record_create(
@@ -295,10 +324,16 @@ pub async fn update_course(
         Err(crate::Error::NotFound) => return not_found_response("Course not found"),
         Err(e) => return error_response(&e),
     };
-    if let Err(e) = state.search_engine.delete_course(&id.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("removing prior course segment after update failed: {e}");
     }
-    if let Err(e) = state.search_engine.index_course(&updated) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("re-indexing course after update failed: {e}");
     }
     record_update(
@@ -331,7 +366,12 @@ pub async fn delete_course(
     let prior = state.course_repository.get_by_id(&id).await.ok().flatten();
     match state.course_repository.soft_delete(&id).await {
         Ok(()) => {
-            if let Err(e) = state.search_engine.delete_course(&id.to_string()) {
+            if let Err(e) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::Metrics::global()
+                    .course_search_index_failures_total
+                    .inc();
                 tracing::warn!("removing course segment after soft-delete failed: {e}");
             }
             record_delete(
@@ -350,47 +390,60 @@ pub async fn delete_course(
     }
 }
 
-/// FR-5 — search.
+/// FR-5 — search, paged by signed cursor.
 #[utoipa::path(
     get, path = "/api/courses/search",
     params(SearchQuery),
-    responses((status = 200, body = SearchResponse)),
+    responses(
+        (status = 200, body = SearchResponse),
+        (status = 422, description = "Invalid limit or cursor"),
+    ),
     tag = "search",
 )]
 pub async fn search_courses(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
+    let page = match page_of(&uri, SEARCH_LIMITS) {
+        Ok(page) => page,
+        Err(refused) => return refused,
+    };
+    // One row beyond the page says whether more follow.
+    let wanted = page.limit().saturating_add(1);
     // Empty query → page through `list`.
     let query = q.q.unwrap_or_default();
-    let ids: Vec<String> = if query.trim().is_empty() {
-        match state.course_repository.list(q.limit, q.offset).await {
+    if query.trim().is_empty() {
+        return match state.course_repository.list(wanted, page.offset()).await {
             Ok(rows) => {
-                return Json(SearchResponse {
-                    total: rows.len(),
-                    items: rows,
-                })
-                .into_response();
+                let (items, more) = page.split(rows);
+                let total = items.len();
+                with_next(
+                    &page,
+                    more,
+                    Json(SearchResponse { items, total }).into_response(),
+                )
             }
-            Err(e) => return error_response(&e),
-        }
-    } else if q.fuzzy {
-        match state
-            .search_engine
-            .fuzzy_search(&query, usize::try_from(q.limit).unwrap_or(usize::MAX))
-        {
-            Ok(v) => v,
-            Err(e) => return error_response(&e),
-        }
+            Err(e) => error_response(&e),
+        };
+    }
+
+    let offset = usize::try_from(page.offset()).unwrap_or(usize::MAX);
+    let wanted = usize::try_from(wanted).unwrap_or(usize::MAX);
+    let hits = offset.saturating_add(wanted);
+    let found = if q.fuzzy {
+        state.search_engine.fuzzy_search(&query, hits)
     } else {
-        match state
-            .search_engine
-            .search(&query, usize::try_from(q.limit).unwrap_or(usize::MAX))
-        {
-            Ok(v) => v,
-            Err(e) => return error_response(&e),
-        }
+        state.search_engine.search(&query, hits)
     };
+    let ids = match found {
+        Ok(ids) => ids,
+        Err(e) => return error_response(&e),
+    };
+    // Whether more follow is decided from the index hits, so a page shortened
+    // by a deleted row does not end the walk.
+    let window: Vec<_> = ids.into_iter().skip(offset).take(wanted).collect();
+    let (ids, more) = page.split(window);
 
     let mut items = Vec::with_capacity(ids.len());
     for sid in ids {
@@ -404,7 +457,11 @@ pub async fn search_courses(
         }
     }
     let total = items.len();
-    Json(SearchResponse { items, total }).into_response()
+    with_next(
+        &page,
+        more,
+        Json(SearchResponse { items, total }).into_response(),
+    )
 }
 
 // ────────────────── Instance sub-resource (FR-10..FR-13) ──────────────────
@@ -639,6 +696,67 @@ pub async fn check_duplicates(
 /// per-request matcher fan-out for create / match / check-duplicates.
 const BLOCK_CANDIDATE_LIMIT: usize = 50;
 
+/// Most namesakes scored beyond the name search.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against `probe`: the name-search hits and, when
+/// they fill the block and so may have left some out, every course with
+/// exactly its name (from its provider, when it names one).
+///
+/// A failed namesake lookup is logged and leaves the search hits.
+async fn candidate_ids(state: &AppState, probe: &Course) -> crate::Result<Vec<Uuid>> {
+    let mut ids = name_candidate_ids(state, probe).await?;
+    // A shared identifier is decisive whatever the title.
+    match state
+        .course_repository
+        .ids_sharing_identifier(probe, SAME_NAME_MAX)
+        .await
+    {
+        Ok(shared) => {
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(shared.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "identifier lookup failed"),
+    }
+    Ok(ids)
+}
+
+/// The candidates chosen by title and provider: the search hits and, when
+/// that block is full, every course with exactly that title.
+async fn name_candidate_ids(state: &AppState, probe: &Course) -> crate::Result<Vec<Uuid>> {
+    let hits = state.search_engine.search_by_name_and_provider(
+        &probe.name,
+        probe.provider_id,
+        BLOCK_CANDIDATE_LIMIT,
+    )?;
+    let full = hits.len() >= BLOCK_CANDIDATE_LIMIT;
+    let mut ids: Vec<Uuid> = hits
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    if !full {
+        return Ok(ids);
+    }
+    match state
+        .course_repository
+        .ids_with_name(&probe.name, probe.provider_id, SAME_NAME_MAX)
+        .await
+    {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more namesakes than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(same.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "namesake lookup failed"),
+    }
+    Ok(ids)
+}
+
 /// Run the search-engine blocker → repository hydrate → matcher score
 /// pipeline, returning only candidates above the matcher's threshold.
 async fn find_probable_duplicates(
@@ -648,17 +766,10 @@ async fn find_probable_duplicates(
     if probe.name.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let ids = state.search_engine.search_by_name_and_provider(
-        &probe.name,
-        probe.provider_id,
-        BLOCK_CANDIDATE_LIMIT,
-    )?;
+    let ids = candidate_ids(state, probe).await?;
 
     let mut candidates: Vec<Course> = Vec::with_capacity(ids.len());
-    for sid in ids {
-        let Ok(uuid) = Uuid::parse_str(&sid) else {
-            continue;
-        };
+    for uuid in ids {
         if Some(uuid) == Some(probe.id) && probe.id != Uuid::nil() {
             continue;
         }
@@ -678,6 +789,7 @@ async fn find_probable_duplicates(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    scored.truncate(BLOCK_CANDIDATE_LIMIT);
     Ok(scored)
 }
 
@@ -810,14 +922,27 @@ pub async fn merge_courses(
         Err(crate::Error::NotFound) => return not_found_response("main course not found"),
         Err(e) => return error_response(&e),
     };
-    if let Err(e) = state.search_engine.delete_course(&main.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &main.id.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("removing main course segment during merge failed: {e}");
     }
-    if let Err(e) = state.search_engine.index_course(&updated) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("re-indexing main course during merge failed: {e}");
     }
 
-    if let Err(e) = state.search_engine.delete_course(&duplicate.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("removing duplicate course segment during merge failed: {e}");
     }
 
@@ -974,17 +1099,10 @@ async fn score_all_blocked_candidates(
     state: &AppState,
     probe: &Course,
 ) -> crate::Result<Vec<ScoredCandidate>> {
-    let ids = state.search_engine.search_by_name_and_provider(
-        &probe.name,
-        probe.provider_id,
-        BLOCK_CANDIDATE_LIMIT,
-    )?;
+    let ids = candidate_ids(state, probe).await?;
 
     let mut candidates: Vec<Course> = Vec::with_capacity(ids.len());
-    for sid in ids {
-        let Ok(uuid) = Uuid::parse_str(&sid) else {
-            continue;
-        };
+    for uuid in ids {
         if Some(uuid) == Some(probe.id) && probe.id != Uuid::nil() {
             continue;
         }
@@ -1003,6 +1121,7 @@ async fn score_all_blocked_candidates(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    scored.truncate(BLOCK_CANDIDATE_LIMIT);
     Ok(scored)
 }
 
@@ -1045,6 +1164,44 @@ pub async fn deduplicate(
 /// memory per loop iteration while keeping round-trips low.
 const DEDUP_PAGE: u64 = 100;
 
+/// The records the batch scan scores against `probe`: its name-search
+/// hits (up to `max`) and every course sharing a deterministic identifier
+/// or its provider and course code, whatever the title (AUD-M22).
+async fn scan_candidate_ids(
+    state: &AppState,
+    probe: &Course,
+    max: usize,
+) -> crate::Result<Vec<Uuid>> {
+    let mut ids: Vec<Uuid> = state
+        .search_engine
+        .search_by_name_and_provider(&probe.name, probe.provider_id, max)?
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    let shared = state
+        .course_repository
+        .ids_sharing_identifier(probe, SAME_NAME_MAX)
+        .await?;
+    let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+    ids.extend(shared.into_iter().filter(|id| !seen.contains(id)));
+    Ok(ids)
+}
+
+/// A scan summary before any page is read.
+fn empty_scan() -> BatchDeduplicationResponse {
+    BatchDeduplicationResponse {
+        courses_scanned: 0,
+        all_records_scanned: true,
+        // Each course is compared with its blocked candidates only.
+        all_pairs_compared: false,
+        duplicates_found: 0,
+        auto_merged: 0,
+        queued_for_review: 0,
+        review_items: Vec::new(),
+        auto_merged_items: Vec::new(),
+    }
+}
+
 /// Drive the FR-9 batch scan: page through every active course, block +
 /// score candidates, auto-merge above the threshold, and queue the rest
 /// for review. A `seen_pairs` set keeps each unordered pair scored once,
@@ -1055,14 +1212,7 @@ async fn run_batch_dedup(
 ) -> crate::Result<BatchDeduplicationResponse> {
     use std::collections::HashSet;
 
-    let mut response = BatchDeduplicationResponse {
-        courses_scanned: 0,
-        duplicates_found: 0,
-        auto_merged: 0,
-        queued_for_review: 0,
-        review_items: Vec::new(),
-        auto_merged_items: Vec::new(),
-    };
+    let mut response = empty_scan();
     // Value frequencies (match-evidence.md §7), counted from the records
     // this scan pages through, in a first pass over the same pages.
     let frequencies =
@@ -1071,10 +1221,14 @@ async fn run_batch_dedup(
     let mut soft_deleted: HashSet<Uuid> = HashSet::new();
     let mut pending_items: Vec<NewReviewItem> = Vec::new();
     let mut merged_items: Vec<NewReviewItem> = Vec::new();
-    let mut offset: u64 = 0;
+    // By id, not offset: an automatic merge removes rows as the scan runs.
+    let mut after: Option<Uuid> = None;
 
     loop {
-        let page = state.course_repository.list(DEDUP_PAGE, offset).await?;
+        let page = state
+            .course_repository
+            .list_after(after, DEDUP_PAGE)
+            .await?;
         if page.is_empty() {
             break;
         }
@@ -1085,16 +1239,7 @@ async fn run_batch_dedup(
             if soft_deleted.contains(&probe.id) {
                 continue;
             }
-            let candidate_ids = state.search_engine.search_by_name_and_provider(
-                &probe.name,
-                probe.provider_id,
-                req.max_candidates as usize,
-            )?;
-
-            for sid in candidate_ids {
-                let Ok(cid) = Uuid::parse_str(&sid) else {
-                    continue;
-                };
+            for cid in scan_candidate_ids(state, probe, req.max_candidates as usize).await? {
                 if cid == probe.id || soft_deleted.contains(&cid) {
                     continue;
                 }
@@ -1138,7 +1283,7 @@ async fn run_batch_dedup(
             }
         }
 
-        offset += DEDUP_PAGE;
+        after = page.last().map(|course| course.id);
         if page_len < DEDUP_PAGE {
             break;
         }
@@ -1230,14 +1375,27 @@ async fn auto_merge(
 ) -> crate::Result<()> {
     let (merged, transferred) = fold_duplicate_into_main(main, duplicate);
     let updated = state.course_repository.update(&merged).await?;
-    if let Err(e) = state.search_engine.delete_course(&main.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &main.id.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("auto_merge: removing main segment failed: {e}");
     }
-    if let Err(e) = state.search_engine.index_course(&updated) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("auto_merge: reindex main failed: {e}");
     }
     state.course_repository.soft_delete(&duplicate.id).await?;
-    if let Err(e) = state.search_engine.delete_course(&duplicate.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("auto_merge: removing duplicate segment failed: {e}");
     }
 
@@ -1290,8 +1448,13 @@ pub struct ReviewQueueListQuery {
     /// Optional status filter (`Pending` / `Confirmed` / `Rejected` /
     /// `AutoMerged`).
     pub status: Option<ReviewStatus>,
-    /// Maximum items to return (default 100; the repository caps at 500).
-    pub limit: Option<u64>,
+    /// Page size (default 100, at most 500; anything else is a `422`). Read
+    /// from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
+    pub limit: Option<String>,
+    /// From the previous page's `Link: rel="next"`. Read from the URI by
+    /// [`CursorPage::new`].
+    pub cursor: Option<String>,
 }
 
 /// Response body for `GET /api/courses/review-queue`.
@@ -1310,21 +1473,35 @@ pub struct ReviewQueueListResponse {
 #[utoipa::path(
     get, path = "/api/courses/review-queue",
     params(ReviewQueueListQuery),
-    responses((status = 200, body = ReviewQueueListResponse)),
+    responses(
+        (status = 200, body = ReviewQueueListResponse),
+        (status = 422, description = "Invalid limit or cursor"),
+    ),
     tag = "matching",
 )]
 pub async fn get_review_queue(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(query): Query<ReviewQueueListQuery>,
 ) -> impl IntoResponse {
+    let page = match page_of(&uri, REVIEW_QUEUE_LIMITS) {
+        Ok(page) => page,
+        Err(refused) => return refused,
+    };
+    // One row beyond the page says whether more follow.
     match state
         .course_repository
-        .list_review_items(query.status, query.limit.unwrap_or(100))
+        .list_review_items(query.status, page.offset(), page.limit().saturating_add(1))
         .await
     {
-        Ok(items) => {
+        Ok(rows) => {
+            let (items, more) = page.split(rows);
             let total = items.len();
-            Json(ReviewQueueListResponse { items, total }).into_response()
+            with_next(
+                &page,
+                more,
+                Json(ReviewQueueListResponse { items, total }).into_response(),
+            )
         }
         Err(e) => error_response(&e),
     }
@@ -1736,7 +1913,7 @@ pub async fn verify_record_integrity(
     // which is the point, since an identifier edit lives there.
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        match state.course_repository.get_by_id(&row.id).await {
+        match crate::db::read_for_verification(&state.db, row.id).await {
             Ok(Some(course)) => {
                 records.push(crate::compliance::record_integrity::StoredRecord {
                     course,
@@ -1746,9 +1923,8 @@ pub async fn verify_record_integrity(
                     active: row.active,
                 });
             }
-            // A row that vanished between the two queries, or that the
-            // getter hides, is skipped rather than reported: neither is a
-            // finding.
+            // A row that vanished between the two queries is skipped
+            // rather than reported: it is not a finding.
             Ok(None) => {}
             Err(e) => {
                 return ApiProblem::new(

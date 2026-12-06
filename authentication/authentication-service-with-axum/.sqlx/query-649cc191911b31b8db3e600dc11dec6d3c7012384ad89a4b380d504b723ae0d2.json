@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM siem_export_rejections",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "649cc191911b31b8db3e600dc11dec6d3c7012384ad89a4b380d504b723ae0d2"
+}

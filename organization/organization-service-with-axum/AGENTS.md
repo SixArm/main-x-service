@@ -141,7 +141,7 @@ sink, behind this crate's own `fluvio` Cargo feature (off by default).
 `ORGANIZATION_FLUVIO_ENDPOINT` selects it over `LoggingSink`; set
 without the `fluvio` feature compiled in, the relay refuses to start
 (logged at `error`) rather than silently falling back —
-`compose.fluvio.yaml` + `Dockerfile.fluvio-cli` provision a local broker
+`compose.fluvio.yaml` + `ci/fluvio/` provision a local broker
 for opt-in manual runs (not part of any automated CI stage).
 
 Auth pivot done in this crate: the family moved from RS256 JWT + JWKS to

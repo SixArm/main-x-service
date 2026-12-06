@@ -119,9 +119,10 @@ impl WhiteboardQuery {
 }
 
 /// `GET /api/whiteboard/{ward_pid}` — the digital ward whiteboard.
-/// Record-level ABAC applies (ward-scoped policies); the `mask`
-/// obligation or `?masked=1` (monotonically) redacts patient names +
-/// alerts server-side while keeping bed states visible (corridor mode).
+/// Record-level ABAC applies (ward-scoped policies); a kiosk device
+/// identity, the `mask` obligation or `?masked=1` (monotonically) redacts
+/// patient names + alerts server-side while keeping bed states visible
+/// (corridor mode).
 #[debug_handler]
 #[allow(clippy::too_many_lines)] // one pass assembling the full bed-card set
 async fn whiteboard(
@@ -136,8 +137,11 @@ async fn whiteboard(
         auth::authorize_record(&caller, Action::Read, &auth::ward_resource_attrs(&ward))
             .map_err(record_rejection)?;
     // Monotonic corridor redaction: a caller may request masking via `?masked=1`
-    // (or `true`/`yes`/`on`), and can never override an ABAC `mask` obligation.
-    let masked = obligations.iter().any(|o| o == "mask") || query.is_masked();
+    // (or `true`/`yes`/`on`), and can never override an ABAC `mask` obligation
+    // or a kiosk device's mandatory masking.
+    let masked = obligations.iter().any(|o| o == "mask")
+        || query.is_masked()
+        || caller.claims().is_some_and(auth::is_kiosk);
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     let today = now.date_naive();
     let bay_rows = bays::Model::active_in_ward(&ctx.db, ward.pid).await?;

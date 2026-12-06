@@ -3,25 +3,25 @@
 //! Phase 2 ([`crate::streaming`]) durably enqueues each event into the
 //! `event_outbox` table inside the entity mutation's transaction. Phase 3
 //! is the **relay**: a background loop that drains unpublished outbox rows
-//! to an [`EventSink`], stamps `published_at`, and periodically purges old
+//! to an [`EventSink`](crate::relay::EventSink), stamps `published_at`, and periodically purges old
 //! published rows. Delivery is **at-least-once** (a crash between the sink
 //! send and the `published_at` stamp re-sends), so sinks/consumers dedupe
 //! on the envelope `event_id` (see `agents/share/event-bus.md` §6).
 //!
-//! The default [`LoggingSink`] ships every event to the tracing log: it is
+//! The default [`LoggingSink`](crate::relay::LoggingSink) ships every event to the tracing log: it is
 //! the **no-broker** dev/CI sink and a useful observability aid — the drain
 //! + retention machinery runs and is fully exercised without Fluvio.
 //! `FluvioSink` (BUS-3; only compiled under this crate's `fluvio` cargo
 //! feature, off by default, so a default build's dependency tree and
 //! behaviour are unchanged) is the real-broker `impl EventSink`; the
-//! [`EventSink`] trait is the seam, so the drain loop and retention never
+//! [`EventSink`](crate::relay::EventSink) trait is the seam, so the drain loop and retention never
 //! change between the two (`agents/share/event-bus.md` §5).
 //!
 //! Activation: the relay only runs when the transport is `outbox`
 //! (`CARE_PATHWAY_EVENT_TRANSPORT=outbox`) **and** `CARE_PATHWAY_EVENT_RELAY`
 //! is truthy — so it is a no-op by default, matching the family's
-//! flag-gated posture. With those on, [`spawn`] additionally selects
-//! `FluvioSink` over [`LoggingSink`] when `CARE_PATHWAY_FLUVIO_ENDPOINT`
+//! flag-gated posture. With those on, `spawn` additionally selects
+//! `FluvioSink` over [`LoggingSink`](crate::relay::LoggingSink) when `CARE_PATHWAY_FLUVIO_ENDPOINT`
 //! (§7) is configured — see `spawn`'s and `build_sink`'s doc comments in
 //! this file for the "no silent fallback" rule that governs an endpoint
 //! configured without the `fluvio` feature.
@@ -43,7 +43,7 @@ pub type SinkError = Box<dyn std::error::Error + Send + Sync>;
 /// `event_id` carried in `payload`.
 #[async_trait::async_trait]
 pub trait EventSink: Send + Sync {
-    /// Ship one event: `entity` selects the topic (`mxi.<entity>.events`),
+    /// Ship one event: `entity` selects the topic (`mxi-<entity>-events`),
     /// `key` is the partition key (the record `pid`), `payload` is the full
     /// canonical envelope.
     ///
@@ -72,7 +72,7 @@ impl EventSink for LoggingSink {
         payload: &serde_json::Value,
     ) -> Result<(), SinkError> {
         tracing::info!(
-            topic = format!("mxi.{entity}.events"),
+            topic = format!("mxi-{}-events", entity.replace('_', "-")),
             key,
             payload = %payload,
             "relay: published outbox event"
@@ -102,7 +102,8 @@ impl FluvioSink {
     ///
     /// When the cluster connection or the producer handshake fails.
     pub async fn connect(endpoint: &str, topic: &str) -> Result<Self, SinkError> {
-        let config = fluvio::FluvioConfig::new(endpoint);
+        let security = crate::fluvio_connection::Settings::from_env().security(endpoint)?;
+        let config = crate::fluvio_connection::client_config(endpoint, security);
         let client = fluvio::Fluvio::connect_with_config(&config).await?;
         let producer = client.topic_producer(topic).await?;
         Ok(Self { producer })
@@ -159,6 +160,7 @@ pub async fn drain_once<S: EventSink + ?Sized>(
             Err(err) => {
                 // Leave this row (and everything after it, to keep per-pid
                 // order) unpublished; retry on the next tick.
+                crate::outbox_metrics::record_send_failure();
                 tracing::warn!(id = row.id, error = %err, "relay send failed; will retry");
                 break;
             }
@@ -229,13 +231,13 @@ pub fn fluvio_endpoint() -> Option<String> {
 }
 
 /// The topic events publish to (`CARE_PATHWAY_EVENT_TOPIC`, default
-/// `mxi.care_pathway.events` per §7's `mxi.<entity>.events` convention).
+/// `mxi-care-pathway-events` per §7's `mxi-<entity>-events` convention).
 #[must_use]
 pub fn event_topic() -> String {
     std::env::var("CARE_PATHWAY_EVENT_TOPIC")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "mxi.care_pathway.events".to_string())
+        .unwrap_or_else(|| "mxi-care-pathway-events".to_string())
 }
 
 /// How many drain ticks between retention purges (purge is cheaper and
@@ -330,6 +332,12 @@ pub fn spawn(db: PgPool) {
              `--features fluvio` (falling back to the logging sink would mark outbox rows \
              published without ever reaching a real broker)"
         );
+        return;
+    }
+    if let Some(endpoint) = endpoint.as_deref()
+        && let Err(reason) = crate::fluvio_connection::check(endpoint)
+    {
+        tracing::error!("{reason}; the relay will NOT start");
         return;
     }
     let interval = interval_secs();

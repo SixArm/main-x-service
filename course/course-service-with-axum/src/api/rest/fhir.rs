@@ -217,7 +217,10 @@ async fn create(State(state): State<AppState>, body: Bytes) -> Response {
             );
         }
     };
-    if let Err(e) = state.search_engine.index_course(&created) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &created).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("indexing course after fhir create failed: {e}");
     }
     record_create(&state, &created).await;
@@ -287,10 +290,17 @@ async fn update(Path(id): Path<String>, State(state): State<AppState>, body: Byt
             );
         }
     };
-    if let Err(e) = state.search_engine.delete_course(&uuid.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("removing prior course segment after fhir update failed: {e}");
     }
-    if let Err(e) = state.search_engine.index_course(&updated) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("re-indexing course after fhir update failed: {e}");
     }
     record_update(&state, prior.as_ref(), &updated).await;
@@ -342,7 +352,11 @@ async fn remove(Path(id): Path<String>, State(state): State<AppState>) -> Respon
             );
         }
     }
-    if let Err(e) = state.search_engine.delete_course(&uuid.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
         tracing::warn!("removing course segment after fhir soft-delete failed: {e}");
     }
     record_delete(&state, &prior).await;

@@ -1,6 +1,6 @@
 //! Row-level integrity hashing over person records.
 //!
-//! The audit chain ([`super::audit_chain`]) proves the **trail** was not
+//! The audit chain (`super::audit_chain`) proves the **trail** was not
 //! rewritten. It says nothing about the person records themselves: an
 //! attacker with SQL access could edit a stored name, identifier, or
 //! address and, as long as they wrote no audit row, the chain would still
@@ -26,7 +26,7 @@
 //! precise narrowness that made the database triggers worthless: covering
 //! the parent while missing everything that matters.
 //!
-//! So the digest is taken over the **assembled domain [`Person`]** — the
+//! So the digest is taken over the **assembled domain [`Person`](crate::models::person::Person)** — the
 //! same value the API serves — plus the row's `deleted_at` lifecycle
 //! stamp, which the domain model does not carry.
 //!

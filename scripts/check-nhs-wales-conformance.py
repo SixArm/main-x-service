@@ -39,6 +39,9 @@ UK_S3_REGIONS = frozenset(
     }
 )
 
+# The action names a policy rule may list (`ActionPattern`).
+POLICY_ACTIONS = frozenset({"read", "write", "delete", "destructive", "*"})
+
 SERVICE_PREFIXES: dict[str, str] = {
     "worker": "WORKER",
     "person": "PERSON",
@@ -208,6 +211,74 @@ def _check_encryption_key_file(env: Mapping[str, str], prefix: str) -> CheckResu
         False,
         "unset (column-level encryption disabled for special-category fields; NWS-A5 / NWS-A9)",
     )
+
+
+def _unique_keys(pairs: list) -> dict:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a key is repeated")
+    return dict(pairs)
+
+
+def _is_string_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _policy_problem(text: str) -> str | None:
+    """Why the services could not use this policy, mirroring the shape
+    `authentication-verifier`'s `Policy::from_json` accepts."""
+    try:
+        document = json.loads(text, object_pairs_hook=_unique_keys)
+    except ValueError:
+        return "not valid JSON, or a key is repeated"
+    rules = document.get("rules") if isinstance(document, dict) else None
+    if not isinstance(rules, list) or not rules:
+        return 'needs a non-empty "rules" list'
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            return f"rule {index} is not an object"
+        if rule.get("effect") not in ("allow", "deny"):
+            return f'rule {index} needs an "effect" of allow or deny'
+        actions = rule.get("actions")
+        if not _is_string_list(actions) or not set(actions) <= POLICY_ACTIONS:
+            return f'rule {index} needs "actions" from the known list'
+        when = rule.get("when", {})
+        if not isinstance(when, dict) or not all(
+            _is_string_list(values) for values in when.values()
+        ):
+            return f'rule {index}: "when" must map each key to a list of strings'
+        if not _is_string_list(rule.get("obligations", [])):
+            return f'rule {index}: "obligations" must be a list of strings'
+    return None
+
+
+def _check_abac_policy(env: Mapping[str, str], prefix: str) -> list[CheckResult]:
+    file_var = f"{prefix}_ABAC_POLICY_FILE"
+    inline_var = f"{prefix}_ABAC_POLICY"
+    results: list[CheckResult] = []
+    if _get(env, inline_var) is not None:
+        results.append(
+            CheckResult(
+                inline_var,
+                False,
+                f"set; it overrides {file_var}, so the checked file is not in use",
+            )
+        )
+    path = _get(env, file_var)
+    if path is None:
+        problem = "unset (default policy grants every authenticated reader everything readable)"
+    else:
+        try:
+            problem = _policy_problem(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            problem = "the file cannot be read (run this on the host that serves it)"
+    if problem is None:
+        results.append(CheckResult(file_var, True, "readable, well-formed policy"))
+    else:
+        results.append(
+            CheckResult(file_var, False, f"{problem}; the service would use its default policy")
+        )
+    return results
 
 
 def evaluate_conformance(service: str, env: Mapping[str, str]) -> list[CheckResult]:
@@ -437,13 +508,7 @@ def evaluate_conformance(service: str, env: Mapping[str, str]) -> list[CheckResu
             "auth and ABAC are off without it",
         )
     )
-    results.append(
-        _check_required_nonempty(
-            env,
-            f"{prefix}_ABAC_POLICY_FILE",
-            "default policy grants every authenticated reader everything readable",
-        )
-    )
+    results.extend(_check_abac_policy(env, prefix))
     results.append(
         _check_https_required(
             env,

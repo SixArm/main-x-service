@@ -1,9 +1,9 @@
 //! Bearer-token authentication for the REST surface.
 //!
-//! [`AuthUser`] is an Axum extractor that pulls `Authorization: Bearer
+//! [`AuthUser`](crate::api::rest::auth::AuthUser) is an Axum extractor that pulls `Authorization: Bearer
 //! <paseto>`, verifies the PASETO `v4.public` (Ed25519) signature and
 //! claims against the authentication-service published key set (carried
-//! in [`AppState::verifier`]), and yields the verified [`Claims`].
+//! in `AppState::verifier`), and yields the verified `Claims`.
 //! Verification is stateless and offline — no database hit, no
 //! introspection call — so any handler can require authentication by
 //! taking an `AuthUser` argument. See
@@ -14,15 +14,15 @@
 //! ## Blanket enforcement (spec §13 T-1b)
 //!
 //! When `WORKER_REQUIRE_AUTH` is truthy (`1`/`true`/`yes`/`on`,
-//! case-insensitive), the [`enforce`] decision — wired as an Axum
-//! middleware layer via [`apply_enforcement`] on the axa router in
+//! case-insensitive), the [`enforce`](crate::api::rest::auth::enforce) decision — wired as an Axum
+//! middleware layer via [`apply_enforcement`](crate::api::rest::auth::apply_enforcement) on the axa router in
 //! `App::after_routes` — requires a valid PASETO `v4.public` bearer
 //! token on every route except the public allow-list in
-//! [`PUBLIC_PATHS`] / [`PUBLIC_PATH_PREFIXES`] (health probes, the
+//! [`PUBLIC_PATHS`](crate::api::rest::auth::PUBLIC_PATHS) / [`PUBLIC_PATH_PREFIXES`](crate::api::rest::auth::PUBLIC_PATH_PREFIXES) (health probes, the
 //! `OpenAPI` document + Swagger UI, and the Prometheus scrape endpoint).
 //! It is **off by default**: unset/blank/`0`/junk ⇒ today's behaviour,
 //! where authentication is opt-in per handler. The flag is read **once,
-//! at router construction** ([`require_auth_from_env`]) — changing it
+//! at router construction** ([`require_auth_from_env`](crate::api::rest::auth::require_auth_from_env)) — changing it
 //! requires a process restart. Activation is an operations decision once
 //! the SSO token flow is live; the family-wide contract is
 //! `agents/share/jwt-enforcement.md`.
@@ -34,11 +34,11 @@
 //! **attribute-based access control** policy per
 //! `agents/share/authorization-attributes.md`: the request's action is
 //! derived from the HTTP method plus this crate's destructive named
-//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`] — `/api/workers/merge`,
+//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`](crate::api::rest::auth::DESTRUCTIVE_POST_SUFFIXES) — `/api/workers/merge`,
 //! `/api/workers/deduplicate` today), and the shared engine in the
 //! `authentication-verifier` crate evaluates the policy over the
 //! token's `attrs` claim. The policy is read once at router
-//! construction ([`policy_from_env`]) from `WORKER_ABAC_POLICY` (inline
+//! construction (`policy_from_env`) from `WORKER_ABAC_POLICY` (inline
 //! JSON) or `WORKER_ABAC_POLICY_FILE` (path); unset or unparsable ⇒ the
 //! built-in default policy (`svc=true` ⇒ everything; `access=admin` ⇒
 //! destructive+write; `access=write` ⇒ write; otherwise read-only) —
@@ -519,7 +519,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// A failed fetch **keeps the current key set** — a transient
 /// auth-service outage must not lock every caller out. Interval from
 /// `WORKER_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); `0` disables the loop. A no-op when
+/// `KEY_REFRESH_DEFAULT_SECS`); `0` disables the loop. A no-op when
 /// the URL is unset, since an env-supplied key set has nothing to
 /// re-fetch.
 pub fn spawn_key_refresh() {
@@ -620,7 +620,7 @@ fn file_mtime(path: &str) -> Option<std::time::SystemTime> {
 }
 
 /// Whether blanket enforcement is on, cached from `WORKER_REQUIRE_AUTH`
-/// on first use (mirrors what [`EnforcementState`] snapshots at router
+/// on first use (mirrors what `EnforcementState` snapshots at router
 /// construction). Used by [`authorize_record`].
 #[must_use]
 pub fn require_auth() -> bool {

@@ -32,6 +32,7 @@ fn created_envelope(model: &CaseModel) -> Envelope {
         actor: None,
         name: model.title.clone(),
         data: None,
+        merged_from: None,
     }
 }
 

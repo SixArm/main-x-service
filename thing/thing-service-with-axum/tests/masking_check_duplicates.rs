@@ -50,15 +50,27 @@ async fn post(app: &axum::Router, uri: &str, body: &Value) -> (StatusCode, Value
     (status, parsed)
 }
 
+/// A check-digit-valid ISBN no other test uses: a shared one now makes
+/// records duplicates whatever their names (AUD-M16).
+fn unique_isbn() -> String {
+    let body = format!("978{:09}", uuid::Uuid::new_v4().as_u128() % 10_u128.pow(9));
+    let sum: u32 = body
+        .chars()
+        .zip([1, 3].into_iter().cycle())
+        .map(|(digit, weight)| digit.to_digit(10).expect("digit") * weight)
+        .sum();
+    format!("{body}{}", (10 - sum % 10) % 10)
+}
+
 /// A thing with an owner and a globally-unique ISBN identifier, which
 /// deterministically short-circuits the matcher to near-1.0 (see
 /// `tests/duplicate_detection.rs`), so a probe sharing the ISBN is a
 /// reliable duplicate hit regardless of name-index blocking specifics.
-fn owned_book(name: &str) -> Value {
+fn owned_book(name: &str, isbn: &str) -> Value {
     json!({
         "name": name,
         "owner": "Acme Library Trust",
-        "identifiers": [{ "property_id": "Isbn", "value": "9780141439518" }],
+        "identifiers": [{ "property_id": "Isbn", "value": isbn }],
     })
 }
 
@@ -66,15 +78,21 @@ fn owned_book(name: &str) -> Value {
 #[ignore = "requires PostgreSQL; run with DB_URL=… cargo test --test masking_check_duplicates -- --ignored"]
 async fn check_duplicates_masks_candidates_when_requested() {
     let app = test_router().await;
+    let isbn = unique_isbn();
 
-    let (status, _) = post(&app, "/api/things", &owned_book("Pride and Prejudice")).await;
+    let (status, _) = post(
+        &app,
+        "/api/things",
+        &owned_book("Pride and Prejudice", &isbn),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "seed thing should create");
 
     // Default (no ?mask_sensitive): unmasked, matching search's own default.
     let (status, body) = post(
         &app,
         "/api/things/check-duplicates",
-        &owned_book("Pride and Prejudice (duplicate probe)"),
+        &owned_book("Pride and Prejudice (duplicate probe)", &isbn),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -93,7 +111,7 @@ async fn check_duplicates_masks_candidates_when_requested() {
     let (status, body) = post(
         &app,
         "/api/things/check-duplicates?mask_sensitive=true",
-        &owned_book("Pride and Prejudice (masked probe)"),
+        &owned_book("Pride and Prejudice (masked probe)", &isbn),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -118,8 +136,9 @@ async fn check_duplicates_masks_candidates_when_requested() {
 #[ignore = "requires PostgreSQL; run with DB_URL=… cargo test --test masking_check_duplicates -- --ignored"]
 async fn create_409_masks_the_duplicate_candidate_when_requested() {
     let app = test_router().await;
+    let isbn = unique_isbn();
 
-    let (status, _) = post(&app, "/api/things", &owned_book("Emma")).await;
+    let (status, _) = post(&app, "/api/things", &owned_book("Emma", &isbn)).await;
     assert_eq!(status, StatusCode::CREATED, "seed thing should create");
 
     // The 409 duplicate body respects the same query flag as create's
@@ -128,7 +147,7 @@ async fn create_409_masks_the_duplicate_candidate_when_requested() {
     let (status, body) = post(
         &app,
         "/api/things?mask_sensitive=true",
-        &owned_book("Emma (duplicate probe)"),
+        &owned_book("Emma (duplicate probe)", &isbn),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

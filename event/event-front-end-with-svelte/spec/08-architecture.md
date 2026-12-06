@@ -5,7 +5,7 @@ The browser never holds a token — it carries only the httpOnly
 session, exchanges it server-side for a short-lived PASETO, and proxies
 every entity-API call. See
 [`../../../agents/share/authentication-sessions.md`](../../../agents/share/authentication-sessions.md)
-and §13 T-23a/T-23b (CSRF not yet done).
+and §13 T-23a/T-23b (CSRF: §9).
 
 ```
                 +-----------------------------+

@@ -3,10 +3,10 @@
 //!
 //! Every CRUD/merge/link operation emits a [`PersonEvent`](crate::streaming::PersonEvent) so downstream
 //! systems (analytics, cache invalidation, replication) can react. The
-//! transport is pluggable behind the [`EventProducer`](crate::streaming::EventProducer) trait. The
+//! transport is pluggable behind the `EventProducer` trait. The
 //! default in-process implementation is
 //! [`InMemoryEventPublisher`](crate::streaming::producer::InMemoryEventPublisher) (see [`producer`](crate::streaming::producer)); the real
-//! production transport is [`crate::relay::FluvioSink`] (`EventSink`,
+//! production transport is `crate::relay::FluvioSink` (`EventSink`,
 //! the durable outbox relay — a separate, already-implemented seam from
 //! this module's `EventProducer`; spec T-33). Event payloads serialize
 //! via Serde with an internally-tagged `event_type` discriminator, so

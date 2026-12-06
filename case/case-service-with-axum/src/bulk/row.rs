@@ -1,4 +1,4 @@
-//! The bulk wire envelope — [`BulkCaseRow`].
+//! The bulk wire envelope — [`BulkCaseRow`](crate::bulk::row::BulkCaseRow).
 //!
 //! `case_matcher::Case` (the service's API DTO, stored verbatim as JSONB)
 //! carries **no `pid` field of its own** — the public id lives only in
@@ -16,7 +16,7 @@
 //! (`stable_key::row_has_explicit_id`) to recover the distinction from
 //! the original bytes. `BulkCaseRow::pid` is a genuine `Option<Uuid>`
 //! with **no default fabrication**: absence deserializes to `None` and
-//! stays `None`, so [`stable_key::is_keyless`](super::stable_key::is_keyless)
+//! stays `None`, so `stable_key::is_keyless`
 //! can simply ask `pid.is_none()` — no byte-sniffing required.
 
 use case_matcher::Case;

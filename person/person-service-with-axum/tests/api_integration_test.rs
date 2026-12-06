@@ -2083,3 +2083,54 @@ async fn a_written_record_verifies() {
     // shared with every other DB-gated target in this crate.
     common::purge_record(&conn, id).await;
 }
+
+/// AUD-C11: a soft-deleted person is still verified. It used to be
+/// skipped, so an edit to it, or a deletion made in SQL, went unseen.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL database"]
+async fn a_deleted_record_is_still_verified() {
+    let app = common::create_test_router().await;
+    let payload = |tag: &str| {
+        json!({
+            "name": { "family": format!("{tag}{}", uuid::Uuid::new_v4().simple()), "given": ["Ann"] },
+            "gender": "female",
+            "identifiers": [{
+                "identifier_type": "SSN",
+                "system": "http://hl7.org/fhir/sid/us-ssn",
+                "value": format!("SSN-{}", uuid::Uuid::new_v4())
+            }]
+        })
+    };
+    let deleted = create_person(&app, &payload("Deleted")).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/persons/{deleted}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{:?}", response.status());
+
+    assert!(
+        !is_mismatched(&app, deleted).await,
+        "a deletion the service made must verify: {}",
+        record_integrity_report(&app).await
+    );
+
+    let conn = common::db().await;
+    sqlx::query(
+        "UPDATE person_names SET family = family || ' (edited in SQL)' \
+         WHERE person_id = $1 AND is_primary",
+    )
+    .bind(deleted)
+    .execute(&conn)
+    .await
+    .expect("tamper");
+    let flagged = is_mismatched(&app, deleted).await;
+    common::purge_record(&conn, deleted).await;
+    assert!(flagged, "an edit to a deleted record must be flagged");
+}

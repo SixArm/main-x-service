@@ -110,9 +110,10 @@ pub async fn delete_emergency_contacts(conn: &mut PgConnection, id: Uuid) -> Res
 }
 
 /// Scrub the parent row's own personal fields and retire it: `gender`,
-/// which is `NOT NULL`, takes `gender`; the two digests and the MAC
-/// become `NULL` (PE-E1: the MAC is a keyed digest of the same erased
-/// content, so it goes with them).
+/// which is `NOT NULL`, takes `gender`; `erased_at` marks the tombstone; and
+/// the two digests and the MAC become `NULL`, since they cover the erased
+/// content. The erasure stamps new ones over the finished tombstone
+/// (AUD-C14).
 ///
 /// # Errors
 ///
@@ -131,6 +132,7 @@ pub async fn scrub_person(
            managing_organization_id = NULL,
            created_by = NULL, updated_by = NULL,
            content_hash = NULL, content_hash_sha3 = NULL, content_mac = NULL,
+           erased_at = NOW(),
            active = FALSE, deleted_at = NOW(), deleted_by = $3,
            updated_at = NOW()
          WHERE id = $1",
@@ -235,17 +237,7 @@ pub async fn find_deleted_older_than(
          FROM persons p
          WHERE p.deleted_at IS NOT NULL
            AND p.deleted_at < $1
-           AND NOT (
-               p.active = FALSE
-               AND p.gender = 'unknown'
-               AND p.content_hash IS NULL
-               AND EXISTS (
-                   SELECT 1 FROM person_names n
-                   WHERE n.person_id = p.id
-                     AND n.family = '(erased)'
-                     AND n.is_primary = TRUE
-               )
-           )
+           AND p.erased_at IS NULL
            AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY p.deleted_at ASC
          LIMIT $2",
@@ -275,18 +267,7 @@ pub async fn find_deceased_older_than(
          FROM persons p
          WHERE p.deceased = TRUE
            AND COALESCE(p.deceased_datetime, p.updated_at) < $1
-           AND NOT (
-               p.deleted_at IS NOT NULL
-               AND p.active = FALSE
-               AND p.gender = 'unknown'
-               AND p.content_hash IS NULL
-               AND EXISTS (
-                   SELECT 1 FROM person_names n
-                   WHERE n.person_id = p.id
-                     AND n.family = '(erased)'
-                     AND n.is_primary = TRUE
-               )
-           )
+           AND p.erased_at IS NULL
            AND ($3::uuid IS NULL OR p.id = $3)
          ORDER BY COALESCE(p.deceased_datetime, p.updated_at) ASC
          LIMIT $2",

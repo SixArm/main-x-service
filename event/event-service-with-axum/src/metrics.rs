@@ -21,11 +21,57 @@
 //! | `http_request_duration_seconds` | histogram | — |
 //! | `event_match_score` | histogram | — |
 //! | `event_search_duration_seconds` | histogram | — |
+//! | `event_search_index_lag_seconds` | gauge | — |
+//! | `event_search_index_pending_records` | int gauge | — |
+//! | `event_search_index_failures_total` | counter | — |
+//! | `event_search_sync_batches_total` | counter | — |
 
 use prometheus::{
-    Counter, Encoder, Histogram, HistogramOpts, IntCounterVec, Opts, Registry, TextEncoder,
+    Counter, Encoder, Gauge, Histogram, HistogramOpts, IntCounterVec, IntGauge, Opts, Registry,
+    TextEncoder,
 };
 use std::sync::LazyLock;
+
+/// Register and return the search catch-up gauges and counters: lag,
+/// pending records, failures and committed batches.
+fn search_catch_up_collectors(registry: &Registry) -> (Gauge, IntGauge, Counter, Counter) {
+    let event_search_index_lag_seconds = Gauge::with_opts(Opts::new(
+        "event_search_index_lag_seconds",
+        "Age in seconds of the oldest change this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let event_search_index_pending_records = IntGauge::with_opts(Opts::new(
+        "event_search_index_pending_records",
+        "Changed events this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let event_search_index_failures_total = Counter::with_opts(Opts::new(
+        "event_search_index_failures_total",
+        "Total search indexing or catch-up synchronization failures.",
+    ))
+    .expect("static counter opts are always valid");
+    let event_search_sync_batches_total = Counter::with_opts(Opts::new(
+        "event_search_sync_batches_total",
+        "Total search catch-up batches committed.",
+    ))
+    .expect("static counter opts are always valid");
+    for collector in [
+        Box::new(event_search_index_lag_seconds.clone()) as Box<dyn prometheus::core::Collector>,
+        Box::new(event_search_index_pending_records.clone()),
+        Box::new(event_search_index_failures_total.clone()),
+        Box::new(event_search_sync_batches_total.clone()),
+    ] {
+        registry
+            .register(collector)
+            .expect("registering a freshly-constructed collector cannot fail");
+    }
+    (
+        event_search_index_lag_seconds,
+        event_search_index_pending_records,
+        event_search_index_failures_total,
+        event_search_sync_batches_total,
+    )
+}
 
 /// Process-wide Prometheus registry and the standard metric handles. Cloning
 /// these counter handles is cheap (`Arc` under the hood); always go through
@@ -52,11 +98,20 @@ pub struct Metrics {
     pub event_match_score: Histogram,
     /// Search query latency in seconds.
     pub event_search_duration_seconds: Histogram,
+    /// Age in seconds of the oldest change this replica has not indexed.
+    pub event_search_index_lag_seconds: Gauge,
+    /// Changed events this replica has not indexed.
+    pub event_search_index_pending_records: IntGauge,
+    /// Search indexing and catch-up failures.
+    pub event_search_index_failures_total: Counter,
+    /// Search catch-up batches committed.
+    pub event_search_sync_batches_total: Counter,
 }
 
 impl Metrics {
     /// Construct a fresh registry, build every counter/histogram, and
     /// register them. Called once via [`METRICS`]'s lazy initializer.
+    #[allow(clippy::too_many_lines)] // one flat list of collector definitions
     fn new() -> Self {
         let registry = Registry::new();
 
@@ -72,12 +127,12 @@ impl Metrics {
         .expect("static counter opts are always valid");
         let event_deleted_total = Counter::with_opts(Opts::new(
             "event_deleted_total",
-            "Total event records soft-deleted.",
+            "Total event records soft-deleted, a merge's duplicate included.",
         ))
         .expect("static counter opts are always valid");
         let event_matched_total = Counter::with_opts(Opts::new(
             "event_matched_total",
-            "Total event match operations performed.",
+            "Total event match requests.",
         ))
         .expect("static counter opts are always valid");
 
@@ -123,6 +178,13 @@ impl Metrics {
         )
         .expect("static histogram opts are always valid");
 
+        let (
+            event_search_index_lag_seconds,
+            event_search_index_pending_records,
+            event_search_index_failures_total,
+            event_search_sync_batches_total,
+        ) = search_catch_up_collectors(&registry);
+
         for c in [
             Box::new(event_created_total.clone()) as Box<dyn prometheus::core::Collector>,
             Box::new(event_updated_total.clone()),
@@ -156,6 +218,18 @@ impl Metrics {
             http_request_duration_seconds,
             event_match_score,
             event_search_duration_seconds,
+            event_search_index_lag_seconds,
+            event_search_index_pending_records,
+            event_search_index_failures_total,
+            event_search_sync_batches_total,
+        }
+    }
+
+    /// Count one match request, and observe each score it produced.
+    pub fn record_match(&self, scores: impl IntoIterator<Item = f64>) {
+        self.event_matched_total.inc();
+        for score in scores {
+            self.event_match_score.observe(score);
         }
     }
 
@@ -185,6 +259,41 @@ pub static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::new);
 /// Content type for the Prometheus text-exposition format. Use this on
 /// HTTP responses serving [`Metrics::render`].
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// Count each answer in `http_requests_total`, labelled by route template,
+/// and observe how long it took.
+///
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
+pub async fn track_http_requests_mw(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
+    // A caller chooses the method, so only known ones name a series.
+    let method = match req.method().as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") => {
+            known.to_owned()
+        }
+        _ => "OTHER".to_owned(),
+    };
+    let started = std::time::Instant::now();
+    let response = next.run(req).await;
+    let status = response.status().as_u16().to_string();
+    METRICS
+        .http_requests_total
+        .with_label_values(&[&method, &path, &status])
+        .inc();
+    METRICS
+        .http_request_duration_seconds
+        .observe(started.elapsed().as_secs_f64());
+    response
+}
 
 #[cfg(test)]
 mod tests {

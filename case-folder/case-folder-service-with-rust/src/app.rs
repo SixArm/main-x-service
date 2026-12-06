@@ -1,6 +1,6 @@
 //! Application wiring: configuration, routes, the command line, and the
 //! boot used by tests. Everything here is an ordinary function; the router
-//! that [`router`] returns is a plain Axum router.
+//! that [`router`](crate::app::router) returns is a plain Axum router.
 
 use axa::{
     AppContext, Environment, Error, Result,
@@ -32,6 +32,7 @@ fn defaults() -> Defaults {
 /// mounts each controller:
 ///
 /// - `healthz` — `GET /healthz` liveness probe (no downstream calls).
+/// - `metrics` — `GET /metrics.prom` Prometheus scrape.
 /// - `auth` — `/api/auth/*` passwordless magic-link sign-in.
 /// - `alerts` — `GET /api/alerts` geofence-breach alerts.
 /// - `stats` — `/api/stats` dashboard counters/aggregates.
@@ -44,6 +45,7 @@ fn defaults() -> Defaults {
 fn routes() -> AppRoutes {
     AppRoutes::with_default_routes()
         .add_route(controllers::healthz::routes())
+        .add_route(controllers::metrics::routes())
         .add_route(controllers::auth::routes())
         .add_route(controllers::alerts::routes())
         .add_route(controllers::stats::routes())
@@ -59,7 +61,8 @@ fn routes() -> AppRoutes {
 ///
 /// **Order is load-bearing.** The five upstream clients are layered first,
 /// then the optional offline stubs, and the session guard last so it wraps
-/// every route. The standard middleware goes outside all of them.
+/// every route. The standard middleware goes outside all of them, and the
+/// request counter outside that, adding nothing to a response.
 ///
 /// # Errors
 ///
@@ -76,7 +79,9 @@ pub async fn router(ctx: &AppContext) -> Result<Router> {
     let router = initializers::auth::install(router, auth);
     // After the session guard, so the lockout counts its 401s.
     let router = crate::client_limits::from_env(router)?;
-    middleware::apply(router, &ctx.config.http)
+    // Outermost, so that every answer is counted.
+    Ok(middleware::apply(router, &ctx.config.http)?
+        .layer(axum::middleware::from_fn(crate::metrics::count)))
 }
 
 /// The tasks this service offers.

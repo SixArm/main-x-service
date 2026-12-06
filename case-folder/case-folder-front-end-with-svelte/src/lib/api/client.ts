@@ -147,8 +147,15 @@ type ApiWorker = Required<components['schemas']['Worker']>;
 type ApiPresence = Required<components['schemas']['Presence']>;
 
 type ApiCabinet = ApiPlace & { folder_count: number };
-type ApiVolumeShow = ApiVolume & { folders: ApiFolder[]; history: ApiMove[] };
-type ApiPlaceHistory = ApiPlace & { presences: ApiPresence[] };
+type ApiVolumeShow = ApiVolume & {
+    folders: ApiFolder[];
+    history: ApiMove[];
+    history_truncated?: boolean;
+};
+type ApiPlaceHistory = ApiPlace & {
+    presences: ApiPresence[];
+    history_truncated?: boolean;
+};
 type ApiPlaceShow = ApiPlace & { folders: ApiFolder[] };
 
 interface ApiWorkerShow {
@@ -156,11 +163,13 @@ interface ApiWorkerShow {
     moved_folders: ApiFolder[];
     patient_folders: ApiFolder[];
     moves: ApiMove[];
+    history_truncated?: boolean;
 }
 
 interface ApiList<T> {
     items: T[];
     query?: string;
+    truncated?: boolean;
 }
 
 interface ApiPlacesIndex {
@@ -177,6 +186,7 @@ interface ApiPatientShow {
     history: ApiMove[];
     nhs_number: string;
     patient_service_match: boolean;
+    history_truncated?: boolean;
 }
 
 interface ApiStats {
@@ -184,6 +194,7 @@ interface ApiStats {
     folders: { total: number; in_cabinet: number; in_transit: number };
     places: { buildings: number; rooms: number; cabinets: number };
     moves_24h: number;
+    history_truncated?: boolean;
 }
 
 function toPatient(p: ApiPatient): Patient {
@@ -252,14 +263,16 @@ export interface VolumeDetail {
     volume: Volume;
     folders: Folder[];
     history: MoveEvent[];
+    historyTruncated: boolean;
 }
 
 function toVolumeDetail(body: ApiVolumeShow): VolumeDetail {
-    const { folders, history, ...vol } = body;
+    const { folders, history, history_truncated, ...vol } = body;
     return {
         volume: toVolume(vol),
         folders: folders.map(toFolder),
         history: history.map(toMove),
+        historyTruncated: history_truncated ?? false,
     };
 }
 
@@ -338,6 +351,7 @@ function toStats(s: ApiStats): Stats {
         },
         places: s.places,
         moves24h: s.moves_24h,
+        historyTruncated: s.history_truncated ?? false,
     };
 }
 
@@ -422,11 +436,16 @@ export const api = {
     },
 
     alerts: {
-        async list(opts: FetchOpts = {}): Promise<Alert[]> {
+        async list(
+            opts: FetchOpts = {},
+        ): Promise<{ items: Alert[]; truncated: boolean }> {
             const body = await request<ApiList<ApiAlert>>('/api/alerts', {
                 fetchImpl: opts.fetch,
             });
-            return body.items.map(toAlert);
+            return {
+                items: body.items.map(toAlert),
+                truncated: body.truncated ?? false,
+            };
         },
     },
 
@@ -458,12 +477,18 @@ export const api = {
             return toFolder(body);
         },
 
-        async history(id: string, opts: FetchOpts = {}): Promise<MoveEvent[]> {
+        async history(
+            id: string,
+            opts: FetchOpts = {},
+        ): Promise<{ items: MoveEvent[]; truncated: boolean }> {
             const body = await request<ApiList<ApiMove>>(
                 `/api/folders/${encodeURIComponent(id)}/history`,
                 { fetchImpl: opts.fetch },
             );
-            return body.items.map(toMove);
+            return {
+                items: body.items.map(toMove),
+                truncated: body.truncated ?? false,
+            };
         },
 
         async create(input: {
@@ -513,6 +538,7 @@ export const api = {
             history: MoveEvent[];
             nhsNumber: string;
             patientServiceMatch: boolean;
+            historyTruncated: boolean;
         }> {
             const body = await request<ApiPatientShow>(
                 `/api/patients/${encodeURIComponent(nhs)}`,
@@ -524,6 +550,7 @@ export const api = {
                 history: body.history.map(toMove),
                 nhsNumber: body.nhs_number,
                 patientServiceMatch: body.patient_service_match,
+                historyTruncated: body.history_truncated ?? false,
             };
         },
     },
@@ -574,13 +601,21 @@ export const api = {
         async history(
             id: string,
             opts: FetchOpts = {},
-        ): Promise<{ place: ApiPlace; presences: Presence[] }> {
+        ): Promise<{
+            place: ApiPlace;
+            presences: Presence[];
+            historyTruncated: boolean;
+        }> {
             const body = await request<ApiPlaceHistory>(
                 `/api/places/${encodeURIComponent(id)}/history`,
                 { fetchImpl: opts.fetch },
             );
-            const { presences, ...place } = body;
-            return { place, presences: presences.map(toPresence) };
+            const { presences, history_truncated, ...place } = body;
+            return {
+                place,
+                presences: presences.map(toPresence),
+                historyTruncated: history_truncated ?? false,
+            };
         },
 
         async create(input: {
@@ -727,6 +762,7 @@ export const api = {
             movedFolders: Folder[];
             patientFolders: Folder[];
             moves: MoveEvent[];
+            historyTruncated: boolean;
         }> {
             const body = await request<ApiWorkerShow>(
                 `/api/workers/${encodeURIComponent(id)}`,
@@ -739,6 +775,7 @@ export const api = {
                 movedFolders: body.moved_folders.map(toFolder),
                 patientFolders: body.patient_folders.map(toFolder),
                 moves: body.moves.map(toMove),
+                historyTruncated: body.history_truncated ?? false,
             };
         },
     },
@@ -747,12 +784,20 @@ export const api = {
         async list(
             params: { q?: string } = {},
             opts: FetchOpts = {},
-        ): Promise<{ items: MoveEvent[]; query?: string }> {
+        ): Promise<{
+            items: MoveEvent[];
+            query?: string;
+            truncated: boolean;
+        }> {
             const qs = params.q ? `?q=${encodeURIComponent(params.q)}` : '';
             const body = await request<ApiList<ApiMove>>(`/api/moves${qs}`, {
                 fetchImpl: opts.fetch,
             });
-            return { items: body.items.map(toMove), query: body.query };
+            return {
+                items: body.items.map(toMove),
+                query: body.query,
+                truncated: body.truncated ?? false,
+            };
         },
 
         async show(id: string, opts: FetchOpts = {}): Promise<MoveEvent> {

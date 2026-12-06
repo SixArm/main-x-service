@@ -3,18 +3,18 @@
 //! Agreeing on "Smith" proves much less than agreeing on "Zbigniewska",
 //! and agreeing on a placeholder birth date such as `1900-01-01` proves
 //! almost nothing. The matcher adjusts the agreement weight of its
-//! [`FREQUENCY_COMPONENTS`] (given name, family name, date of birth) by
+//! `FREQUENCY_COMPONENTS` (given name, family name, date of birth) by
 //! the agreed value's share of records, but only the service sees the
 //! population, so the service counts.
 //!
 //! - [`FrequencySource::from_workers`] counts a slice of workers: each is
 //!   mapped through the adapter, each frequency component's value through
-//!   the matcher's [`frequency_key`], and every count divided by the
+//!   the matcher's `frequency_key`, and every count divided by the
 //!   number of workers. The batch scan builds one from the records it
 //!   loaded.
 //! - [`FrequencyCache`] holds one for the request paths (create-time
 //!   duplicate check, `check-duplicates`, `match`). It is rebuilt when
-//!   older than [`FREQUENCY_TABLE_TTL`], **in a background task**: the
+//!   older than [`FREQUENCY_TABLE_TTL`](crate::matching::frequencies::FREQUENCY_TABLE_TTL), **in a background task**: the
 //!   request that finds it stale starts the rebuild and is served the
 //!   table it already had, so no request ever waits on a scan. Until the
 //!   first build finishes, requests get [`FrequencySource::None`].

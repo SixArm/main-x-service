@@ -1,9 +1,9 @@
 //! Bearer-token authentication for the REST surface.
 //!
-//! [`AuthUser`] is an Axum extractor that pulls `Authorization: Bearer
+//! [`AuthUser`](crate::api::rest::auth::AuthUser) is an Axum extractor that pulls `Authorization: Bearer
 //! <paseto>`, verifies the PASETO `v4.public` (Ed25519) signature and
 //! claims against the authentication-service published key set (carried
-//! in [`AppState::verifier`]), and yields the verified [`Claims`].
+//! in `AppState::verifier`), and yields the verified `Claims`.
 //! Verification is stateless and offline — no database hit, no
 //! introspection call — so any handler can require authentication by
 //! taking an `AuthUser` argument. See
@@ -14,10 +14,10 @@
 //! ## Blanket enforcement
 //!
 //! When `THING_REQUIRE_AUTH` is truthy (`1`/`true`/`yes`/`on`,
-//! case-insensitive), the [`enforce`] decision — wired as the
-//! [`require_auth_mw`] middleware in `App::after_routes` — requires a
+//! case-insensitive), the [`enforce`](crate::api::rest::auth::enforce) decision — wired as the
+//! [`require_auth_mw`](crate::api::rest::auth::require_auth_mw) middleware in `App::after_routes` — requires a
 //! valid bearer token on **every** route except the public
-//! [`is_public_path`] allow-list (deny-unless-public, so any
+//! `is_public_path` allow-list (deny-unless-public, so any
 //! out-of-prefix route is guarded too). It is **off by default**:
 //! unset/blank/junk ⇒ today's behaviour, where the extractor is opt-in
 //! per handler and `GET /api/whoami` proves end-to-end verification.
@@ -33,10 +33,10 @@
 //! **attribute-based access control** policy per
 //! `agents/share/authorization-attributes.md`: the request's action is
 //! derived from the HTTP method plus this crate's destructive named
-//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`]), and the shared engine in the
+//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`](crate::api::rest::auth::DESTRUCTIVE_POST_SUFFIXES)), and the shared engine in the
 //! `authentication-verifier` crate evaluates the policy over the
 //! token's `attrs` claim. The policy is read once at [`AppState`]
-//! construction ([`policy_from_env`]) from `THING_ABAC_POLICY` (inline
+//! construction ([`policy_from_env`](crate::api::rest::auth::policy_from_env)) from `THING_ABAC_POLICY` (inline
 //! JSON) or `THING_ABAC_POLICY_FILE` (path); unset or unparsable ⇒ the
 //! built-in default policy (`svc=true` ⇒ everything; `access=admin` ⇒
 //! destructive+write; `access=write` ⇒ write; otherwise read-only) —
@@ -155,7 +155,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// A failed fetch **keeps the current key set** — a transient
 /// auth-service outage must not lock every caller out. Interval from
 /// `THING_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); `0` disables the loop. A no-op when
+/// `KEY_REFRESH_DEFAULT_SECS`); `0` disables the loop. A no-op when
 /// the URL is unset, since an env-supplied key set has nothing to
 /// re-fetch.
 pub fn spawn_key_refresh() {
@@ -466,7 +466,7 @@ pub fn policy_from_env() -> Policy {
 /// # Errors
 ///
 /// `401` when enforcement is on, the path is not public
-/// ([`is_public_path`]), and the request carries no valid bearer token
+/// (`is_public_path`), and the request carries no valid bearer token
 /// (missing / malformed / expired / tampered). `403` when the token is
 /// valid but the ABAC policy denies the derived action (the message
 /// names the deciding rule, per `authorization-attributes.md` §5).

@@ -53,6 +53,12 @@ The feature is **off by default** and the shipped `Containerfile` runs
 so the stock image has no OIDC routes at all (`/api/auth/oidc/login` is
 404). Build with `--features oidc`.
 
+**A build from before 2026-12-06 cannot reach an `https` provider at all**:
+its HTTP client was built with no TLS, and every request failed with
+`invalid URL, scheme is not http`. The client now trusts the system's
+certificate store, so a provider with a private CA needs that CA installed
+in the image.
+
 **Know what that build carries.** `--features oidc` brings in
 `openidconnect`, which depends on the `rsa` crate: `cargo deny --features
 oidc check` fails on **RUSTSEC-2023-0071** (the Marvin timing attack, which
@@ -150,6 +156,7 @@ curl -s "$AUTH_OIDC_ISSUER_URL/.well-known/openid-configuration" | jq .issuer
 
 | Symptom | Check | Action |
 |---|---|---|
+| Discovery fails for an `https` issuer | build older than 2026-12-06; the issuer's CA is in the image's certificate store | rebuild; install the private CA |
 | `/api/auth/oidc/login` is 404 | build features; `AUTH_OIDC_ISSUER_URL` set? | build with `--features oidc`; set the variables |
 | No "Sign in with SSO" link | front-end `PUBLIC_OIDC_SIGNIN_ENABLED` | set to `true`, restart |
 | Keycloak: "Invalid parameter: redirect_uri" | client Valid redirect URIs vs `AUTH_OIDC_REDIRECT_URL` | make them identical, scheme and path included |
@@ -180,6 +187,11 @@ audit are identical.
 | `<ENTITY>_KEYCLOAK_AUDIENCES` | comma-separated accepted `aud` (required, at least one) |
 | `<ENTITY>_KEYCLOAK_ROLE_MAP` / `_ROLE_MAP_FILE` | JSON `{"<role>": {"<attr>": ["<value>"]}}`; a client role is `"<client>:<role>"`. The file wins |
 | `<ENTITY>_KEYCLOAK_REQUIRE_VERIFIED_EMAIL` | default on; `false`/`off` disables |
+
+**This path trusts public certificate authorities only** (the `webpki`
+list built into the binary), not the system's store. A Keycloak with a
+private CA is rejected, and installing the CA in the image does not help.
+This differs from the front door above.
 
 What the verifier enforces, fail-closed: HTTPS-only URL; the token's `iss`
 must equal `{url}/realms/{realm}`; every token must name a configured audience,

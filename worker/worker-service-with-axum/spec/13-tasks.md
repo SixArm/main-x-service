@@ -416,7 +416,7 @@ clearly described manual check confirms the acceptance criterion.
     sink's lifetime), partitioned by record `pid` per
     `agents/share/event-bus.md` §7. Config: `WORKER_FLUVIO_ENDPOINT` (the
     broker's SC address; unset ⇒ `LoggingSink`, unchanged default
-    behaviour) and `WORKER_EVENT_TOPIC` (default `mxi.worker.events`).
+    behaviour) and `WORKER_EVENT_TOPIC` (default `mxi-worker-events`).
     **No silent fallback**: an endpoint configured **without** the
     `fluvio` feature refuses to start the relay at all (logged at
     `error`), rather than a `LoggingSink` masquerade that would mark
@@ -999,3 +999,8 @@ clearly described manual check confirms the acceptance criterion.
   FHIR leaves no trace (HIPAA §164.312(b): reads are activity).
   **Acceptance:** a FHIR read and each FHIR search hit write the same
   audit row the REST read does, and a DB test shows the row.
+
+- [x] **AUD-C14: an erased record verifies (2026-12-05).** Reverses the
+      digest half of WK-E1: digests are stamped over the tombstone rather
+      than left null, and `erased_at` replaces the null-digest test for a
+      tombstone. `tests/erasure_db.rs`.

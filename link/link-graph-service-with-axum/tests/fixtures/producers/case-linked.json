@@ -1,0 +1,21 @@
+{
+  "actor": null,
+  "data": {
+    "confidence": 1.0,
+    "edge_id": "33333333-3333-4333-8333-333333333333",
+    "edge_kind": "subject_of",
+    "from_ref": "case:11111111-1111-4111-8111-111111111111",
+    "provenance": "operator",
+    "role": null,
+    "to_ref": "person:22222222-2222-4222-8222-222222222222",
+    "valid_from": "2026-01-01",
+    "valid_to": null
+  },
+  "entity": "case",
+  "event_id": "00000000-0000-4000-8000-0000000000ee",
+  "kind": "linked",
+  "name": "Example",
+  "pid": "11111111-1111-4111-8111-111111111111",
+  "schema_version": 1,
+  "seq": 1
+}

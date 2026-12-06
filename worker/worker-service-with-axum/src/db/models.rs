@@ -15,12 +15,12 @@
 //! `query_as!` directly.
 //!
 //! Four rows leave this layer as `time` types, which the code above
-//! `src/db/` is written against: [`audit_log::Model`] (the hash chain binds its timestamp, and
-//! the audit endpoints serialize it), [`worker_assessments::Model`] (its
-//! digest binds its dates), [`entity_links::Model`] and
-//! [`event_outbox::Model`]. Each is filled from
+//! `src/db/` is written against: [`audit_log::Model`](crate::db::models::audit_log::Model) (the hash chain binds its timestamp, and
+//! the audit endpoints serialize it), [`worker_assessments::Model`](crate::db::models::worker_assessments::Model) (its
+//! digest binds its dates), `entity_links::Model` and
+//! [`event_outbox::Model`](crate::db::models::event_outbox::Model). Each is filled from
 //! a `chrono` twin (`*Raw`, crate-private) that `query_as!` fills, converted
-//! at the edge by [`super::convert`], so nothing above `src/db/` changes.
+//! at the edge by `super::convert`, so nothing above `src/db/` changes.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;

@@ -164,9 +164,9 @@ pub async fn boot_verifier() -> Verifier {
 /// `Verifier::from_paseto_keys_url`, the `authentication-verifier`
 /// `fetch` feature) and build a verifier expecting the
 /// `THING_TOKEN_ISSUER` / `THING_TOKEN_AUDIENCE` claims (same defaults
-/// as [`verifier_from_env`]). On success the fetched key set wins (an
+/// as `verifier_from_env`). On success the fetched key set wins (an
 /// info log records the source); on any transport / status / parse
-/// failure a warning is logged and the [`verifier_from_env`] path is
+/// failure a warning is logged and the `verifier_from_env` path is
 /// used instead — the service always boots.
 #[cfg(feature = "paseto")]
 pub async fn verifier_from_url_or_env(url: &str) -> Verifier {

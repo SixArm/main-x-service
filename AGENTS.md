@@ -191,10 +191,13 @@ discovers the ~55 crates and feeds them to each stage.
 | Stage | Command | Notes |
 |---|---|---|
 | `fmt` | `cargo fmt --check` | one pass over every crate |
-| `docs` | index + content scan | repo-wide, no build: the agents directory is lowercase ([spec](spec/agents-directory-name-is-lowercase/index.md)) |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` | `-D warnings` is what keeps `#![warn(clippy::pedantic)]` at zero |
+| `docs` | index + content scan | repo-wide, no build: the agents directory is lowercase ([spec](spec/agents-directory-name-is-lowercase/index.md)), and no tracked or untracked-unignored file holds a recognisable credential (`scripts/check-secrets.py`; exceptions in `ci/secret-scan-allow.txt`) |
+| `clippy` | `cargo clippy --all-targets -- -D warnings` | `-D warnings` is what keeps `#![warn(clippy::pedantic)]` at zero; a crate with a `fluvio` feature is linted again with it on |
+| `rustdoc` | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | skips the crates still listed in [`ci/rustdoc-exempt.txt`](ci/rustdoc-exempt.txt), which only shrinks |
 | `test` | `cargo test` | DB-gated suites stay skipped |
-| `test-db` | `cargo test -- --ignored` | only crates enrolled in [`ci/db-suites.txt`](ci/db-suites.txt), against a Postgres service |
+| `test-db` | `cargo test -- --ignored` | only crates enrolled in [`ci/db-suites.txt`](ci/db-suites.txt), against a Postgres service; first runs every down migration, which must leave nothing behind, and migrates up again |
+| `upstream-contract` | `scripts/case-folder-contract-test.py` | case-folder's HTTP clients against live thing and event services |
+| `image-smoke` | `scripts/image-smoke-test.py <crate>` | boots each service image against Postgres, runs its migrations and calls a database route; GitHub only ([container-scan.yml](.github/workflows/container-scan.yml)) |
 | `deny` | `cargo deny check` | advisories + licences, where a `deny.toml` exists |
 | `evidence` | SBOM render | IEC 62304 §8.1.2 / FD&C §524B |
 | `fuzz` | `cargo +nightly fuzz run <target>` | `FUZZ_SECONDS` (default 30) per target, for the `fuzz/` sub-crates; a short smoke, not exhaustive fuzzing |
@@ -210,9 +213,9 @@ from [`ci/msrv.txt`](ci/msrv.txt), and enforced by the `msrv` stage. The
 deliberately ahead of the MSRV; they are distinct numbers with distinct jobs
 (§3 of the policy doc). `make ci-minimum-supported-rust-version` checks and
 tests both N-2 and N-1. The binding constraint is still
-the dependency graph, not our code: axa 0.11 requires 1.97 (sqlx 0.9
-requires 1.94), so the MSRV sits one release above the floor, and an axa
-release that raises its `rust-version` raises ours with it. See
+the dependency graph, not our code: axa 0.24 requires 1.98 (sqlx 0.9
+requires 1.94), which is the MSRV exactly, so an axa release that raises
+its `rust-version` raises ours with it. See
 [`spec/rust-msrv-n-minus-2/index.md`](spec/rust-msrv-n-minus-2/index.md) for the
 policy and the bump procedure.
 
@@ -233,7 +236,7 @@ scripts/ci-check.sh test-db care-pathway/care-pathway-service-with-axum
 ### Before pushing
 
 A local **fast** pass is expected before every push: `make ci`
-(`scripts/ci-local.sh fast`) runs `fmt`, `docs`, `clippy` and `test` on
+(`scripts/ci-local.sh fast`) runs `fmt`, `docs`, `clippy`, `rustdoc` and `test` on
 the crates the change touches, plus `check`, `vitest` and `lint` on the
 front-ends it touches. `make ci-full` adds `deny`, `msrv`, `bench`,
 `test-db` and the front-end builds and enrolled Playwright suites. A
@@ -241,7 +244,8 @@ stage that cannot run says `SKIPPED`, and the run is not then a full
 pass. `make hooks` opts a clone in to a pre-push hook that runs the
 fast tier under `CI_LOCAL_BUDGET` (default 600 s) and refuses the push
 when it fails or runs out of time; `git push --no-verify` skips it.
-Hosted CI still runs on every push. See
+`scripts/ci-container.sh` runs a stage on Linux, in the CI image
+(`--platform linux/amd64` for the CI architecture, about 3× slower). Hosted CI still runs on every push. See
 [`spec/local-ci`](spec/local-ci/index.md).
 
 ### The local test database

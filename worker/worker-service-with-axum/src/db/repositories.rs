@@ -1,4 +1,4 @@
-//! Repository layer translating between domain [`Worker`]s and their rows.
+//! Repository layer translating between domain [`Worker`](crate::models::worker::Worker)s and their rows.
 //!
 //! [`WorkerRepository`] is the async trait the API depends on;
 //! [`PgWorkerRepository`] is the `PostgreSQL` implementation over sqlx. The
@@ -15,14 +15,15 @@
 //! ## Record digests (INT-V1)
 //!
 //! Each write stamps the record's digests **over the record as stored**,
-//! read back inside the write's own transaction ([`stamp_digests`]), not
+//! read back inside the write's own transaction (`stamp_digests`), not
 //! over the value the caller sent. The two differ: storage drops an
 //! address's `use_type` and truncates a time of death to microseconds, so
 //! a digest over the caller's value made a fresh record fail
 //! `/api/records/verify`.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::models::{
@@ -445,7 +446,7 @@ async fn apply_update_rows(conn: &mut PgConnection, worker: &Worker) -> Result<(
 /// # Errors
 ///
 /// When the record cannot be read back or serialized, or the update fails.
-async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<()> {
+pub(crate) async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let row = fetch_worker_row(conn, id, true).await?.ok_or_else(|| {
         crate::Error::Validation("worker not found while stamping digests".into())
     })?;
@@ -825,12 +826,40 @@ pub trait WorkerRepository: Send + Sync {
     /// Returns an error if the update fails.
     async fn delete(&self, id: &Uuid, ctx: &AuditContext) -> Result<()>;
 
+    /// Ids of workers not deleted whose family name is `family` and who share
+    /// the birth date or the first given name, ignoring case. Those with the
+    /// birth date come first, `limit` at most.
+    async fn ids_sharing_name(
+        &self,
+        family: &str,
+        given: Option<&str>,
+        birth_date: Option<chrono::NaiveDate>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>>;
+
+    /// Ids of workers not deleted holding any of `keys` as a tax ID, an
+    /// identifier value or a document number, `limit` at most. A key is
+    /// lower case with only ASCII letters and digits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    async fn ids_sharing_identifier(&self, keys: &[String], limit: i64) -> Result<Vec<Uuid>>;
+
     /// Returns a page of active, non-deleted workers.
     ///
     /// # Errors
     ///
     /// Returns an error if a database query fails.
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Worker>>;
+
+    /// Up to `limit` active workers in id order, from after the id
+    /// `after`: the batch scan's walk. A position by id, unlike an offset,
+    /// holds when rows are deleted or merged (AUD-M22).
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Worker>>;
+
+    /// Whether the row `id` exists, soft-deleted or not.
+    async fn row_exists(&self, id: &Uuid) -> Result<bool>;
 
     /// Returns a deterministic page of workers for bulk export (`NW-14`),
     /// optionally including inactive and soft-deleted records while still
@@ -889,6 +918,63 @@ impl PgWorkerRepository {
         self
     }
 
+    /// Move the duplicate's cross-service edges to the survivor (AUD-M24)
+    /// and, under the outbox transport, enqueue `linked` for a moved edge
+    /// and `unlinked` for a withdrawn one. Called after the `merged` event
+    /// is enqueued, so consumers see the merge first. Returns the edges.
+    async fn move_links(
+        &self,
+        conn: &mut PgConnection,
+        survivor: &Worker,
+        duplicate_id: &Uuid,
+    ) -> Result<Vec<crate::db::models::entity_links::Model>> {
+        let (moved, withdrawn) =
+            crate::db::entity_links::move_to_survivor(conn, *duplicate_id, survivor.id).await?;
+        if self.transport.is_outbox() {
+            for link in &moved {
+                let kind = EventKind::Linked;
+                crate::api::rest::links::enqueue_link_event(conn, survivor, link, None, kind)
+                    .await?;
+            }
+            for link in &withdrawn {
+                let kind = EventKind::Unlinked;
+                crate::api::rest::links::enqueue_link_event(conn, survivor, link, None, kind)
+                    .await?;
+            }
+        }
+        Ok(moved.into_iter().chain(withdrawn).collect())
+    }
+
+    /// Best-effort audit rows for the edges a merge moved or withdrew,
+    /// like the merge's own rows.
+    async fn log_moved_links(
+        &self,
+        links: &[crate::db::models::entity_links::Model],
+        duplicate_id: &Uuid,
+        context: &AuditContext,
+    ) {
+        let Some(ref audit_log) = self.audit_log else {
+            return;
+        };
+        let actor = super::audit::AuditActor {
+            user_id: context.user_id.as_deref(),
+            ip_address: context.ip_address.as_deref(),
+            user_agent: context.user_agent.as_deref(),
+        };
+        for link in links {
+            let was = serde_json::json!({ "from_pid": duplicate_id });
+            let Ok(row) = serde_json::to_value(link) else {
+                continue;
+            };
+            if let Err(e) = audit_log
+                .log_update("worker_link", link.id, was, row, &actor)
+                .await
+            {
+                tracing::warn!("failed to audit a merged worker link: {e}");
+            }
+        }
+    }
+
     /// When the outbox transport is active, enqueue one `event_outbox`
     /// row for `kind` applied to `worker` **on `conn`** — pass the open
     /// transaction so the row commits with the entity write (the outbox
@@ -935,6 +1021,20 @@ impl PgWorkerRepository {
     /// Publishes `event` if a publisher is configured; logs (but swallows) any
     /// publish error so a streaming failure never aborts the database write.
     fn publish_event(&self, event: crate::streaming::WorkerEvent) {
+        // Every committed write comes here once, whichever API made it. A
+        // merge announces its duplicate as `Deleted` too.
+        match &event {
+            crate::streaming::WorkerEvent::Created { .. } => {
+                crate::metrics::METRICS.worker_created_total.inc();
+            }
+            crate::streaming::WorkerEvent::Updated { .. } => {
+                crate::metrics::METRICS.worker_updated_total.inc();
+            }
+            crate::streaming::WorkerEvent::Deleted { .. } => {
+                crate::metrics::METRICS.worker_deleted_total.inc();
+            }
+            _ => {}
+        }
         if let Some(ref publisher) = self.event_publisher
             && let Err(e) = publisher.publish(event)
         {
@@ -1345,6 +1445,8 @@ impl WorkerRepository for PgWorkerRepository {
             }
         }
 
+        let links = self.move_links(&mut txn, survivor, duplicate_id).await?;
+
         txn.commit().await?;
 
         let result = self
@@ -1380,6 +1482,7 @@ impl WorkerRepository for PgWorkerRepository {
             self.log_audit("DELETE", *duplicate_id, Some(dup_json), None, ctx)
                 .await;
         }
+        self.log_moved_links(&links, duplicate_id, ctx).await;
 
         Ok(result)
     }
@@ -1422,6 +1525,81 @@ impl WorkerRepository for PgWorkerRepository {
         }
 
         Ok(())
+    }
+
+    async fn ids_sharing_name(
+        &self,
+        family: &str,
+        given: Option<&str>,
+        birth_date: Option<chrono::NaiveDate>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT p.id AS "id!"
+             FROM workers p JOIN worker_names n ON n.worker_id = p.id
+             WHERE p.deleted_at IS NULL AND LOWER(n.family) = LOWER($1)
+               AND (p.birth_date = $2 OR LOWER(n.given[1]) = LOWER($3))
+             GROUP BY p.id, p.birth_date
+             ORDER BY (p.birth_date = $2) IS TRUE DESC, p.id
+             LIMIT $4"#,
+            family,
+            birth_date,
+            given,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn ids_sharing_identifier(&self, keys: &[String], limit: i64) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT p.id AS "id!" FROM workers p
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(p.tax_id, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             UNION
+             SELECT p.id FROM worker_identifiers i JOIN workers p ON p.id = i.worker_id
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(i.value, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             UNION
+             SELECT p.id FROM worker_documents d JOIN workers p ON p.id = d.worker_id
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(d.number, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             LIMIT $2"#,
+            keys,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Worker>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT id FROM workers
+             WHERE deleted_at IS NULL AND active = true
+               AND ($1::uuid IS NULL OR id > $1)
+             ORDER BY id ASC
+             LIMIT $2",
+            after,
+            to_i64(limit),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let mut workers = Vec::new();
+        for id in ids {
+            if let Some(worker) = self.get_by_id(&id).await? {
+                workers.push(worker);
+            }
+        }
+        Ok(workers)
+    }
+
+    async fn row_exists(&self, id: &Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM workers WHERE id = $1) AS "exists!""#,
+            id,
+        )
+        .fetch_one(&self.db)
+        .await?)
     }
 
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Worker>> {
@@ -1469,18 +1647,7 @@ impl WorkerRepository for PgWorkerRepository {
         let ids = sqlx::query_scalar!(
             "SELECT w.id
              FROM workers w
-             WHERE NOT (
-                 w.deleted_at IS NOT NULL
-                 AND w.active = FALSE
-                 AND w.gender = 'unknown'
-                 AND w.content_hash IS NULL
-                 AND EXISTS (
-                     SELECT 1 FROM worker_names n
-                     WHERE n.worker_id = w.id
-                       AND n.family = '(erased)'
-                       AND n.is_primary = TRUE
-                 )
-             )
+             WHERE w.erased_at IS NULL
              ORDER BY w.id ASC
              LIMIT $1 OFFSET $2",
             to_i64(limit),
@@ -1564,6 +1731,18 @@ pub async fn rows_for_verification(db: &PgPool, limit: i64) -> Result<Vec<Stored
     Ok(rows)
 }
 
+/// The worker `id` as stored, soft-deleted or not, for integrity
+/// verification and re-signing. `get_by_id` hides a soft-deleted row, so
+/// reading through it left deleted records unchecked (AUD-C11).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Worker>> {
+    let mut conn = db.acquire().await?;
+    read_worker(&mut conn, id, true).await
+}
+
 /// Up to `limit` `workers` rows carrying a MAC, in id order — the
 /// `integrity_resign` task's walk.
 ///
@@ -1600,6 +1779,159 @@ pub async fn set_content_mac(db: &PgPool, id: Uuid, mac: Option<String>) -> Resu
         return Err(not_updated());
     }
     Ok(())
+}
+
+/// Ids of the workers that belong in the search index (every one not
+/// deleted), in id order, `limit` of them after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM workers
+         WHERE deleted_at IS NULL AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Minimal projection of a `workers` row used by [`search_changes_after`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Worker identifier.
+    pub id: Uuid,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
+    /// Soft-delete / Art. 17 erasure timestamp, if any.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE worker_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `workers` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
+    db: &PgPool,
+    after: (i64, Uuid),
+    before_xid: i64,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, p.deleted_at
+         FROM worker_search_changes c
+         JOIN workers p ON p.id = c.worker_id
+         WHERE (c.change_xid, c.worker_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.worker_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchLagSnapshot {
+    /// Rows after the cursor that the replica has not applied.
+    pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
+}
+
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
+    db: &PgPool,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
+) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM worker_search_changes c
+           JOIN workers p ON p.id = c.worker_id
+           WHERE (c.change_xid, c.worker_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.worker_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
 }
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path. They

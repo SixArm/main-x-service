@@ -1,6 +1,6 @@
 //! Amenity features of a [`Place`](crate::models::place::Place).
 //!
-//! [`AmenityFeature`] models
+//! [`AmenityFeature`](crate::models::amenity::AmenityFeature) models
 //! [schema.org/LocationFeatureSpecification](https://schema.org/LocationFeatureSpecification):
 //! a named feature with an optional value. The value distinguishes a present
 //! boolean amenity (`"Elevator"`, no value) from one with detail

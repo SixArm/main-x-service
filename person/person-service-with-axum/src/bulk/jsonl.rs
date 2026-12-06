@@ -1,16 +1,16 @@
 //! JSONL codec — the lossless reference format
 //! (`agents/share/bulk-import-export.md` §5).
 //!
-//! One [`Person`] per line, each line the person's API wire type (the
+//! One [`Person`](crate::models::person::Person) per line, each line the person's API wire type (the
 //! same Serde shape as `GET /api/persons/{id}`), so a JSONL round-trip is
 //! lossless including nested identifiers / names / addresses / contacts /
-//! documents. Reading is line-oriented and streaming: [`LineReader`] pulls
+//! documents. Reading is line-oriented and streaming: [`LineReader`](crate::bulk::jsonl::LineReader) pulls
 //! fixed-size chunks from an async source and yields one row at a time
 //! (bounded memory regardless of file size — SEC-B2), and the caller
-//! parses each with [`parse_line`], recording per-row parse errors (§7)
+//! parses each with [`parse_line`](crate::bulk::jsonl::parse_line), recording per-row parse errors (§7)
 //! rather than aborting the whole file.
 //!
-//! [`split_lines`] remains as the whole-buffer splitter for **encode-side**
+//! [`split_lines`](crate::bulk::jsonl::split_lines) remains as the whole-buffer splitter for **encode-side**
 //! round-trip checks and tests; the import path does not use it.
 
 use crate::models::Person;
@@ -75,13 +75,13 @@ pub fn split_lines(input: &[u8]) -> Result<Vec<String>> {
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 /// A **streaming** JSONL line reader (SEC-B2): pulls fixed-size chunks
-/// from an [`AsyncRead`] source and yields one complete line at a time,
+/// from an `AsyncRead` source and yields one complete line at a time,
 /// carrying a partial line across a chunk boundary.
 ///
 /// This is what replaced `split_lines_capped` — the whole-buffer splitter
 /// that materialised every row of the file as a `Vec<String>` before the
 /// first row was processed. Peak memory here is
-/// [`READ_CHUNK_BYTES`] + the current row, so it is bounded by
+/// `READ_CHUNK_BYTES` + the current row, so it is bounded by
 /// [`MAX_IMPORT_ROW_BYTES`](crate::bulk::MAX_IMPORT_ROW_BYTES) and
 /// **independent of the file size**.
 ///

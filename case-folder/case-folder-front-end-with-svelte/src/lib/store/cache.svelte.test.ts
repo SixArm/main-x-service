@@ -62,6 +62,7 @@ beforeEach(() => {
         folders: { total: 0, inCabinet: 0, inTransit: 0 },
         places: { buildings: 0, rooms: 0, cabinets: 0 },
         moves24h: 0,
+        historyTruncated: false,
     });
     cache.setFolders([]);
     cache.setPatients([]);

@@ -65,7 +65,7 @@ async fn require_auth_mw(req: Request, next: Next) -> Response {
 
 /// The axa application hooks for `care-pathway-service`.
 ///
-/// Implements [`Hooks`] to register routes, background workers, and the
+/// Implements `Hooks` to register routes, background workers, and the
 /// truncate/seed lifecycle; the binary entrypoint drives it via the
 /// axa CLI.
 pub struct App;
@@ -159,13 +159,14 @@ impl App {
     /// reject-all fallback otherwise — the boot never fails on it), then
     /// wrap the assembled router in the blanket auth-enforcement layer.
     ///
-    /// Layered unconditionally; [`require_auth_mw`] is a near-noop unless
+    /// Layered unconditionally; `require_auth_mw` is a near-noop unless
     /// `CARE_PATHWAY_REQUIRE_AUTH` is on (see [`auth::require_auth`]).
     ///
     /// # Errors
     ///
     /// Infallible here; the signature is axa's.
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         // Seed the verifier before serving so `enforce()`/`AuthUser`
         // consult the boot-fetched key set from the first request on.
         auth::init_from_env().await;
@@ -186,6 +187,9 @@ impl App {
         // index, and the recovery path for an index directory that did
         // not survive a restart. A no-op on a normal boot.
         crate::tasks::search::spawn_reindex_if_empty(ctx.db.clone());
+        // Catch this replica's index up with writes made elsewhere or missed
+        // here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(ctx.db.clone())?;
         // Blanket auth enforcement, off by default and gated per-request by
         // `CARE_PATHWAY_REQUIRE_AUTH` (see `auth::require_auth`). Wired
         // unconditionally; the flag is the only switch. The version
@@ -305,7 +309,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::models::MIGRATOR`]).

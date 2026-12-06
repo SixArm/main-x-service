@@ -73,6 +73,8 @@ pub mod error;
 /// resource conversions, and search-parameter parsing for the mounted
 /// `/fhir` endpoints.
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// Matching engine: per-component similarity functions, the weighted
 /// scorer, and the adapter to the canonical `thing-matcher` crate.
 pub mod matching;
@@ -81,6 +83,8 @@ pub mod metrics;
 /// Domain models: the [`Thing`](models::thing::Thing) entity and its
 /// supporting value objects.
 pub mod models;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 /// Privacy controls: per-field masking and GDPR export.
 pub mod privacy;
 /// Durable event bus **Phase 3** relay: drains the `event_outbox` to an
@@ -89,8 +93,12 @@ pub mod privacy;
 pub mod relay;
 /// Tantivy-backed full-text search engine.
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 /// Event-streaming publisher for CRUD/merge operations.
 pub mod streaming;
+/// Command-line tasks.
+pub mod tasks;
 /// Data-quality validation and in-place normalization.
 pub mod validation;
 

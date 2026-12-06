@@ -4,6 +4,9 @@
 //! row in ascending `seq` order to an OpenTelemetry collector (`POST .../v1/logs`,
 //! `Content-Type: application/json`), advancing `siem_export_cursor.last_exported_seq`
 //! only after the collector returns a 2xx HTTP status (at-least-once delivery).
+//! A partial success also advances it: the batch's range and the rejected
+//! count go to `siem_export_rejections` and a counter, and are not replayed.
+//! Redirects are not followed.
 //!
 //! Security & privacy invariants:
 //! - Non-loopback plain `http://` endpoints are refused unless
@@ -234,6 +237,32 @@ fn read_token_file(path: &Path) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
+/// Most of a collector's response that is read.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// How many records a 2xx OTLP response says the collector rejected. An
+/// empty body or one without `partialSuccess` rejects none.
+fn rejected_records(body: &[u8]) -> Result<u64, String> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(0);
+    }
+    let parsed: Value =
+        serde_json::from_slice(body).map_err(|_| "collector response is not JSON".to_owned())?;
+    let Some(response) = parsed.as_object() else {
+        return Err("collector response is not a JSON object".to_owned());
+    };
+    let count = match response
+        .get("partialSuccess")
+        .and_then(|partial| partial.get("rejectedLogRecords"))
+    {
+        None | Some(Value::Null) => Some(0),
+        // A 64-bit integer is a string in OTLP's JSON mapping.
+        Some(Value::String(count)) => count.parse().ok(),
+        Some(count) => count.as_u64(),
+    };
+    count.ok_or_else(|| "collector response has an unreadable rejected count".to_owned())
+}
+
 /// Build an HTTP client configured with the `aws-lc-rs` rustls provider and timeout.
 ///
 /// # Errors
@@ -243,6 +272,9 @@ pub fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
         .timeout(timeout)
+        // A followed redirect turns the POST into a GET, whose 200 would
+        // read as delivery.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("failed to build SIEM HTTP client: {e}"))
 }
@@ -346,13 +378,13 @@ async fn post_batch(
     client: &reqwest::Client,
     config: &SiemConfig,
     rows: &[AuditRow],
-) -> Result<(), SiemExportError> {
+) -> Result<u64, SiemExportError> {
     let payload = build_otlp_payload(rows);
     let mut req = client.post(&config.endpoint).json(&payload);
     if let Some(token) = &config.bearer_token {
         req = req.bearer_auth(token);
     }
-    let resp = req
+    let mut resp = req
         .send()
         .await
         .map_err(|e| SiemExportError::Http(format!("request failed: {e}")))?;
@@ -362,7 +394,20 @@ async fn post_batch(
             resp.status()
         )));
     }
-    Ok(())
+    let mut body = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| SiemExportError::Http(format!("reading the response failed: {e}")))?
+    {
+        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(SiemExportError::Http(
+                "collector response is too large".to_owned(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    rejected_records(&body).map_err(SiemExportError::Http)
 }
 
 /// Export up to `config.batch_size` unexported `audit_log` rows after the
@@ -383,9 +428,27 @@ pub async fn export_once(
     if rows.is_empty() {
         return Ok(0);
     }
-    post_batch(client, config, &rows).await?;
+    let rejected = post_batch(client, config, &rows).await?;
     let new_cursor = rows.last().map_or(cursor, |r| r.seq);
-    audit_repo::siem_cursor_advance(db, new_cursor).await?;
+    if rejected == 0 {
+        audit_repo::siem_cursor_advance(db, new_cursor).await?;
+    } else {
+        // Not replayed: OTLP forbids retrying a partial success, and a
+        // collector that rejects a record will reject it again.
+        let first = rows.first().map_or(new_cursor, |r| r.seq);
+        let batch = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+        let rejected = i64::try_from(rejected).unwrap_or(i64::MAX).min(batch);
+        audit_repo::siem_record_rejection(db, first, new_cursor, batch, rejected).await?;
+        crate::metrics::METRICS
+            .siem_rejected_records_total
+            .inc_by(u32::try_from(rejected).map_or(f64::from(u32::MAX), f64::from));
+        tracing::error!(
+            rejected,
+            first_seq = first,
+            last_seq = new_cursor,
+            "SIEM collector rejected records; recorded in siem_export_rejections, not replayed"
+        );
+    }
     Ok(rows.len())
 }
 
@@ -433,6 +496,21 @@ mod tests {
     use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    /// What the real export client negotiates (`spec/post-quantum-cryptography`).
+    #[tokio::test]
+    async fn the_export_client_negotiates_the_post_quantum_hybrid() {
+        let server = crate::tls_probe::https();
+        let client = build_http_client(Duration::from_secs(5)).expect("client");
+
+        let sent = client
+            .post(format!("https://localhost:{}/v1/logs", server.port))
+            .send()
+            .await;
+
+        assert!(sent.is_err(), "the certificate is not trusted");
+        assert_eq!(server.group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
     use uuid::Uuid;
 
     fn sample_audit_row() -> AuditRow {
@@ -513,6 +591,51 @@ mod tests {
         assert_eq!(find("audit.hash").unwrap()["stringValue"], "h256");
         assert_eq!(find("audit.hash_sha3").unwrap()["stringValue"], "h3");
         assert_eq!(find("audit.mac").unwrap()["stringValue"], "hmac");
+    }
+
+    #[test]
+    fn reads_the_rejected_count_from_a_success_response() {
+        for (body, rejected) in [
+            ("", 0),
+            ("{}", 0),
+            (r#"{"partialSuccess":{}}"#, 0),
+            (r#"{"partialSuccess":{"errorMessage":"deprecated"}}"#, 0),
+            (r#"{"partialSuccess":{"rejectedLogRecords":"2"}}"#, 2),
+            (r#"{"partialSuccess":{"rejectedLogRecords":3}}"#, 3),
+        ] {
+            assert_eq!(rejected_records(body.as_bytes()), Ok(rejected), "{body}");
+        }
+        for body in [
+            "<html>proxy</html>",
+            "[]",
+            r#"{"partialSuccess":{"rejectedLogRecords":"many"}}"#,
+        ] {
+            assert!(rejected_records(body.as_bytes()).is_err(), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_delivery() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for reply in [
+                "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            ] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 16384];
+                let _ = sock.read(&mut buf).await.unwrap();
+                sock.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let url = format!("http://{addr}");
+        let cfg = parse_config(Some(&url), None, None, None, None, None)
+            .unwrap()
+            .unwrap();
+        let client = build_http_client(cfg.timeout).unwrap();
+
+        assert!(post_batch(&client, &cfg, &[]).await.is_err());
     }
 
     #[tokio::test]
@@ -640,5 +763,47 @@ mod tests {
         let bodies = server.await.unwrap();
         assert!(!bodies[1].contains("ignore-me"));
         assert!(bodies[1].contains("person-siem-test"));
+
+        // A collector that takes the batch but rejects a record in it.
+        sqlx::query!("DELETE FROM siem_export_rejections")
+            .execute(&db)
+            .await
+            .unwrap();
+        let before = audit_repo::siem_cursor_get(&db).await.unwrap();
+        repo.log_create("person", Uuid::new_v4(), json!({}), &ctx)
+            .await
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 16384];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let body = r#"{"partialSuccess":{"rejectedLogRecords":"1"}}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(reply.as_bytes()).await.unwrap();
+        });
+        let url = format!("http://{addr}");
+        let cfg = parse_config(Some(&url), None, None, None, None, None)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(export_once(&db, &client, &cfg).await.unwrap(), 1);
+        assert_eq!(export_once(&db, &client, &cfg).await.unwrap(), 0);
+        let after = audit_repo::siem_cursor_get(&db).await.unwrap();
+        let kept = sqlx::query!(
+            "SELECT first_seq, last_seq, batch_records, rejected_records
+             FROM siem_export_rejections"
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        assert!(after > before);
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].first_seq, kept[0].last_seq), (after, after));
+        assert_eq!((kept[0].batch_records, kept[0].rejected_records), (1, 1));
     }
 }

@@ -2,8 +2,8 @@
 //!
 //! This module owns a process-wide [`Registry`](prometheus::Registry)
 //! populated with a fixed set of auth-specific counters. Application code
-//! increments the global [`Metrics`] handle returned by
-//! [`Metrics::global`] (e.g. `Metrics::global().signup_total.inc()`). The
+//! increments the global [`Metrics`](crate::metrics::Metrics) handle returned by
+//! [`Metrics::global`](crate::metrics::Metrics::global) (e.g. `Metrics::global().signup_total.inc()`). The
 //! HTTP surface exposes the registry at `GET /metrics.prom` in Prometheus
 //! text-exposition format (see [`crate::controllers::metrics`]). Configure
 //! your scraper with `metrics_path: /metrics.prom`.
@@ -21,9 +21,9 @@
 //! — a metric label is high-cardinality and is exported in the clear, so
 //! putting a subject identifier there would leak personal data into the
 //! monitoring system. The only labelled metric is
-//! [`Metrics::http_requests_total`], whose labels are the HTTP method,
+//! [`Metrics::http_requests_total`](crate::metrics::Metrics::http_requests_total), whose labels are the HTTP method,
 //! the route *template* (never a concrete token or id), and the status
-//! code. The DB-free test [`tests::render_has_no_secret_labels`] pins this
+//! code. The DB-free test `tests::render_has_no_secret_labels` pins this
 //! contract.
 //!
 //! # Metric inventory
@@ -35,6 +35,7 @@
 //! | `auth_magic_link_redeemed_total` | counter | — |
 //! | `auth_signout_total` | counter | — |
 //! | `auth_rate_limited_total` | counter | — |
+//! | `auth_siem_rejected_records_total` | counter | — |
 //! | `http_requests_total` | counter vec | `method`, `path`, `status` |
 
 use prometheus::{Counter, Encoder, IntCounterVec, Opts, Registry, TextEncoder};
@@ -66,6 +67,8 @@ pub struct Metrics {
     /// HTTP requests, labeled by method, route template, and status code.
     /// Labels never contain a concrete token, email, or pid.
     pub http_requests_total: IntCounterVec,
+    /// Records the SIEM collector rejected from an accepted batch.
+    pub siem_rejected_records_total: Counter,
 }
 
 impl Metrics {
@@ -111,12 +114,19 @@ impl Metrics {
         )
         .expect("static counter-vec opts are always valid");
 
+        let siem_rejected_records_total = Counter::with_opts(Opts::new(
+            "auth_siem_rejected_records_total",
+            "Total records the SIEM collector rejected from accepted batches.",
+        ))
+        .expect("static counter opts are always valid");
+
         for c in [
             Box::new(signup_total.clone()) as Box<dyn prometheus::core::Collector>,
             Box::new(magic_link_issued_total.clone()),
             Box::new(magic_link_redeemed_total.clone()),
             Box::new(signout_total.clone()),
             Box::new(rate_limited_total.clone()),
+            Box::new(siem_rejected_records_total.clone()),
         ] {
             registry
                 .register(c)
@@ -134,6 +144,7 @@ impl Metrics {
             signout_total,
             rate_limited_total,
             http_requests_total,
+            siem_rejected_records_total,
         }
     }
 
@@ -167,6 +178,37 @@ impl Metrics {
 /// Content type for the Prometheus text-exposition format. Use this on
 /// HTTP responses serving [`Metrics::render`].
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// Count each answer in `http_requests_total`, labelled by route template.
+///
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
+pub async fn track_http_requests_mw(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
+    // A caller chooses the method, so only known ones name a series.
+    let method = match req.method().as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") => {
+            known.to_owned()
+        }
+        _ => "OTHER".to_owned(),
+    };
+    let response = next.run(req).await;
+    let status = response.status().as_u16().to_string();
+    let metrics = Metrics::global();
+    metrics
+        .http_requests_total
+        .with_label_values(&[&method, &path, &status])
+        .inc();
+    response
+}
 
 /// Tests for the Prometheus registry and text rendering. DB-free: they
 /// touch only the process-wide registry, never the database.

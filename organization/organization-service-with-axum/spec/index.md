@@ -188,6 +188,22 @@ are never fed to the matcher. See §8 and
       records, oldest first, capped at 200 000 — above the cap the
       table is a sample. `match` stays stateless (no frequencies).
 
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` records (1 to 1,000, default 1,000) as scan
+probes, newest first, and compares every pair of them. When the registry
+holds more, each probe MUST also be compared with its blocked candidates
+anywhere in the registry (as `check-duplicates`), and the response MUST
+carry `next_after` while records are left, which `after` continues from
+(AUD-M22). Calling until `next_after` is absent takes every record active
+throughout as a probe. A `limit` out of range or an unknown `after` is a
+`422`; a scan that needs the search index when it is unavailable is a
+`503`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).
+
 ## 7. Non-functional requirements
 
 controller-style; Postgres persistence; deterministic matching via the
@@ -210,11 +226,58 @@ embedded library; soft-delete with audit-friendly timestamps.
 | `ORGANIZATION_EVENT_RELAY_INTERVAL_SECS` | `5` | Relay drain-loop tick interval (floored at 1). |
 | `ORGANIZATION_SEARCH_INDEX_PATH` | `data/search-index` | Directory holding the Tantivy full-text index (`src/search/`), created if absent. The index is a **derived artifact**: Postgres remains the source of truth and every hit is resolved against it, so a stale index degrades (a missing hit) rather than corrupts (it can never resurrect a deleted record). If the directory cannot be opened, search and `check-duplicates` return `503` rather than an empty result. An **empty index over a non-empty table triggers a background rebuild at boot**, so an upgrade or a lost volume self-heals; `cargo run -- task search_reindex` rebuilds on demand. |
 | `ORGANIZATION_SEARCH_BOOT_REINDEX` | unset ⇒ **on** | Boot-time self-heal: when the index is empty **and** the table is not, rebuild in the background (`App::after_routes`). Falsy (`0`/`false`/`no`/`off`) ⇒ skip, for a deployment large enough to want the rebuild scheduled by hand. Anything else (including an unrecognised value) leaves it on, because the failure it prevents is silent. |
+| `ORGANIZATION_SEARCH_SYNC_INTERVAL_MS` | `1000` | Milliseconds between search catch-up passes; `0` turns catch-up off. A value that is not a whole number stops the boot. |
+| `ORGANIZATION_SEARCH_SYNC_BATCH_SIZE` | `200` | Rows read per catch-up page; at least 1, else the boot stops. |
 | `ORGANIZATION_EVENT_RETENTION_DAYS` | `7` | Outbox row TTL. **Enforced** by the Phase-3 relay's periodic `purge_published` (deletes `published_at < now() - INTERVAL '<n> days'`) when the relay runs ([`agents/share/event-bus.md`](../../../agents/share/event-bus.md) §3). |
 | `ORGANIZATION_BULK_ARTIFACT_DIR` | system temp dir + `organization-bulk-artifacts` | Base directory for BLK-5 bulk import/export artifacts (uploaded input, export output, error report) — `src/bulk/store.rs`, local-filesystem only this rollout step (§10.7). |
 | `OTLP_ENDPOINT` | unset ⇒ **off** | OTLP collector endpoint (`axa::opentelemetry`, started in `App::init_logger`). Unset or blank means export is off. Plain `http` is allowed to loopback only, unless `OTLP_ALLOW_INSECURE` is set. **Deliberately not `ORGANIZATION_`-prefixed** — one family-wide variable name, per [`agents/share/rust-tracing-opentelemetry-stack.md`](../../../agents/share/rust-tracing-opentelemetry-stack.md). |
 | `OTLP_SERVICE_NAME` | `organization-service` | `service.name` OTel resource attribute. Also deliberately unprefixed. |
 | `OTLP_ALLOW_INSECURE` | off | `true` allows plain `http` to a collector on another host; without it such an endpoint stops the service at boot, because spans carry what the logs do. |
+
+### Search catch-up (`tasks.md` AUD-G9)
+
+The index write runs on a blocking thread (`spawn_blocking`), never on the
+async runtime, so a slow write cannot hold up a request waiting for a
+database connection.
+A request's own index write (create, update, delete, merge, erasure) does
+the same, and the response waits for it (AUD-M21).
+
+Each replica keeps its own index. A write the replica missed, or one made by
+another replica or in SQL, MUST reach it without a rebuild, normally within
+5 seconds: undeleted organizations are indexed again and deleted ones removed.
+A change that commits late MUST still be read, and a failed index write MUST
+NOT move the replica's cursor past it. A payload that cannot be read is
+removed from the index, logged and counted, and MUST NOT hold the cursor back.
+
+A trigger records in `organization_search_changes` the writing transaction's
+id and time on every `organizations` write. The time is kept there because no
+statement advances `organizations.updated_at`. `search_sync::spawn` reads
+changes in `(change_xid, pid)` order and saves its cursor in
+`.search_sync_watermark.json` inside `ORGANIZATION_SEARCH_INDEX_PATH`, never
+past the oldest transaction running when the pass began. A cursor ahead of the
+database (a restore or a new cluster) is discarded, and ids carried over by a
+logical restore are re-stamped. A replica with no cursor reads every
+organization. `GET /metrics.prom` reports
+`organization_search_index_lag_seconds`,
+`organization_search_index_pending_records`,
+`organization_search_index_failures_total` and
+`organization_search_sync_batches_total`.
+
+### Request metrics
+
+Every answer MUST be counted in `http_requests_total` on
+`GET /metrics.prom`, labelled `path`, `status`, where `path` is the matched route
+template, or `unmatched`: never a raw path. Refusals, rate limits,
+timeouts and caught panics count too.
+
+### Outbox metrics
+
+`GET /metrics.prom` MUST report the event outbox, whether or not a relay
+runs: `organization_outbox_pending` (unpublished rows, counted up to 100000),
+`organization_outbox_oldest_pending_age_seconds`, `organization_outbox_sample_ok` (0 when
+the backlog could not be read within two seconds) and
+`organization_outbox_send_failures_total` (failed sends by this process's relay).
+A failed read MUST NOT fail the scrape.
 
 ## 8. Architecture
 
@@ -335,7 +398,7 @@ format. The metric set: `organization_created_total`,
 `organization_updated_total`, `organization_deleted_total`,
 `organization_merged_total` (counters incremented one per success path
 in the CRUD/merge handlers), plus a labelled `http_requests_total`
-(`path`/`status`) reserved for a future request middleware. Configure
+(`path`/`status`) counted by the request middleware (§7). Configure
 the scraper with `metrics_path: /metrics.prom`.
 
 ## 10. Persistence
@@ -856,7 +919,7 @@ organization is not a data subject.
   sink's lifetime), partitioned by record `pid` per §7. Config:
   `ORGANIZATION_FLUVIO_ENDPOINT` (the broker's SC address; unset ⇒
   `LoggingSink`, unchanged default behaviour) and `ORGANIZATION_EVENT_TOPIC`
-  (default `mxi.organization.events`). **No silent fallback**: an endpoint
+  (default `mxi-organization-events`). **No silent fallback**: an endpoint
   configured **without** the `fluvio` feature refuses to start the relay at
   all (logged at `error`), rather than a `LoggingSink` masquerade that
   would mark outbox rows `published_at` without ever reaching the broker
@@ -864,7 +927,7 @@ organization is not a data subject.
   "no fallback on an explicit backend choice" rule
   (`agents/share/bulk-import-export.md` §12). The initial connection
   retries indefinitely rather than falling back, for the same reason.
-  `compose.fluvio.yaml` + `Dockerfile.fluvio-cli` provision a local SC+SPU
+  `compose.fluvio.yaml` + `ci/fluvio/` provision a local SC+SPU
   broker (Fluvio's own documented Docker Compose layout, translated to
   this repo's Podman conventions) for opt-in manual runs; **not** wired
   into any automated CI stage. Tests: `cargo build`/`clippy --all-targets
@@ -887,7 +950,7 @@ organization is not a data subject.
   process-wide `prometheus::Registry` (`src/metrics.rs`, `OnceLock`)
   in text-exposition format; CRUD/merge handlers increment
   `organization_{created,updated,deleted,merged}_total`; a labelled
-  `http_requests_total` is declared for a future request middleware.
+  `http_requests_total` was declared then; AUD-M27 added the middleware.
   Brings parity with the older Axum services. DB-free render test +
   OpenAPI path test; `/metrics.prom` added to `auth::is_public_path`.
 - [x] **Tantivy full-text search + fuzzy/phonetic + blocking**
@@ -1532,3 +1595,10 @@ import/export, key rotation + policy hot-reload (AU-2).
 ## 18. Change control
 
 Update this spec with any behavioural change; bump `CHANGELOG.md`.
+
+### Duplicate candidates among namesakes
+
+Duplicate detection scores up to 200 search candidates. When there are 200 it
+MUST also score every organization not deleted with exactly the probe's name,
+ignoring case, up to 1,000, with a warning at that limit. A duplicate check
+returns at most 200 results.

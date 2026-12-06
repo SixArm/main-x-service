@@ -10,7 +10,7 @@
 # Usage:
 #   scripts/ci-local.sh [fast|full]        (default: fast)
 #
-#   fast  fmt, docs, clippy, test on the crates the diff touches, plus
+#   fast  fmt, docs, clippy, rustdoc, test on the crates the diff touches, plus
 #         front-end check / vitest / lint on the front-ends it touches.
 #   full  fast, plus deny, msrv, bench, test-db (needs Postgres), and for
 #         front-ends build + the Playwright suites enrolled in
@@ -161,6 +161,7 @@ fi
 run fmt    all scripts/ci-check.sh fmt
 run docs   all scripts/ci-check.sh docs
 run clippy all scripts/ci-check.sh clippy
+run rustdoc all scripts/ci-check.sh rustdoc
 run test   all scripts/ci-check.sh test
 
 if [ "${TIER}" = full ]; then

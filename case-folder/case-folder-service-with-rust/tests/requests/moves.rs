@@ -273,6 +273,34 @@ async fn show_returns_single_move() {
     .await;
 }
 
+/// Pins: a cut-off history says so on every view built from it, and says
+/// nothing when it is whole.
+#[tokio::test]
+#[serial]
+async fn truncated_history_is_reported() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let folder = uuid::Uuid::new_v4();
+        let views = [
+            ("/api/moves".to_string(), "truncated"),
+            (format!("/api/folders/{folder}/history"), "truncated"),
+            ("/api/alerts".to_string(), "truncated"),
+            ("/api/stats".to_string(), "history_truncated"),
+        ];
+        for cut in [false, true] {
+            super::main_event_service().report_truncated(cut);
+            for (uri, field) in &views {
+                let response = request.get(uri).await;
+                assert_eq!(response.status_code(), 200, "{uri}");
+                let body: serde_json::Value = response.json();
+                assert_eq!(body[field].as_bool(), cut.then_some(true), "{uri}");
+            }
+        }
+        super::main_event_service().report_truncated(false);
+    })
+    .await;
+}
+
 /// Pins: `GET /api/moves/{id}` for an unknown id returns `404`.
 #[tokio::test]
 #[serial]
@@ -283,6 +311,51 @@ async fn show_unknown_move_returns_404() {
             .get("/api/moves/00000000-0000-0000-0000-000000000000")
             .await;
         assert_eq!(response.status_code(), 404);
+    })
+    .await;
+}
+
+/// Pins: a move whose folder cannot be updated is not reported as done
+/// (AUD-G5, D-8). It used to answer `201` while the folder still showed
+/// the old cabinet.
+#[tokio::test]
+#[serial]
+async fn move_is_not_reported_done_when_the_cabinet_update_fails() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let from = super::seed_location_chain("Cabinet MF-from");
+        let to = super::seed_location_chain("Cabinet MF-to");
+        let bob = super::seed_patient_in_main_patient_service("987 654 3210", "Bob Smith");
+        let folder = super::seed_folder(&bob, "Cardiology", Some(&from));
+        let body = serde_json::json!({
+            "folder_id": folder.id.to_string(),
+            "to_cabinet_id": to.id.to_string(),
+            "moved_by": "Joe Porter",
+        });
+
+        super::main_thing_service().set_cabinet_update_fails(true);
+        let failed = request.post("/api/moves").json(&body).await;
+        super::main_thing_service().set_cabinet_update_fails(false);
+
+        assert_eq!(failed.status_code(), 503);
+        let message = failed.json::<serde_json::Value>()["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // The audit event stays, and the caller is told so and what to do.
+        let event = super::main_event_service()
+            .snapshot()
+            .into_iter()
+            .find(|e| e.folder_id == folder.id)
+            .expect("the move event is recorded");
+        assert!(message.contains(&event.id.to_string()), "{message}");
+        assert!(message.contains("repeat the request"), "{message}");
+
+        let retried = request.post("/api/moves").json(&body).await;
+        assert_eq!(retried.status_code(), 201);
+        let stored = super::main_thing_service().snapshot();
+        let f = stored.iter().find(|f| f.id == folder.id).unwrap();
+        assert_eq!(f.cabinet_id, Some(to.id));
     })
     .await;
 }

@@ -2,17 +2,20 @@
 //!
 //! Each `person-service` replica maintains its own node-local Tantivy
 //! directory (`SEARCH_INDEX_PATH`). Inline write handlers keep the writing
-//! replica fresh on a best-effort basis, while [`SearchSynchronizer`]
-//! tails PostgreSQL `persons` changes via `(updated_at, id)` using a
-//! persisted per-replica watermark (`.search_sync_watermark.json`) and a
-//! short lookback window to absorb `CURRENT_TIMESTAMP` commit-visibility
-//! skew across concurrent transactions.
+//! replica fresh on a best-effort basis, while [`SearchSynchronizer`](crate::search_sync::SearchSynchronizer)
+//! tails PostgreSQL `persons` changes in `(change_xid, id)` order using a
+//! persisted per-replica watermark (`.search_sync_watermark.json`).
+//!
+//! `change_xid` is the writing transaction's id. A pass notes which
+//! transactions had finished when it began, and the watermark never moves
+//! past that point, so a change that commits late is still read. Rows above
+//! it are re-read by later passes and skipped if already applied
+//! (`tasks.md` AUD-C4).
 //!
 //! Search catch-up publishes lag and failure gauges/counters to
 //! [`crate::metrics::METRICS`] so operators can observe incomplete or
 //! degraded search state.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -24,7 +27,10 @@ use uuid::Uuid;
 use crate::Result;
 use crate::config::SearchConfig;
 use crate::db::PersonRepository;
-use crate::db::repositories::{SearchLagSnapshot, search_changes_since, search_lag_snapshot};
+use crate::db::repositories::{
+    SearchSnapshot, restamp_foreign_search_changes, search_changes_after, search_lag_snapshot,
+    search_snapshot,
+};
 use crate::metrics::METRICS;
 use crate::models::Person;
 use crate::search::SearchEngine;
@@ -32,21 +38,16 @@ use crate::search::SearchEngine;
 /// Filename inside `SEARCH_INDEX_PATH` storing the committed sync cursor.
 pub const WATERMARK_FILENAME: &str = ".search_sync_watermark.json";
 
-/// Overlap window re-scanned before the committed watermark to catch rows
-/// whose `CURRENT_TIMESTAMP` precedes an already-committed watermark while
-/// committing slightly later.
-pub const DEFAULT_LOOKBACK_WINDOW: Duration = Duration::from_secs(5);
-
 /// Documented per-replica search convergence SLA under normal operation.
 pub const DEFAULT_FRESHNESS_TARGET: Duration = Duration::from_secs(5);
 
-/// Persisted cursor representing the latest `(updated_at, id)` committed to
+/// Persisted `(change_xid, id)` cursor: every change at or before it is in
 /// this replica's Tantivy index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SearchWatermark {
-    /// Database `updated_at` of the newest synchronized row.
-    pub updated_at: DateTime<Utc>,
-    /// Tie-breaking person UUID for rows sharing the same `updated_at`.
+    /// Writing transaction id.
+    pub xid: i64,
+    /// Tie-breaking person UUID for rows written by one transaction.
     pub id: Uuid,
 }
 
@@ -57,16 +58,14 @@ pub struct SearchSyncConfig {
     pub index_path: PathBuf,
     /// Interval between catch-up polling passes.
     pub poll_interval: Duration,
-    /// Maximum rows fetched per pass.
+    /// Maximum rows fetched per page.
     pub batch_size: u64,
-    /// Overlap window re-checked behind the persisted watermark.
-    pub lookback_window: Duration,
 }
 
 /// Summary of one catch-up pass or drain.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyncOutcome {
-    /// Total rows inspected from PostgreSQL (before lookback deduplication).
+    /// Total rows read from PostgreSQL, already-applied ones included.
     pub fetched: usize,
     /// Active documents upserted into the search index.
     pub upserted: usize,
@@ -77,15 +76,15 @@ pub struct SyncOutcome {
 /// Lag report emitted by [`SearchSynchronizer::refresh_lag_metrics`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LagReport {
-    /// Estimated age in seconds between PostgreSQL's latest update and the watermark.
+    /// Age in seconds of the oldest change not yet applied.
     pub lag_seconds: f64,
-    /// Number of rows in PostgreSQL newer than the replica's watermark.
+    /// Rows changed and not yet applied by this replica.
     pub pending_records: i64,
 }
 
 /// Abstraction over a writable local search index so catch-up failure paths
 /// can be deterministically tested alongside [`SearchEngine`].
-pub trait SearchIndexSink: Send + Sync {
+pub trait SearchIndexSink: Send + Sync + 'static {
     /// Atomically apply a batch of active record upserts and deleted person IDs.
     ///
     /// # Errors
@@ -125,7 +124,7 @@ pub fn load_watermark(index_path: &Path) -> Option<SearchWatermark> {
             tracing::warn!(
                 path = %path.display(),
                 error = %err,
-                "Ignoring corrupt search watermark; replica will rebuild from Postgres"
+                "Ignoring unreadable search watermark; replica will rebuild from Postgres"
             );
             None
         }
@@ -152,41 +151,16 @@ pub fn save_watermark(index_path: &Path, watermark: SearchWatermark) -> Result<(
     Ok(())
 }
 
-/// Compute non-negative lag in seconds from a [`SearchLagSnapshot`], replica
-/// watermark, and reference current timestamp.
-#[must_use]
-pub fn compute_lag_seconds(
-    snapshot: SearchLagSnapshot,
-    watermark: Option<SearchWatermark>,
-    now: DateTime<Utc>,
-) -> f64 {
-    if snapshot.pending_records <= 0 {
-        return 0.0;
-    }
-    match (snapshot.latest_updated_at, watermark) {
-        (Some(latest), Some(wm)) => {
-            let secs = (latest - wm.updated_at)
-                .to_std()
-                .map_or(0.0, |d| d.as_secs_f64());
-            secs.max(0.001)
-        }
-        (Some(latest), None) => {
-            let secs = (now - latest).to_std().map_or(0.0, |d| d.as_secs_f64());
-            secs.max(0.001)
-        }
-        (None, _) => 0.0,
-    }
-}
-
 /// Per-replica catch-up synchronizer reading PostgreSQL `persons` changes
 /// and updating a local [`SearchIndexSink`].
 pub struct SearchSynchronizer<S: SearchIndexSink> {
     db: PgPool,
     repo: Arc<dyn PersonRepository>,
-    sink: S,
+    sink: Arc<S>,
     config: SearchSyncConfig,
     watermark: Option<SearchWatermark>,
-    recent_seen: HashMap<Uuid, DateTime<Utc>>,
+    /// Versions applied at or above the watermark, which later passes re-read.
+    applied: HashMap<Uuid, i64>,
 }
 
 impl<S: SearchIndexSink> SearchSynchronizer<S> {
@@ -202,10 +176,10 @@ impl<S: SearchIndexSink> SearchSynchronizer<S> {
         Self {
             db,
             repo,
-            sink,
+            sink: Arc::new(sink),
             config,
             watermark,
-            recent_seen: HashMap::new(),
+            applied: HashMap::new(),
         }
     }
 
@@ -215,8 +189,8 @@ impl<S: SearchIndexSink> SearchSynchronizer<S> {
         self.watermark
     }
 
-    /// Fetch and apply one batch of PostgreSQL changes since the committed
-    /// watermark (minus `lookback_window`).
+    /// Fetch and apply one page of PostgreSQL changes after the committed
+    /// watermark.
     ///
     /// If writing to the index sink fails, `METRICS.person_search_index_failures_total`
     /// is incremented, lag metrics are refreshed, and the committed watermark is
@@ -227,33 +201,78 @@ impl<S: SearchIndexSink> SearchSynchronizer<S> {
     /// Returns an error if PostgreSQL queries, record hydration, sink indexing,
     /// or watermark persistence fail.
     pub async fn sync_once(&mut self) -> Result<SyncOutcome> {
-        let lookback = chrono::Duration::from_std(self.config.lookback_window)
-            .unwrap_or_else(|_| chrono::Duration::seconds(5));
-        let since_ts = self.watermark.map(|wm| wm.updated_at - lookback);
-        let since_id = Uuid::nil();
+        let (snapshot, start) = self.begin_pass().await?;
+        let (outcome, _) = self.sync_page(snapshot, start).await?;
+        let _ = self.refresh_lag_metrics().await;
+        Ok(outcome)
+    }
 
-        let rows =
-            search_changes_since(&self.db, since_ts, since_id, self.config.batch_size).await?;
+    /// Apply every page of changes visible when the pass began. The watermark
+    /// is saved after each page, so a restart resumes part of the way through.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::sync_once`].
+    pub async fn sync_until_caught_up(&mut self) -> Result<SyncOutcome> {
+        let (snapshot, mut cursor) = self.begin_pass().await?;
+        let mut total = SyncOutcome::default();
+        loop {
+            let (step, next) = self.sync_page(snapshot, cursor).await?;
+            total.fetched += step.fetched;
+            total.upserted += step.upserted;
+            total.deleted += step.deleted;
+            let Some(next) = next else { break };
+            cursor = next;
+        }
+        let _ = self.refresh_lag_metrics().await;
+        Ok(total)
+    }
+
+    /// The transaction bounds of a new pass and where it starts reading.
+    async fn begin_pass(&mut self) -> Result<(SearchSnapshot, SearchWatermark)> {
+        let restamped = restamp_foreign_search_changes(&self.db).await?;
+        if restamped > 0 {
+            tracing::warn!(
+                restamped,
+                "re-stamped search changes from a restored database"
+            );
+        }
+        let snapshot = search_snapshot(&self.db).await?;
+        // A watermark ahead of the database belongs to another database
+        // history (a restore or a new cluster): read everything again.
+        if self.watermark.is_some_and(|wm| wm.xid > snapshot.xmin) {
+            tracing::warn!("search watermark is ahead of the database; rebuilding");
+            self.watermark = None;
+            self.applied.clear();
+        }
+        let start = self.watermark.unwrap_or(SearchWatermark {
+            xid: 0,
+            id: Uuid::nil(),
+        });
+        Ok((snapshot, start))
+    }
+
+    /// Apply the page after `cursor`; returns where the next page starts, or
+    /// `None` when this was the last.
+    async fn sync_page(
+        &mut self,
+        snapshot: SearchSnapshot,
+        cursor: SearchWatermark,
+    ) -> Result<(SyncOutcome, Option<SearchWatermark>)> {
+        let rows = search_changes_after(
+            &self.db,
+            (cursor.xid, cursor.id),
+            snapshot.xmax,
+            self.config.batch_size,
+        )
+        .await?;
 
         let mut upserts = Vec::new();
         let mut deletes = Vec::new();
-        let mut max_cursor: Option<SearchWatermark> = None;
-
         for row in &rows {
-            let cursor = SearchWatermark {
-                updated_at: row.updated_at,
-                id: row.id,
-            };
-            max_cursor = Some(max_cursor.map_or(cursor, |cur| cur.max(cursor)));
-
-            if self
-                .recent_seen
-                .get(&row.id)
-                .is_some_and(|seen_at| *seen_at >= row.updated_at)
-            {
+            if self.applied.get(&row.id) == Some(&row.change_xid) {
                 continue;
             }
-
             if row.deleted_at.is_none() && row.active {
                 if let Some(person) = self.repo.get_by_id(&row.id).await? {
                     upserts.push(person);
@@ -265,61 +284,55 @@ impl<S: SearchIndexSink> SearchSynchronizer<S> {
             }
         }
 
+        let (indexed_count, removed_count) = (upserts.len(), deletes.len());
         if !upserts.is_empty() || !deletes.is_empty() {
-            if let Err(err) = self.sink.apply_changes(&upserts, &deletes) {
+            // Tantivy writes block, so they run off the async runtime: on it
+            // they can hold up unrelated tasks, the one returning a database
+            // connection to the pool included.
+            let sink = Arc::clone(&self.sink);
+            let written =
+                tokio::task::spawn_blocking(move || sink.apply_changes(&upserts, &deletes))
+                    .await
+                    .unwrap_or_else(|join| {
+                        Err(crate::Error::Search(format!("search index task: {join}")))
+                    });
+            if let Err(err) = written {
                 METRICS.person_search_index_failures_total.inc();
                 let _ = self.refresh_lag_metrics().await;
                 return Err(err);
             }
             METRICS.person_search_sync_batches_total.inc();
         }
-
-        if let Some(candidate_wm) = max_cursor {
-            let advanced = self.watermark.is_none_or(|cur| candidate_wm > cur);
-            if advanced {
-                save_watermark(&self.config.index_path, candidate_wm)?;
-                self.watermark = Some(candidate_wm);
-            }
-        }
-
         for row in &rows {
-            self.recent_seen.insert(row.id, row.updated_at);
-        }
-        if let Some(wm) = self.watermark {
-            let prune_before = wm.updated_at - lookback;
-            self.recent_seen
-                .retain(|_, seen_at| *seen_at >= prune_before);
+            self.applied.insert(row.id, row.change_xid);
         }
 
-        let _ = self.refresh_lag_metrics().await;
-        Ok(SyncOutcome {
-            fetched: rows.len(),
-            upserted: upserts.len(),
-            deleted: deletes.len(),
-        })
-    }
-
-    /// Repeatedly run [`Self::sync_once`] until fewer than `batch_size` rows
-    /// are returned or the committed watermark stops advancing.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any error from [`Self::sync_once`].
-    pub async fn sync_until_caught_up(&mut self) -> Result<SyncOutcome> {
-        let mut total = SyncOutcome::default();
-        let batch_limit = usize::try_from(self.config.batch_size).unwrap_or(usize::MAX);
-        loop {
-            let prev_wm = self.watermark;
-            let step = self.sync_once().await?;
-            total.fetched += step.fetched;
-            total.upserted += step.upserted;
-            total.deleted += step.deleted;
-
-            if step.fetched < batch_limit || self.watermark == prev_wm {
-                break;
-            }
+        let last = rows.last().map(|row| SearchWatermark {
+            xid: row.change_xid,
+            id: row.id,
+        });
+        let full = u64::try_from(rows.len()).is_ok_and(|n| n >= self.config.batch_size);
+        let next = if full { last } else { None };
+        // Never past the oldest transaction still running when the pass began.
+        let settled = SearchWatermark {
+            xid: snapshot.xmin,
+            id: Uuid::nil(),
+        };
+        let reached = next.map_or(settled, |n| n.min(settled));
+        if self.watermark.is_none_or(|current| reached > current) {
+            save_watermark(&self.config.index_path, reached)?;
+            self.watermark = Some(reached);
+            self.applied.retain(|_, xid| *xid >= reached.xid);
         }
-        Ok(total)
+
+        Ok((
+            SyncOutcome {
+                fetched: rows.len(),
+                upserted: indexed_count,
+                deleted: removed_count,
+            },
+            next,
+        ))
     }
 
     /// Query PostgreSQL for pending rows and update the Prometheus search lag
@@ -329,13 +342,11 @@ impl<S: SearchIndexSink> SearchSynchronizer<S> {
     ///
     /// Returns [`crate::Error::Database`] if the lag snapshot query fails.
     pub async fn refresh_lag_metrics(&self) -> Result<LagReport> {
-        let snapshot = search_lag_snapshot(
-            &self.db,
-            self.watermark.map(|w| w.updated_at),
-            self.watermark.map_or(Uuid::nil(), |w| w.id),
-        )
-        .await?;
-        let lag_seconds = compute_lag_seconds(snapshot, self.watermark, Utc::now());
+        let after = self.watermark.map_or((0, Uuid::nil()), |w| (w.xid, w.id));
+        let snapshot = search_lag_snapshot(&self.db, after, &self.applied).await?;
+        let lag_seconds = snapshot
+            .oldest_pending_seconds
+            .map_or(0.0, |age| age.max(0.001));
         METRICS.person_search_index_lag_seconds.set(lag_seconds);
         METRICS
             .person_search_index_pending_records
@@ -363,7 +374,6 @@ pub fn spawn(
         index_path: PathBuf::from(&config.index_path),
         poll_interval: Duration::from_millis(config.sync_interval_ms),
         batch_size: config.sync_batch_size.max(1),
-        lookback_window: DEFAULT_LOOKBACK_WINDOW,
     };
 
     tokio::spawn(async move {
@@ -384,7 +394,6 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use tempfile::TempDir;
 
     #[test]
@@ -393,7 +402,7 @@ mod tests {
         assert_eq!(load_watermark(dir.path()), None);
 
         let wm = SearchWatermark {
-            updated_at: Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap(),
+            xid: 4_321,
             id: Uuid::new_v4(),
         };
         save_watermark(dir.path(), wm).unwrap();
@@ -401,65 +410,5 @@ mod tests {
 
         std::fs::write(watermark_path(dir.path()), b"{not-json").unwrap();
         assert_eq!(load_watermark(dir.path()), None);
-    }
-
-    #[test]
-    fn compute_lag_reports_zero_when_no_pending_and_positive_otherwise() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 10).unwrap();
-        let wm_ts = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 2).unwrap();
-        let latest = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 7).unwrap();
-        let wm = Some(SearchWatermark {
-            updated_at: wm_ts,
-            id: Uuid::new_v4(),
-        });
-
-        assert!(
-            compute_lag_seconds(
-                SearchLagSnapshot {
-                    latest_updated_at: Some(latest),
-                    pending_records: 0,
-                },
-                wm,
-                now,
-            )
-            .abs()
-                < f64::EPSILON
-        );
-
-        let lag = compute_lag_seconds(
-            SearchLagSnapshot {
-                latest_updated_at: Some(latest),
-                pending_records: 3,
-            },
-            wm,
-            now,
-        );
-        assert!((lag - 5.0).abs() < 1e-6, "expected 5s lag, got {lag}");
-
-        let tie_lag = compute_lag_seconds(
-            SearchLagSnapshot {
-                latest_updated_at: Some(wm_ts),
-                pending_records: 1,
-            },
-            wm,
-            now,
-        );
-        assert!(
-            (tie_lag - 0.001).abs() < 1e-6,
-            "same-timestamp pending tie should still report positive lag, got {tie_lag}"
-        );
-
-        let cold_lag = compute_lag_seconds(
-            SearchLagSnapshot {
-                latest_updated_at: Some(latest),
-                pending_records: 2,
-            },
-            None,
-            now,
-        );
-        assert!(
-            (cold_lag - 3.0).abs() < 1e-6,
-            "cold replica should report 3s lag, got {cold_lag}"
-        );
     }
 }

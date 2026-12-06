@@ -56,9 +56,11 @@ without it; elsewhere a missing key is a random one for that process.
 ### Where it applies
 
 organization, care-pathway, case, place and thing page this way,
-since 2026-11-07. person, worker, event and course still take a bounded
-`?offset=` through their own code, with no total header; moving them is
-an open task in repo [`tasks.md`](../../tasks.md).
+since 2026-11-07; person and worker since 2026-12-03; event's listing,
+search and review queue since 2026-12-05, as do course's search and
+review queue. person's, worker's, event's and course's searches answer an
+envelope rather than a bare array, and name the next page in `Link` the
+same way.
 
 ### Why no envelope
 

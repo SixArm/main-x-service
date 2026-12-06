@@ -102,6 +102,10 @@ pub struct VolumeShow {
     pub folders: Vec<responses::Folder>,
     /// Merged move history of the member folders, newest first.
     pub history: Vec<responses::Move>,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_truncated: bool,
 }
 
 /// Build the full view of a volume: its member folders and the merged
@@ -120,10 +124,11 @@ async fn volume_show(
         .collect();
     let member_ids: HashSet<Uuid> = members.iter().map(|f| f.id).collect();
 
-    let history_all = events
+    let log = events
         .list_for_patient(volume.patient_id)
         .await
         .unwrap_or_default();
+    let history_all = log.moves;
     let latest = latest_move_per_folder(&history_all);
 
     let folder_items: Vec<_> = members
@@ -150,6 +155,7 @@ async fn volume_show(
         volume: responses::volume(volume, label, members.len()),
         folders: folder_items,
         history,
+        history_truncated: log.truncated,
     }
 }
 
@@ -435,17 +441,17 @@ pub struct MoveVolumeInput {
 /// Errors: `404 Not Found` if the volume is missing; `422 Unprocessable
 /// Entity` for an invalid cabinet UUID; `503 Service Unavailable` if the
 /// Main Thing Service cannot list the volume's folders, before anything is
-/// written, or if a folder's move event cannot be recorded.
+/// written, or if a folder's move event cannot be recorded, or a folder's
+/// or the volume's own cabinet cannot be updated.
 ///
 /// Each folder follows the single-folder move's rule (`POST /api/moves`):
 /// its move event is recorded first, and its cabinet is updated only once
 /// that succeeds, so no folder moves without an entry in the audit log.
-/// The cabinet update after it is best-effort and logged. The moves are
-/// separate upstream writes with no transaction across them, so when an
-/// event fails part-way the folders before it have moved and the rest have
-/// not: the walk stops there, the volume's own cabinet is left as it was,
-/// and the `503` says how many moved. Repeating the request moves the
-/// rest.
+/// The moves are separate upstream writes with no transaction across them,
+/// so when a write fails part-way the folders before it have moved and the
+/// rest have not: the walk stops there, the volume's own cabinet is left as
+/// it was, and the `503` says how many moved. Repeating the request moves
+/// the rest (D-8).
 #[debug_handler]
 pub async fn move_volume(
     Extension(workers): Extension<Arc<dyn MainWorkerServiceClient>>,
@@ -463,20 +469,20 @@ pub async fn move_volume(
         }
     };
 
-    let to_cabinet_id = match input.to_cabinet_id.as_deref() {
-        None | Some("") => None,
-        Some(s) => {
-            if let Ok(u) = Uuid::parse_str(s) {
-                Some(u)
-            } else {
-                let mut errors = HashMap::new();
-                errors.insert(
-                    "to_cabinet_id".into(),
-                    "Provide a valid cabinet UUID, or null/omit to mark in transit.".into(),
-                );
-                return responses::unprocessable(errors);
-            }
-        }
+    // `null`/empty destination means "in transit"; otherwise parse it.
+    let Ok(to_cabinet_id) = input
+        .to_cabinet_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(Uuid::parse_str)
+        .transpose()
+    else {
+        let mut errors = HashMap::new();
+        errors.insert(
+            "to_cabinet_id".into(),
+            "Provide a valid cabinet UUID, or null/omit to mark in transit.".into(),
+        );
+        return responses::unprocessable(errors);
     };
     let to_cabinet_label = match to_cabinet_id {
         Some(c) => match label_path(places.as_ref(), c).await {
@@ -510,26 +516,12 @@ pub async fn move_volume(
             .clone()
             .unwrap_or_else(|| format!("Moved with volume “{}”", volume.title));
         let recorded = events
-            .record(RecordMove {
-                folder_id: f.id,
-                patient_id: f.patient_id,
-                nhs_number: f.nhs_number_snapshot.clone(),
-                patient_name: f.patient_name_snapshot.clone(),
-                folder_title: f.title.clone(),
-                from_cabinet_id: f.cabinet_id,
-                to_cabinet_id,
-                from_cabinet_label: f
-                    .cabinet_path_snapshot
-                    .clone()
-                    .unwrap_or_else(|| "In transit".to_string()),
-                to_cabinet_label: to_cabinet_label
-                    .clone()
-                    .unwrap_or_else(|| "In transit".to_string()),
-                worker_id: final_worker_id,
-                moved_by: final_name.clone(),
-                worker_role_snapshot: worker_role.clone(),
-                reason: Some(reason),
-            })
+            .record(member_move(
+                f,
+                (to_cabinet_id, to_cabinet_label.as_deref()),
+                (final_worker_id, &final_name, worker_role.as_deref()),
+                reason,
+            ))
             .await;
         if let Err(e) = recorded {
             return responses::service_unavailable(format!(
@@ -543,11 +535,15 @@ pub async fn move_volume(
             .await
         {
             tracing::warn!(?e, folder_id = %f.id, "Failed to update folder cabinet on Main Thing Service");
+            return responses::service_unavailable(format!(
+                "Main Thing Service update failed after {moved} of {} folders moved; \
+                 repeat the request to move the rest: {e}",
+                members.len()
+            ));
         }
     }
 
-    // Finally update the volume's own cabinet pointer; on failure keep
-    // the pre-move volume so the response still renders, and log it.
+    // Finally the volume's own cabinet pointer.
     let updated = match things
         .update_volume_cabinet(volume.id, to_cabinet_id, to_cabinet_label.clone())
         .await
@@ -555,11 +551,43 @@ pub async fn move_volume(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(?e, volume_id = %volume.id, "Failed to update volume cabinet on Main Thing Service");
-            volume
+            return responses::service_unavailable(format!(
+                "All {} folders moved but the volume's cabinet was not updated; \
+                 repeat the request: {e}",
+                members.len()
+            ));
         }
     };
 
     Json(volume_show(things.as_ref(), events.as_ref(), &updated).await).into_response()
+}
+
+/// The audit event for moving one member folder to `to` (cabinet id and
+/// label), attributed to `mover` (worker id, name and role).
+fn member_move(
+    f: &crate::main_thing_service::Folder,
+    to: (Option<Uuid>, Option<&str>),
+    mover: (Option<Uuid>, &str, Option<&str>),
+    reason: String,
+) -> RecordMove {
+    RecordMove {
+        folder_id: f.id,
+        patient_id: f.patient_id,
+        nhs_number: f.nhs_number_snapshot.clone(),
+        patient_name: f.patient_name_snapshot.clone(),
+        folder_title: f.title.clone(),
+        from_cabinet_id: f.cabinet_id,
+        to_cabinet_id: to.0,
+        from_cabinet_label: f
+            .cabinet_path_snapshot
+            .clone()
+            .unwrap_or_else(|| "In transit".to_string()),
+        to_cabinet_label: to.1.unwrap_or("In transit").to_string(),
+        worker_id: mover.0,
+        moved_by: mover.1.to_string(),
+        worker_role_snapshot: mover.2.map(str::to_string),
+        reason: Some(reason),
+    }
 }
 
 /// Who moved the volume, as `(worker_id, name, role)`: a `worker_id` the

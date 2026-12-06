@@ -193,6 +193,8 @@ from the environment via `Config::from_env`:
 | `SEARCH_INDEX_PATH`        | Tantivy index directory    | `./data/search_index`   |
 | `MATCHING_THRESHOLD`       | Probabilistic match cutoff | `0.85`                  |
 | `SEARCH_CACHE_SIZE_MB` | Tantivy cache budget in MB | `512` |
+| `SEARCH_SYNC_INTERVAL_MS` | Search catch-up interval (0 = off) | `1000` |
+| `SEARCH_SYNC_BATCH_SIZE` | Catch-up rows per page | `200` |
 | `RUST_LOG`                 | tracing-subscriber filter  | `info`                  |
 | `OTLP_SERVICE_NAME` | service.name sent to the collector | `course-service` |
 | `OTLP_ENDPOINT` | OTLP collector endpoint; unset means export is off | (off) |

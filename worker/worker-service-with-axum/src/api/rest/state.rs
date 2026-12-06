@@ -3,8 +3,8 @@
 //! [`AppState`] bundles the database connection and the service singletons
 //! (repository, event publisher, audit log, search engine, matcher, config)
 //! behind `Arc`s so it is cheap to clone into Axum's per-request state. The
-//! trait-object fields ([`WorkerRepository`], [`EventProducer`],
-//! [`WorkerMatcher`]) keep handlers decoupled from concrete implementations.
+//! trait-object fields ([`WorkerRepository`](crate::db::repositories::WorkerRepository), [`EventProducer`](crate::streaming::EventProducer),
+//! [`WorkerMatcher`](crate::matching::WorkerMatcher)) keep handlers decoupled from concrete implementations.
 
 #[cfg(feature = "paseto")]
 use authentication_verifier::Verifier;
@@ -178,13 +178,13 @@ fn env_keys_verifier(issuer: &str, audience: &str) -> Verifier {
 ///
 /// - `WORKER_PASETO_KEYS_URL` — URL of the auth-service published key
 ///   set (`/.well-known/paseto-keys`). **Unset/blank** ⇒ exactly the
-///   env-key-set path ([`verifier_from_env`]). **Set** ⇒ fetch once at
+///   env-key-set path (`verifier_from_env`). **Set** ⇒ fetch once at
 ///   boot; on success the fetched key set **wins** over
 ///   `WORKER_PASETO_KEYS`; on failure (network/HTTP/parse) log a
 ///   warning and fall back to the env path — the service always boots,
 ///   auth-service downtime never prevents startup.
 /// - `WORKER_TOKEN_ISSUER` / `WORKER_TOKEN_AUDIENCE` — expected `iss` /
-///   `aud`, same defaults as [`verifier_from_env`].
+///   `aud`, same defaults as `verifier_from_env`.
 ///
 /// The fetch happens once at boot; there is no refresh loop (periodic
 /// refresh is a possible future item — spec §15).

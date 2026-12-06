@@ -10,7 +10,7 @@
 -- JSONB retained ONLY for opaque snapshots (audit old/new values) and the
 -- match-score component breakdown.
 --
--- Target: PostgreSQL 15+. Soft-delete via deleted_at; never hard-deleted.
+-- Target and tested: PostgreSQL 18. Soft-delete via deleted_at; never hard-deleted.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

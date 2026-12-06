@@ -2,7 +2,7 @@
 //! (`agents/share/event-bus.md` §4) plus the transport selector (§7).
 //!
 //! This sits alongside — and does **not** replace — the legacy
-//! [`PersonEvent`](super::PersonEvent) / [`EventProducer`](super::EventProducer)
+//! `PersonEvent` / `EventProducer`
 //! in-memory publisher. The envelope is the shape that is persisted to
 //! `event_outbox` (Phase 2) and later relayed to Fluvio (Phase 3); the
 //! in-memory publisher stays exactly as before for the `memory` transport,
@@ -10,7 +10,7 @@
 //! `PERSON_EVENT_TRANSPORT=outbox` is set.
 //!
 //! [`Envelope::for_event`] builds the envelope from a domain
-//! [`Person`](crate::models::Person); [`EventView`] is the flat operator
+//! [`Person`]; [`EventView`] is the flat operator
 //! projection; [`EventTransport`] / [`transport`] read the configured
 //! transport once from the environment.
 

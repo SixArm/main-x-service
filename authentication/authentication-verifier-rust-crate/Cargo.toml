@@ -22,7 +22,7 @@ paseto = ["dep:rusty_paseto", "dep:base64"]
 fetch = ["paseto", "dep:reqwest", "dep:rustls"]
 # Verify Keycloak (OIDC) access tokens and map them onto `Claims`, via
 # `axum-keycloak-auth` (the engine `loco-keycloak-auth` wraps). Off by default.
-keycloak = ["dep:axum-keycloak-auth"]
+keycloak = ["dep:axum-keycloak-auth", "dep:keycloak-reqwest", "dep:rustls"]
 # A local OIDC provider (`test_idp::TestIdp`) so a service can test a Keycloak
 # token through its real guard without a Keycloak container. TESTS ONLY: its
 # signing key is public. Use as a dev-dependency feature, never in a release.
@@ -46,12 +46,20 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 
 # Keycloak/OIDC access-token verification (feature `keycloak`). rustls, like
 # the rest of the family: no native-tls / OpenSSL.
-axum-keycloak-auth = { version = "0.8.4", default-features = false, features = ["rustls-tls"], optional = true }
+# Its `rustls-tls` feature would select `ring`. Instead the same reqwest it uses
+# is given TLS with no provider of its own, and `KeycloakVerifier::new` installs
+# `aws-lc-rs`.
+axum-keycloak-auth = { version = "0.8.4", default-features = false, optional = true }
+keycloak-reqwest = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"], optional = true }
 
 jsonwebtoken = { version = "9.3", optional = true }
 tokio = { version = "1", features = ["net", "io-util", "rt"], optional = true }
 
 [dev-dependencies]
+# A throwaway certificate for the local TLS server that records which key
+# exchange group a client negotiates.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 time = "0.3"
 criterion = { version = "0.8", features = ["html_reports"] }
 ed25519-dalek = "3.0.0"

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_redirects SET to_ref = $2 WHERE to_ref = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "312e50df8fb4e25532640a74d8b2df38ef6cf0bb35985db8ec606bc06bfb6094"
+}

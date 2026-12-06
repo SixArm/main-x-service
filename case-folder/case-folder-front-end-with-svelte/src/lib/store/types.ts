@@ -166,4 +166,6 @@ export interface Stats {
     folders: { total: number; inCabinet: number; inTransit: number };
     places: { buildings: number; rooms: number; cabinets: number };
     moves24h: number;
+    /** Counts from the move log may be short of older moves. */
+    historyTruncated: boolean;
 }

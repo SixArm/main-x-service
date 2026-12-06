@@ -8,7 +8,7 @@
 //! Person's precedence (most-to-least specific):
 //!
 //! 1. A **scheme-scoped national/official identifier** — the first
-//!    [`Identifier`] of a strong type (SSN, TAX, NPI, PPN) with a
+//!    [`Identifier`](crate::models::identifier::Identifier) of a strong type (SSN, TAX, NPI, PPN) with a
 //!    non-empty value. This is the same class of identifier the person
 //!    matcher treats as a short-circuit signal.
 //! 2. The **`tax_id`** convenience field, under a synthetic system URN,

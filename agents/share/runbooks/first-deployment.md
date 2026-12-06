@@ -41,7 +41,7 @@ everywhere).
 | `<E>_PASETO_KEYS_URL` | unset | the peer falls back to a static `<E>_PASETO_KEYS` env value, or (if that's unset too) trusts no token at all — every request is then unauthenticated regardless of `REQUIRE_AUTH` |
 | `<E>_EVENT_TRANSPORT` | `memory` | events are lost on restart; no durable outbox |
 | integrity / audit MAC (4 services only) | off | see `integrity-activation.md` — not duplicated here |
-| `CURSOR_KEY` (organization, care-pathway, case, place, thing) | **none** | in production the service **does not start**; set it to at least 32 random bytes, the same on every replica, before the first boot (`restful.md` §Pagination) |
+| `CURSOR_KEY` (person, worker, organization, care-pathway, case, place, thing, event, course) | **none** | in production the service **does not start**; set it to at least 32 random bytes, the same on every replica, before the first boot (`restful.md` §Pagination) |
 
 ## Activation order, and why it is an order
 
@@ -144,6 +144,32 @@ defects turned up this way, both fixed in the same pass as this doc
    verified (2026-08-03), so the two silently diverged. All three are
    exactly why this runbook's own standard is "verified against a fresh
    container, not read" rather than "should still be true."
+
+## Database TLS and key exchange
+
+PostgreSQL 18 offers only `X25519:prime256v1` until told otherwise, so set
+this on the server (`postgresql.conf`, `ALTER SYSTEM`, or `-c` on the
+command line), with OpenSSL 3.5 or later:
+
+```
+ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+```
+
+Check it with `SHOW ssl_groups`. To see what a server negotiates, offer it
+the hybrid alone:
+
+```sh
+openssl s_client -starttls postgres -connect <host>:5432 -groups X25519MLKEM768 </dev/null
+```
+
+The output names `Negotiated TLS1.3 group: X25519MLKEM768`. A client that
+offers only `X25519` still connects.
+
+**The services do not use the hybrid for database connections yet.** Their
+database client takes `ring` while `axa` selects it (repo `tasks.md`
+PQC-1), so this setting prepares the server and changes nothing for them
+today. It also does nothing while `ssl` is off, as it is in
+`examples/compose`.
 
 ## Who owns each knob
 

@@ -184,6 +184,55 @@ not a control. Proposed posture:
   tree is not rebuilt cold. **Measure the hit rate before claiming a
   saving.**
 
+### Failures must reach the exit status
+
+`scripts/ci-check.sh` MUST exit non-zero when any step fails for any crate,
+with or without a crate argument, MUST name each failed crate, and MUST go on
+to the rest. No step may read the crate list from standard input. The `docs`
+stage also fails on a merge conflict marker in any tracked file.
+`scripts/test_ci_check.py` covers the first two.
+
+A discovery script (`ci-crates.sh`, `ci-front-ends.sh`) MUST fail when it
+cannot search or finds nothing at all (an empty change-aware selection is not a
+failure), and a pipeline MUST assign its output to a variable before using it,
+so that failure reaches the job (`scripts/test_ci_discovery.py`). The `docs`
+stage runs every `scripts/test_*.py`.
+
+### 4.5 Container parity (option C, LCI-5)
+
+`scripts/ci-container.sh [--platform linux/amd64] <stage> [crate...]` runs
+`fmt`, `docs`, `clippy`, `rustdoc`, `test`, `bench` and `msrv` through
+`ci-check.sh`, and `front-end <project...>` (install, licences, check, vitest,
+build, lint; not Playwright), inside the images `.woodpecker.yml` names.
+Stages that need more than the image (`test-db`, `deny`, `fuzz`, `evidence`) are
+refused, never passed.
+
+- **The container gets a copy of the tree**, tracked and untracked files git
+  does not ignore, as on disk. Nothing is mounted, so a run cannot change the
+  working tree, and ignored files (`.env`, `target/`, `node_modules/`) are not
+  sent. Build output and downloads live in named volumes per platform
+  (`mxi-ci-*`).
+- **The platform is always named.** Pulling another platform moves the image
+  tag, so an unnamed run would use that platform's image with this
+  platform's volumes. (Found the first time it was run.)
+- **Measured 2026-12-06** on an 8-CPU Apple Silicon host, cold volumes:
+
+  | Run | native (arm64) | `linux/amd64` |
+  |---|---|---|
+  | `clippy`, authentication-verifier (toolchain and dependencies downloaded) | 178 s | 237 s |
+  | `clippy`, case-service (cold target) | 82 s | 264 s |
+  | `test`, authentication-verifier (warm) | 12–15 s | 17 s |
+  | `msrv`, authentication-verifier | 64 s | 158 s |
+  | `fmt`, every crate (warm) | 5 s | not run |
+  | front-end, authentication (warm) | 27 s | not run |
+
+  Emulation costs about 3× for a compile-heavy run. A single crate is
+  tolerable on demand; the whole tree, with `test`, is an overnight job.
+  One host, one crate each: not a benchmark.
+- **What it found at once:** the Codeberg front-end step ran `corepack`, which
+  `node:26-bookworm` does not have (Node 25 dropped it), so that step could not
+  have run. It now installs the pinned pnpm with npm.
+
 ## 5. Risks
 
 - **False confidence.** Apple Silicon green ≠ Linux green. Mitigation:
@@ -215,8 +264,10 @@ not a control. Proposed posture:
   maintains it?
 - Should attestation (§4.3) use forge commit statuses or signed git notes?
   Statuses are visible to branch protection; notes survive a forge move.
-- amd64-under-emulation: is a nightly parity run on the dev machine
-  tolerable, or does it need a real x86_64 host?
+- ~~amd64-under-emulation: is a nightly parity run on the dev machine
+  tolerable?~~ Measured 2026-12-06 (§4.5): about 3× native, so a per-crate
+  run is tolerable and a full `amd64` sweep is a nightly job, not an
+  on-demand one.
 
 ## 7. Non-goals
 

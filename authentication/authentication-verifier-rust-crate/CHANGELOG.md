@@ -10,6 +10,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added — the key-set fetch's key exchange is measured (PQC-3)
+
+- `tests/post_quantum_handshake.rs` records, at a local TLS server, that
+  `Verifier::from_paseto_keys_url` negotiates `X25519MLKEM768`.
+
+### Changed — the Keycloak client's TLS no longer selects `ring`
+
+- `KeycloakVerifier::new` installs `aws-lc-rs` as the process default unless
+  one is installed, and the client uses it, so its TLS offers the
+  post-quantum hybrid. Test: `tests/keycloak_tls.rs`. `jsonwebtoken` 9,
+  required by `axum-keycloak-auth`, still compiles `ring` in.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

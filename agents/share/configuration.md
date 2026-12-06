@@ -56,7 +56,7 @@ table).
 | `DB_ALLOW_INSECURE` | `false` | Lets production reach a database without demanding TLS, for a network that protects its own traffic. Otherwise `DB_URL` must set `sslmode` |
 | `TRUSTED_PROXIES` | unset | **Set it in production behind a proxy.** Comma-separated addresses or CIDR ranges of the proxies in front of the service. `X-Forwarded-For` is believed only from these, reading from the right, and audit rows take the client's address from the result (`axa::client::ClientAddr`). Unset, the header is ignored and every row records the proxy's address. A list with any bad entry trusts none. Person and worker read it for gRPC as well. There is no safe default, because the value is each deployment's own |
 | `RATE_LIMIT_PER_MINUTE` | unset (off) | Requests one client may make per minute before `429` (`axa::ratelimit::by_client`, `src/client_limits.rs`, every service). A client is the address axa resolved, so behind a proxy `TRUSTED_PROXIES` must list it or every client shares one limit. Each process counts for itself. Anything but a whole number above zero stops the service at boot |
-| `CURSOR_KEY` | **none in production** (boot fails if unset); elsewhere a random key per process | organization, care-pathway, case, place and thing: the secret that signs `?cursor=` on list and search (`axa::cursor_pagination`, `src/cursor_key.rs`). At least 32 bytes, e.g. `openssl rand -base64 48`, and **the same on every replica**, or a cursor from one is a `422` on the next. Rotating it makes every cursor in flight a `422`, so a client restarts from the first page. See [restful.md](restful.md) §Pagination |
+| `CURSOR_KEY` | **none in production** (boot fails if unset); elsewhere a random key per process | person, worker, organization, care-pathway, case, place, thing, event and course: the secret that signs `?cursor=` on list and search (`axa::cursor_pagination`, `src/cursor_key.rs`). At least 32 bytes, e.g. `openssl rand -base64 48`, and **the same on every replica**, or a cursor from one is a `422` on the next. Rotating it makes every cursor in flight a `422`, so a client restarts from the first page. See [restful.md](restful.md) §Pagination |
 | `LOCKOUT_AFTER_FAILURES` | unset (off) | `401`s one client may earn in fifteen minutes before `429` (`axa::ratelimit::lock_out_failures`), so guessing a credential is slowed and ordinary use is not. Same client, process and boot rules as `RATE_LIMIT_PER_MINUTE` |
 | `<P>_AUDIT_ADDRESS_RETENTION_DAYS` | `7` | person, worker, and authentication (`AUTH_`): days a client address stays on an audit row or session before a sweep removes it. `0` keeps nothing past the next hourly sweep. Anything but a whole number stops boot. The row and its hash chain stay. |
 | `PORT` | `8080` (person, worker, place, thing, event) · `8084` (course) · `5150` (organization, care-pathway, case, portfolio, authentication) · `5160` (link-graph) | `server.port` |
@@ -86,6 +86,14 @@ default.
 | `GRPC_PORT` | `50051` | gRPC listener (person, worker, event only carry a live gRPC stub) |
 | `SEARCH_INDEX_PATH` | `./data/search_index` | Tantivy index directory |
 | `SEARCH_CACHE_SIZE_MB` | `512` | Tantivy cache budget |
+| `SEARCH_SYNC_INTERVAL_MS` | `1000` | person, worker, event, place, thing, course: search catch-up interval; `0` turns it off |
+| `SEARCH_SYNC_BATCH_SIZE` | `200` | person, worker, event, place, thing, course: catch-up rows per page; at least 1 |
+| `ORGANIZATION_SEARCH_SYNC_INTERVAL_MS` | `1000` | organization: search catch-up interval; `0` turns it off |
+| `ORGANIZATION_SEARCH_SYNC_BATCH_SIZE` | `200` | organization: catch-up rows per page; at least 1 |
+| `CARE_PATHWAY_SEARCH_SYNC_INTERVAL_MS` | `1000` | care-pathway: search catch-up interval; `0` turns it off |
+| `CARE_PATHWAY_SEARCH_SYNC_BATCH_SIZE` | `200` | care-pathway: catch-up rows per page; at least 1 |
+| `CASE_SEARCH_SYNC_INTERVAL_MS` | `1000` | case: search catch-up interval; `0` turns it off |
+| `CASE_SEARCH_SYNC_BATCH_SIZE` | `200` | case: catch-up rows per page; at least 1 |
 | `MATCHING_THRESHOLD` | `0.85` (`0.7` in some crates' own docs — check the crate) | Probabilistic match cutoff |
 | `OTLP_SERVICE_NAME` | `<entity>-service` | OTel `service.name`, read by `axa::opentelemetry` in every service that exports (see [`rust-tracing-opentelemetry-stack.md`](rust-tracing-opentelemetry-stack.md)) |
 | `OTLP_ENDPOINT` | unset (export off) | OTLP/gRPC collector URL. Unset or blank turns export off; it was on, to `http://localhost:4317`, until 2026-11-07. Must be `https` or loopback unless `OTLP_ALLOW_INSECURE` is set |
@@ -123,8 +131,8 @@ design docs behind this table.
 | `<P>_EVENT_RELAY` | off | Run the outbox → sink relay loop |
 | `<P>_EVENT_RELAY_INTERVAL_SECS` | `5`, floored at `1` | Relay poll interval |
 | `<P>_EVENT_RETENTION_DAYS` | `7` | Outbox row retention (Phase-3 cleanup) |
-| `<P>_FLUVIO_ENDPOINT` | unset/blank ⇒ `LoggingSink` (no real broker); **set without the crate's `fluvio` Cargo feature ⇒ refuses to start the relay** (logged error, not a silent no-broker fallback) | Real-broker relay sink |
-| `<P>_EVENT_TOPIC` | `mxi.<entity>.events` — **except portfolio, which publishes to `mxi.plan.events`** (the entity's actual streaming/topic token is `plan`, not `portfolio` — see `overview.md`'s dual-ENTITY-constant note) | Publish topic |
+| `<P>_FLUVIO_ENDPOINT` | unset/blank ⇒ `LoggingSink` (no real broker); **set without the crate's `fluvio` Cargo feature ⇒ refuses to start the relay** (logged error, not a silent no-broker fallback) | Real-broker relay sink. A broker not on loopback needs `<P>_FLUVIO_TLS_DOMAIN`, `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE` (all four), or `<P>_FLUVIO_ALLOW_INSECURE=true`; the same for `LINK_GRAPH_`. [event-bus.md](event-bus.md#fluvio-connection-security) |
+| `<P>_EVENT_TOPIC` | `mxi-<entity>-events` — **except portfolio, which publishes to `mxi-plan-events`** (the entity's actual streaming/topic token is `plan`, not `portfolio` — see `overview.md`'s dual-ENTITY-constant note) | Publish topic |
 
 [`event-bus.md`](event-bus.md) is the design doc.
 

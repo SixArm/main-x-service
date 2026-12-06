@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM events\n             WHERE deleted_at IS NULL AND LOWER(name) = LOWER($1)\n             ORDER BY ABS(EXTRACT(EPOCH FROM (start_date - $2))), id\n             LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "47ff7f493b5b8572c989d4b8cbc479be6bd5531762e0bc7e397752034bcd6f8d"
+}

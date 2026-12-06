@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { cache } from '#lib/store/cache.svelte.js';
+import * as appState from '#lib/test-support/app-state.js';
 import Layout from './+layout.svelte';
 
 // `$app/*` and the `lily-design-system-svelte-*` helpers are aliased to test stubs in vitest.config.ts (the
@@ -11,6 +12,7 @@ import Layout from './+layout.svelte';
 afterEach(() => {
     cleanup();
     cache.clearUser();
+    appState.page.data = {};
 });
 
 // A minimal routed-page stand-in for the layout's `children` snippet.
@@ -48,6 +50,23 @@ describe('+layout top navigation', () => {
         await fireEvent.click(button);
         expect(button.getAttribute('aria-expanded')).toBe('false');
         expect(nav!.classList.contains('open')).toBe(false);
+    });
+});
+
+// A view built from a cut-off move history must say so (spec/api-contract).
+describe('+layout truncated history', () => {
+    const warning = /older moves are not shown/i;
+
+    it('warns when the page data says the history is truncated', () => {
+        appState.page.data = { historyTruncated: true };
+        const { queryByRole } = render(Layout, { children });
+        expect(queryByRole('alert')?.textContent).toMatch(warning);
+    });
+
+    it('says nothing when the history is whole', () => {
+        appState.page.data = { historyTruncated: false };
+        const { container } = render(Layout, { children });
+        expect(container.textContent).not.toMatch(warning);
     });
 });
 

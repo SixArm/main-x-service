@@ -1,5 +1,6 @@
 // Minimal typed fetch wrapper over the BFF proxy.
 
+import { csrfHeader } from "#lib/csrf.js";
 import { API_BASE_URL } from "#lib/config.js";
 
 /** Error carrying the upstream status + parsed body, for page handling. */
@@ -65,8 +66,12 @@ export async function api<T>(
   const url = `${API_BASE_URL}${path}`;
   const response = await doFetch(url, {
     method: init?.method ?? "GET",
-    headers:
-      init?.body !== undefined ? { "content-type": "application/json" } : {},
+    headers: {
+      ...csrfHeader(init?.method ?? "GET"),
+      ...(init?.body !== undefined
+        ? { "content-type": "application/json" }
+        : {}),
+    },
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const text = await response.text();

@@ -32,6 +32,7 @@ fn created_envelope(model: &PathwayModel) -> Envelope {
         actor: None,
         name: model.name.clone(),
         data: None,
+        merged_from: None,
     }
 }
 

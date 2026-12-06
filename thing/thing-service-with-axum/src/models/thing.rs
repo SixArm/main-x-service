@@ -1,4 +1,4 @@
-//! The core [`Thing`](crate::models::thing::Thing) entity, modeled on
+//! The core `Thing` entity, modeled on
 //! [schema.org/Thing](https://schema.org/Thing).
 //!
 //! A `Thing` is the most general entity in the Main X Index family: a stable
@@ -8,7 +8,7 @@
 //! registry-internal fields (`id`, audit timestamps, and the soft-delete
 //! pair) added for persistence semantics.
 //!
-//! A `Thing` is the unit fed to [`compute_match`](crate::matching::scoring::compute_match),
+//! A `Thing` is the unit fed to `compute_match`,
 //! [`validate_thing`](crate::validation::validate_thing), and
 //! [`mask_thing`](crate::privacy::mask_thing).
 //!
@@ -65,11 +65,11 @@ pub struct Thing {
     pub id: Uuid,
 
     /// Primary name — schema.org [`name`](https://schema.org/name).
-    /// Required; the only field [`validate_thing`](crate::validation::validate_thing)
+    /// Required; the only field `validate_thing`
     /// rejects when empty.
     ///
     /// `#[serde(default)]` (to `""`) so an omitted `name` reaches
-    /// [`validate_thing`](crate::validation::validate_thing) — which
+    /// `validate_thing` — which
     /// already rejects a blank name — instead of being refused by the
     /// JSON extractor with a generic "missing field" error before any
     /// handler code runs.
@@ -104,7 +104,7 @@ pub struct Thing {
     pub main_entity_of_page: Option<String>,
     /// Owning person or organisation — schema.org
     /// [`owner`](https://schema.org/owner). Considered sensitive and masked
-    /// by [`mask_thing`](crate::privacy::mask_thing).
+    /// by `mask_thing`.
     pub owner: Option<String>,
     /// Authoritative external URLs (Wikipedia, Wikidata, …) — schema.org
     /// [`sameAs`](https://schema.org/sameAs). Used as cross-reference

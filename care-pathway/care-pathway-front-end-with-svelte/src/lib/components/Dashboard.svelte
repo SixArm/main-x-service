@@ -118,8 +118,8 @@
 {:else}
     <p class="count">{next ? `${items.length}+` : `${items.length}`}</p>
     <div data-testid="pathway-grid">
-      <GridTheme>
-        <FilterTheme>
+      <GridTheme fonts={false}>
+        <FilterTheme fonts={false}>
           <div class="filter-wrap">
             <FilterBar
               fields={filterFields}

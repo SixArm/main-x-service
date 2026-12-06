@@ -12,7 +12,7 @@
 //! (person) service — verification is the read-model aggregator's job.
 //!
 //! Authorization reuses the worker record-level ABAC guard
-//! ([`authorize_record`]): a link write/read/delete is gated at the same
+//! ([`authorize_record`](crate::api::rest::auth::authorize_record)): a link write/read/delete is gated at the same
 //! level as writing/reading the underlying worker (a no-op when
 //! `WORKER_REQUIRE_AUTH` is off). Each mutation writes a best-effort
 //! audit row.
@@ -25,7 +25,7 @@
 //! event commit in one transaction (the outbox guarantee); under `memory`
 //! the in-memory [`WorkerEvent::Linked`](crate::streaming::WorkerEvent) is
 //! published as a lossy dev signal (it carries only the two `Uuid`s). The
-//! **bulk endpoint** ([`bulk_links`]) remains the aggregator's sync
+//! **bulk endpoint** ([`bulk_links`](crate::api::rest::links::bulk_links)) remains the aggregator's sync
 //! reconciliation path (design §8).
 
 use crate::api::{ApiProblem, ok};
@@ -198,7 +198,7 @@ const PERMITTED_KINDS: [EdgeKind; 2] = [EdgeKind::SameIdentity, EdgeKind::Employ
 
 /// Validate an incoming edge: `to_ref` must parse as an [`EntityRef`],
 /// `kind` must be a known [`EdgeKind`] that worker may originate
-/// ([`PERMITTED_KINDS`] — `same_identity` worker → person, `employed_by`
+/// (`PERMITTED_KINDS` — `same_identity` worker → person, `employed_by`
 /// worker → organization), and its endpoint pair must be permitted by the
 /// §9 registry ([`EdgeKind::permits`]). Rejects (with a message the handler
 /// surfaces as `422`): a kind worker does not originate (e.g. `works_at`,
@@ -296,17 +296,13 @@ fn publish_in_memory(state: &AppState, link: &EntityLinkModel, kind: EventKind) 
     }
 }
 
-/// LNK-1: durably enqueue a `Linked` / `Unlinked` envelope carrying the
-/// §4.2 edge `data`, **on the given transaction** so the event commits
-/// atomically with the edge mutation (the outbox guarantee). `kind` is
-/// [`EventKind::Linked`] or [`EventKind::Unlinked`].
-async fn enqueue_link_event(
-    txn: &mut sqlx::PgConnection,
+/// The `linked` / `unlinked` envelope for one edge (§4.2).
+fn link_envelope(
     worker: &Worker,
     link: &EntityLinkModel,
     actor: Option<&str>,
     kind: EventKind,
-) -> crate::Result<()> {
+) -> crate::Result<Envelope> {
     let data = serde_json::to_value(EdgeDetail::of(link))
         .map_err(|e| crate::Error::Streaming(format!("failed to serialize edge detail: {e}")))?;
     let env = Envelope::for_link(
@@ -316,6 +312,21 @@ async fn enqueue_link_event(
         kind,
         data,
     );
+    Ok(env)
+}
+
+/// LNK-1: durably enqueue a `Linked` / `Unlinked` envelope carrying the
+/// §4.2 edge `data`, **on the given transaction** so the event commits
+/// atomically with the edge mutation (the outbox guarantee). `kind` is
+/// [`EventKind::Linked`] or [`EventKind::Unlinked`].
+pub(crate) async fn enqueue_link_event(
+    txn: &mut sqlx::PgConnection,
+    worker: &Worker,
+    link: &EntityLinkModel,
+    actor: Option<&str>,
+    kind: EventKind,
+) -> crate::Result<()> {
+    let env = link_envelope(worker, link, actor, kind)?;
     OutboxInsert::from_envelope(&env, OffsetDateTime::now_utc())?
         .insert_on(txn)
         .await?;
@@ -548,7 +559,7 @@ fn governed_bulk_authz() -> (Action, BTreeMap<String, Vec<String>>) {
 /// link-graph aggregator's reconciliation (design §8).
 ///
 /// Surfaces **all** `same_identity` (worker → person) edges at once, so it
-/// is gated as a privileged governed read ([`authorize_bulk`], SEC-G1): a
+/// is gated as a privileged governed read (`authorize_bulk`, SEC-G1): a
 /// default read-only caller is refused (`403` when enforcement is on),
 /// unlike the blanket guard's coarse read action. Every surfacing is
 /// audited.
@@ -612,6 +623,67 @@ pub async fn bulk_links(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compare `envelope` with the fixture link-graph's
+    /// `tests/producer_contract.rs` parses, with the volatile fields fixed.
+    /// `MXI_BLESS_FIXTURES=1` rewrites the fixture.
+    fn assert_fixture(name: &str, envelope: &impl serde::Serialize) {
+        let mut value = serde_json::to_value(envelope).expect("serialize");
+        value["event_id"] = serde_json::json!("00000000-0000-4000-8000-0000000000ee");
+        value["seq"] = serde_json::json!(1);
+        let path = format!(
+            "{}/../../link/link-graph-service-with-axum/tests/fixtures/producers/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if std::env::var_os("MXI_BLESS_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&value).expect("pretty");
+            std::fs::write(&path, format!("{text}\n")).expect("write fixture");
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let stored: serde_json::Value = serde_json::from_str(&stored).expect("fixture JSON");
+        assert_eq!(
+            value, stored,
+            "{name}: the event differs from link-graph's fixture"
+        );
+    }
+
+    /// The wire shapes the link-graph aggregator consumes (AUD-G11).
+    #[test]
+    fn link_graph_contract_fixtures() {
+        let mut worker = Worker::new(
+            crate::models::HumanName {
+                use_type: None,
+                family: "Example".to_string(),
+                given: vec!["Fixture".to_string()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            crate::models::Gender::Unknown,
+        );
+        worker.id = Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
+        let link = EntityLinkModel {
+            id: Uuid::from_u128(0x3333_3333_3333_4333_8333_3333_3333_3333),
+            from_pid: worker.id,
+            kind: "same_identity".to_string(),
+            to_ref: "person:22222222-2222-4222-8222-222222222222".to_string(),
+            role: None,
+            confidence: Some(1.0),
+            provenance: "operator".to_string(),
+            valid_from: None,
+            valid_to: None,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            deleted_at: None,
+        };
+        for (name, kind) in [
+            ("worker-linked", EventKind::Linked),
+            ("worker-unlinked", EventKind::Unlinked),
+        ] {
+            let env = link_envelope(&worker, &link, None, kind).expect("envelope");
+            assert_fixture(name, &env);
+        }
+        let dup = Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_4444);
+        assert_fixture("worker-merged", &Envelope::for_merge(&worker, &dup));
+    }
 
     const PERSON: &str = "person:0c4f1e2a-0000-4000-8000-000000000000";
     const WORKER: &str = "worker:0c4f1e2a-0000-4000-8000-000000000001";

@@ -10,7 +10,7 @@
 //!
 //! ## The profile this service claims
 //!
-//! [`PROFILE_URL`] — a **family-local** `StructureDefinition` canonical,
+//! [`PROFILE_URL`](crate::fhir::profile::PROFILE_URL) — a **family-local** `StructureDefinition` canonical,
 //! not a US Core one. `PlanDefinition` has no US Core profile, and the
 //! family serves FHIR **R5** while certification targets **R4**; claiming
 //! `http://hl7.org/fhir/us/core/...` would be a false conformance

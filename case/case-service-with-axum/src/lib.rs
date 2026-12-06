@@ -12,7 +12,7 @@
 //! - [`controllers`] — Axum controllers: CRUD, `match`, `check-duplicates`.
 //! - [`models`] — the table rows and every SQL statement the service runs
 //!   (sqlx `query!` literals), plus the migrator.
-//! - [`workers`] — background workers (axa `BackgroundWorker`).
+//! - `workers` — background workers (axa `BackgroundWorker`).
 //! - [`tasks`], [`initializers`], [`data`] — axa extension points.
 //!
 //! See `spec/index.md` for the living specification.
@@ -42,6 +42,8 @@ pub mod data;
 /// HL7 FHIR R5 interop — the `Task` resource mapping (best-effort) over
 /// the stored `case_matcher::Case` DTO.
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// Value frequencies for match evidence (`agents/share/match-evidence.md` §7).
 pub mod frequencies;
 pub mod initializers;
@@ -49,10 +51,14 @@ pub mod merge;
 pub mod metrics;
 pub mod models;
 pub mod openapi;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 /// Durable event bus Phase 3: the `event_outbox` relay + retention loop.
 pub mod relay;
 /// Tantivy full-text search: index schema, engine, and query surface.
 pub mod search;
+/// Per-replica search catch-up and lag metrics.
+pub mod search_sync;
 pub mod streaming;
 pub mod tasks;
 pub mod validation;

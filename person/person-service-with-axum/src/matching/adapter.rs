@@ -46,7 +46,7 @@
 //!
 //! # Identifier scheme-routing audit (spec §5.3.1 / E-8)
 //!
-//! The matcher exposes **26** national-ID builder slots. [`route_identifier`]
+//! The matcher exposes **26** national-ID builder slots. `route_identifier`
 //! reaches **all 26** via `system`-URI substring fast paths (plus the
 //! type-based `tax_id` / `SSN` / `TAX` → `us_ssn` defaults). No slot is
 //! unreachable from service data.

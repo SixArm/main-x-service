@@ -15,7 +15,7 @@ It owns no entity writes; its only state changes come from the bus.
  └──────┬─────────┘ └──────┬────────┘ └─────┬───────┘ └──────┬───────┘
         │ (outbox → bus, event-bus.md)      │                │
         └──────────────┬────────────────────┴────────────────┘
-                       ▼  mxi.<entity>.events  (created/deleted/merged/linked/unlinked)
+                       ▼  mxi-<entity>-events  (created/deleted/merged/linked/unlinked)
        ┌── link-graph-service-with-axum (THIS SERVICE) ──────────────────┐
        │  bus consumers (one per topic, idempotent on event_id)          │
        │     ├─ linked/unlinked   → edges upsert/remove (FR-4/5/6)       │
@@ -54,7 +54,7 @@ about this service's own inbound surface (§1.3,
 
 | Layer | Responsibility |
 |---|---|
-| **Bus consumers** | One subscription per `mxi.<entity>.events` topic; deserialize the [envelope](../../../agents/share/event-bus.md#4-event-envelope-canonical-versioned); dispatch by `kind`; dedupe on `event_id`; advance the per-topic freshness watermark. |
+| **Bus consumers** | One subscription per `mxi-<entity>-events` topic; deserialize the [envelope](../../../agents/share/event-bus.md#4-event-envelope-canonical-versioned); dispatch by `kind`; dedupe on `event_id`; advance the per-topic freshness watermark. |
 | **Graph projector** | Applies `linked` / `unlinked` to `edges`; canonicalises symmetric kinds; applies `merged` repointing. |
 | **Presence oracle** | Applies `created` / `deleted` to `entity_presence`; recomputes affected edge `status`. |
 | **Verifier (interim)** | Lazy verify-on-read: resolves unknown presence with a one-shot `GET /{id}` to the source service via the `entity_type → service` map; caches the verdict. |

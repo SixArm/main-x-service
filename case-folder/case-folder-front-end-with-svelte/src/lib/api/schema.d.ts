@@ -1142,6 +1142,8 @@ export interface components {
                 cabinets?: number;
             };
             moves_24h?: number;
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            history_truncated?: boolean;
         };
         Folder: {
             /** Format: uuid */
@@ -1190,6 +1192,8 @@ export interface components {
             history?: components['schemas']['Move'][];
             nhs_number?: string;
             patient_service_match?: boolean;
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            history_truncated?: boolean;
         };
         Place: {
             /** Format: uuid */
@@ -1238,6 +1242,8 @@ export interface components {
         };
         PlaceHistory: components['schemas']['Place'] & {
             presences?: components['schemas']['Presence'][];
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            history_truncated?: boolean;
         };
         Worker: {
             /** Format: uuid */
@@ -1250,6 +1256,8 @@ export interface components {
             moved_folders?: components['schemas']['Folder'][];
             patient_folders?: components['schemas']['Folder'][];
             moves?: components['schemas']['Move'][];
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            history_truncated?: boolean;
         };
         Move: {
             /** Format: uuid */
@@ -1303,6 +1311,8 @@ export interface components {
         VolumeShow: components['schemas']['Volume'] & {
             folders?: components['schemas']['Folder'][];
             history?: components['schemas']['Move'][];
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            history_truncated?: boolean;
         };
         Alert: {
             /** Format: uuid */
@@ -1336,6 +1346,8 @@ export interface components {
         MoveList: {
             items?: components['schemas']['Move'][];
             query?: string;
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            truncated?: boolean;
         };
         VolumeList: {
             items?: components['schemas']['Volume'][];
@@ -1343,6 +1355,8 @@ export interface components {
         };
         AlertList: {
             items?: components['schemas']['Alert'][];
+            /** @description Set when the move history was cut off; omitted otherwise. */
+            truncated?: boolean;
         };
     };
     responses: {

@@ -110,6 +110,15 @@ pub struct RecordMove {
     pub reason: Option<String>,
 }
 
+/// Move events from one query, and whether the query had more.
+#[derive(Debug, Clone, Default)]
+pub struct MoveLog {
+    /// The moves read, newest first.
+    pub moves: Vec<MoveEvent>,
+    /// Older moves exist than the ones read.
+    pub truncated: bool,
+}
+
 /// Errors raised by the Main Event Service client.
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -141,11 +150,17 @@ pub trait Client: Send + Sync {
     /// Returns [`Error`] on transport failure or an unparseable response.
     async fn record(&self, input: RecordMove) -> Result<MoveEvent, Error>;
 
+    /// One move by its id, or `None` if there is no such move.
+    ///
+    /// # Errors
+    /// Returns [`Error`] on transport failure or an unparseable response.
+    async fn find(&self, id: Uuid) -> Result<Option<MoveEvent>, Error>;
+
     /// All folder moves, newest first.
     ///
     /// # Errors
     /// Returns [`Error`] on transport failure or an unparseable response.
-    async fn list_all(&self) -> Result<Vec<MoveEvent>, Error>;
+    async fn list_all(&self) -> Result<MoveLog, Error>;
 
     /// The most recent `limit` folder moves.
     ///
@@ -157,11 +172,11 @@ pub trait Client: Send + Sync {
     ///
     /// # Errors
     /// Returns [`Error`] on transport failure or an unparseable response.
-    async fn list_for_folder(&self, folder_id: Uuid) -> Result<Vec<MoveEvent>, Error>;
+    async fn list_for_folder(&self, folder_id: Uuid) -> Result<MoveLog, Error>;
 
     /// All moves for a specific patient (by Main Patient Service UUID).
     ///
     /// # Errors
     /// Returns [`Error`] on transport failure or an unparseable response.
-    async fn list_for_patient(&self, patient_id: Uuid) -> Result<Vec<MoveEvent>, Error>;
+    async fn list_for_patient(&self, patient_id: Uuid) -> Result<MoveLog, Error>;
 }

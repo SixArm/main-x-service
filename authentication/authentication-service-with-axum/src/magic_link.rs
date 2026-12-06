@@ -3,7 +3,7 @@
 //! A deployment federated to an enterprise identity provider (NHS Wales
 //! Entra ID, for one) may have to accept no local login at all
 //! (`spec/nhs-wales-supplier-assurance` NWS-A3). With
-//! [`ENABLED_ENV`] set to `false`, the two routes that issue a magic
+//! [`ENABLED_ENV`](crate::magic_link::ENABLED_ENV) set to `false`, the two routes that issue a magic
 //! link by email, `POST /api/auth/signup` and `POST /api/auth/magic-link`,
 //! are not mounted, so they answer `404` like any other absent route.
 //!
@@ -13,7 +13,7 @@
 //! email issuance gone the identity provider is the only thing that can mint one.
 //!
 //! Turning magic links off without a working identity provider would lock everyone
-//! out, so [`ensure_sign_in_path`] refuses to start the server then.
+//! out, so [`ensure_sign_in_path`](crate::magic_link::ensure_sign_in_path) refuses to start the server then.
 
 /// `true` (the default when unset) or `false`. Anything else stops the
 /// server at boot, so a typo cannot leave local login on unnoticed.

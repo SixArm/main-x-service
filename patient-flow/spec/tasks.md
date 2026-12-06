@@ -104,7 +104,7 @@ code + tests in one PR.
   (SvelteKit 2 + Svelte 5 runes + TS strict, SPA mode + same-origin
   BFF proxy, copy-adapted from the case front-end — the closest
   dependency-light sibling; drift accepted), routes: home ward list,
-  whiteboard (+ chrome-less kiosk route with `?masked=1`), stay
+  whiteboard (+ chrome-less kiosk route, always masked since 2026-12-05), stay
   detail with SAFER/Red2Green/flag/transfer/discharge actions,
   at-a-glance, bed-request board with ranked eligible beds +
   allocate, locate, audits + handover filter. Landed 2026-07-18.
@@ -244,8 +244,8 @@ code + tests in one PR.
   **Resolution:** new root `src/routes/+layout.server.ts` redirects
   `303` to `/signin` when `locals.sessionId === null`, except for
   `/signin`, `/verify`, and any path ending `/kiosk` — the whiteboard's
-  wall-touchscreen display (`/wards/[pid]/kiosk`, optionally
-  `?masked=1`) has no interactive session to sign in with, so it stays
+  wall-touchscreen display (`/wards/[pid]/kiosk`, always masked; `auth.md`
+  "Kiosk devices") is not redirected, so it stays
   reachable regardless of the `masked` query value, matching the same
   path shape `+layout.svelte` already uses for its own chrome-less
   kiosk rendering. `tests/e2e/board.spec.ts` split into a `sign-in gate`
@@ -378,6 +378,8 @@ fixed here. Repo `tasks.md` carries the same IDs.
 - [ ] PF-T-G1 Clinical safety case (DCB0129/0160) + named CSO.
 - [ ] PF-T-G2 IG: DPIA, DSP Toolkit, retention schedule,
   subject-access slice.
+- [x] PF-T-G3a Kiosk device identity with mandatory masking (repo
+  AUD-G8, 2026-12-05; `auth.md` "Kiosk devices").
 - [ ] PF-T-G3 Security activation: REQUIRE_AUTH on, ABAC policy
   mounted, TLS, masked corridor mode verified.
 - [ ] PF-T-G4 Resilience: HA deployment + failover test + paper

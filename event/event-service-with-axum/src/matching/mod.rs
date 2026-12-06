@@ -278,8 +278,8 @@ impl EventMatcher for ProbabilisticMatcher {
         Ok(self.score(event, candidate, frequencies))
     }
 
-    /// Scores every candidate, keeps the matcher's matches, and sorts
-    /// them by descending score.
+    /// Scores every candidate, keeps the matcher's matches and the pairs
+    /// whose evidence is `proven`, and sorts them by descending score.
     fn find_matches(
         &self,
         event: &Event,
@@ -289,7 +289,7 @@ impl EventMatcher for ProbabilisticMatcher {
         let mut out: Vec<MatchResult> = candidates
             .iter()
             .map(|c| self.score(event, c, frequencies))
-            .filter(|r| r.is_match)
+            .filter(|r| r.is_match || r.evidence.is_proven())
             .collect();
         // Best matches first; NaN scores are treated as equal so the
         // sort never panics.

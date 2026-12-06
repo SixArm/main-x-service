@@ -46,8 +46,7 @@ view of them.
 - [ ] **DB**: `auto_migrate: false`; migrations run from a controlled release
       step; `dangerously_truncate/recreate: false`.
 - [ ] **CSP** that disallows inline scripts and restricts font/connect sources.
-      Note the SVAR grid's `cdn.svar.dev` font preconnect needs IG review or
-      self-hosting.
+      The front end sets one and serves the SVAR grid's fonts itself.
 - [ ] **HTTPS + HSTS** at the ingress; redirect HTTP→HTTPS.
 - [ ] **Rate-limiting / WAF** in front of `/api/*` and the auth endpoints.
 - [ ] **Observability**: the OpenTelemetry/Prometheus wiring

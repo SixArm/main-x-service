@@ -10,7 +10,7 @@
 //! ```
 //!
 //! Submits are async: a handler stores the input (import), inserts a
-//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`], and returns
+//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`](crate::bulk::worker::BulkJobWorker), and returns
 //! `202 Accepted` with the job id. These routes live on the axa router
 //! (`persons_routes`), so they can extract the axa `AppContext` to
 //! enqueue the job. Mutating routes are gated by the blanket auth guard;

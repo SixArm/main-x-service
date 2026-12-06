@@ -139,7 +139,11 @@ fn crud_paths() -> Value {
                         "type": "object", "properties": {
                             "threshold": { "type": "number", "format": "double", "nullable": true },
                             "auto_merge_threshold": { "type": "number", "format": "double", "nullable": true,
-                                "description": "Score at or above which a pair whose evidence is `proven` is marked `automerged`. Absent: none is marked. `consistent` and `contradicted` pairs stay `pending` at any score (agents/share/match-evidence.md §4)." } } } } } },
+                                "description": "Score at or above which a pair whose evidence is `proven` is marked `automerged`. Absent: none is marked. `consistent` and `contradicted` pairs stay `pending` at any score (agents/share/match-evidence.md §4)." },
+                            "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "nullable": true,
+                                "description": "Most records scanned as probes (default 1000)." },
+                            "after": { "type": "string", "format": "uuid", "nullable": true,
+                                "description": "The previous response's `next_after`." } } } } } },
                     "responses": { "200": { "description": "Scan report over the STORED review rows (stable ids)",
                         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchDeduplicationResponse" } } } } }
                 }
@@ -286,6 +290,9 @@ fn components() -> Value {
                     "reviewed_at": { "type": "string", "format": "date-time", "nullable": true } } },
                 "BatchDeduplicationResponse": { "type": "object", "properties": {
                     "organizations_scanned": { "type": "integer" },
+                    "all_records_scanned": { "type": "boolean", "description": "Every active record was loaded as a scan probe." },
+                    "all_pairs_compared": { "type": "boolean", "description": "Every pair of active records was scored." },
+                    "next_after": { "type": "string", "format": "uuid", "description": "Pass as `after` to continue; absent when no record is left." },
                     "duplicates_found": { "type": "integer" },
                     "auto_merged": { "type": "integer" },
                     "queued_for_review": { "type": "integer" },

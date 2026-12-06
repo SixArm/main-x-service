@@ -35,7 +35,7 @@
 //! reports the key *id* and whether a key loaded, never any key material.
 //!
 //! The generated key is 32 bytes because that matches HMAC-SHA256's block
-//! security and [`mac::MIN_KEY_LEN`]. Longer buys nothing here: HMAC
+//! security and [`mac::MIN_KEY_LEN`](crate::compliance::mac::MIN_KEY_LEN). Longer buys nothing here: HMAC
 //! hashes a key longer than its block size back down.
 
 use axa::prelude::*;

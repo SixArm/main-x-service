@@ -83,7 +83,7 @@
     <p class="error" role="alert">{error}</p>
 {:else}
     <div class="calendar-wrap" data-testid="expiry-calendar">
-        <Willow>
+        <Willow fonts={false}>
             <Calendar {events} view="month" readonly {init} />
         </Willow>
     </div>

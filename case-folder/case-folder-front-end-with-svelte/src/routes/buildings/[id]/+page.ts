@@ -25,6 +25,7 @@ export async function load({ fetch, params }) {
             // Narrow the global room list down to this building's rooms.
             rooms: places.rooms.filter((r) => r.buildingId === params.id),
             presences: history.presences,
+            historyTruncated: history.historyTruncated,
             title: `${show.place.name} · Case Tracking`,
         };
     } catch (e) {

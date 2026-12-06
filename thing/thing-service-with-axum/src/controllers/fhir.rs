@@ -4,7 +4,7 @@
 //! update / delete / search) plus `/fhir/metadata` (the
 //! `CapabilityStatement`), per the family contract
 //! ([`agents/share/fhir.md`](../../../../agents/share/fhir.md)). Handlers
-//! return an Axum [`Response`] directly (not the native bare-JSON / problem
+//! return an Axum `Response` directly (not the native bare-JSON / problem
 //! shape) so every response carries `application/fhir+json` and every
 //! non-2xx body is a FHIR `OperationOutcome` (§5). Conversions bridge the
 //! wire ⇄ stored [`crate::models::thing::Thing`] DTO via [`crate::fhir`];
@@ -160,7 +160,12 @@ async fn create(State(state): State<AppState>, body: Bytes) -> Response {
             );
         }
     };
-    let _ = state.search_engine.index_thing(&stored);
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index index_thing failed");
+    }
     let _ = state
         .event_publisher
         .publish(ThingEvent::new(
@@ -222,8 +227,20 @@ async fn update(Path(id): Path<String>, State(state): State<AppState>, body: Byt
             );
         }
     };
-    let _ = state.search_engine.delete_thing(&uuid.to_string());
-    let _ = state.search_engine.index_thing(&stored);
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_thing failed");
+    }
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index index_thing failed");
+    }
     let _ = state
         .event_publisher
         .publish(ThingEvent::new(
@@ -272,7 +289,14 @@ async fn remove(Path(id): Path<String>, State(state): State<AppState>) -> Respon
             e.to_string(),
         );
     }
-    let _ = state.search_engine.delete_thing(&uuid.to_string());
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::METRICS
+            .thing_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_thing failed");
+    }
     let _ = state
         .event_publisher
         .publish(ThingEvent::new(

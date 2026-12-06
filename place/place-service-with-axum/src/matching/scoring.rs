@@ -4,7 +4,8 @@
 //! [`Place`] records by:
 //!
 //! 1. **Deterministic short-circuit** — a shared GLN pins the result to a
-//!    certain 1.0 match (see [`has_gln_match`]).
+//!    certain 1.0 match, whether it is in the field or among the
+//!    identifiers (see [`glns`]).
 //! 2. **Component scoring** — name, geo, address, place type, and identifier
 //!    each yield a `[0.0, 1.0]` sub-score.
 //! 3. **Adaptive weighting** — only components where *both* places carry data
@@ -31,7 +32,7 @@ use serde::Serialize;
 
 use super::address::address_similarity;
 use super::geo::geo_similarity;
-use super::identifier::{has_gln_match, identifier_similarity};
+use super::identifier::{glns, identifier_similarity};
 use super::name::name_similarity;
 use super::phonetic::soundex_match;
 use crate::models::place::Place;
@@ -172,7 +173,10 @@ impl MatchConfidence {
 #[must_use]
 pub fn compute_match(a: &Place, b: &Place, weights: &MatchWeights) -> MatchResult {
     // Deterministic: GLN match short-circuits to 1.0
-    let deterministic = has_gln_match(&a.identifiers, &b.identifiers);
+    let ours = glns(a.global_location_number.as_deref(), &a.identifiers);
+    let deterministic = glns(b.global_location_number.as_deref(), &b.identifiers)
+        .iter()
+        .any(|gln| ours.contains(gln));
     if deterministic {
         return MatchResult {
             score: 1.0,

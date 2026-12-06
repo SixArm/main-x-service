@@ -97,7 +97,7 @@
   <p class="banner" role="alert">{error}</p>
 {:else}
   <div class="board-wrap" data-testid="case-board">
-    <Willow>
+    <Willow fonts={false}>
       <Kanban
         {cards}
         {columns}

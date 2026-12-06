@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, c.change_xid, p.is_deleted\n         FROM thing_search_changes c\n         JOIN things p ON p.id = c.thing_id\n         WHERE (c.change_xid, c.thing_id) > ($1, $2) AND c.change_xid < $3\n         ORDER BY c.change_xid, c.thing_id\n         LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "things",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "change_xid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "thing_search_changes",
+            "name": "change_xid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_deleted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "things",
+            "name": "is_deleted"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a3898ebc9765e98415f7c57fa5c4a33e606e40667064c53d8b92e809919425d2"
+}

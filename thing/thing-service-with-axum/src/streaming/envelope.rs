@@ -2,7 +2,7 @@
 //! (`agents/share/event-bus.md` §4) plus the transport selector (§7).
 //!
 //! This sits alongside — and does **not** replace — the legacy
-//! [`ThingEvent`](super::ThingEvent) / [`EventPublisher`](super::EventPublisher)
+//! `ThingEvent` / `EventPublisher`
 //! in-memory buffer. The envelope is the shape that is persisted to
 //! `event_outbox` (Phase 2) and later relayed to Fluvio (Phase 3); the
 //! in-memory publisher stays exactly as before for the `memory` transport,
@@ -10,14 +10,14 @@
 //! `THING_EVENT_TRANSPORT=outbox` is set.
 //!
 //! [`Envelope::for_event`] builds the envelope from a domain
-//! [`Thing`](crate::models::thing::Thing); [`EventView`] is the flat
+//! `Thing`; [`EventView`] is the flat
 //! operator projection; [`EventTransport`] / [`transport`] read the
 //! configured transport once from the environment.
 //!
 //! Note: [`EventKind`] here (`Created`/`Updated`/`Deleted`/`Merged`) is the
 //! canonical durable-bus change kind and is **distinct** from the legacy
-//! [`EventKind`](super::EventKind) (`ThingCreated`/…) used by the in-memory
-//! [`ThingEvent`](super::ThingEvent). To avoid a name clash, the parent
+//! `EventKind` (`ThingCreated`/…) used by the in-memory
+//! `ThingEvent`. To avoid a name clash, the parent
 //! `streaming` module re-exports everything from here **except** `EventKind`;
 //! reach it as `crate::streaming::envelope::EventKind`.
 

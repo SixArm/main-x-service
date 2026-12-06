@@ -1,6 +1,6 @@
 //! Geographic coordinates for a [`Place`](crate::models::place::Place).
 //!
-//! This module defines [`GeoCoordinates`], a WGS 84 latitude/longitude
+//! This module defines [`GeoCoordinates`](crate::models::geo::GeoCoordinates), a WGS 84 latitude/longitude
 //! (and optional elevation) value object modeled on
 //! [schema.org/GeoCoordinates](https://schema.org/GeoCoordinates), plus a
 //! [great-circle distance](https://en.wikipedia.org/wiki/Great-circle_distance)
@@ -68,8 +68,8 @@ fn decimal_from_f64(value: f64, field: &str) -> BigDecimal {
 ///   Exactness is a property of what is stored and returned, not of the
 ///   distance score.
 ///
-/// Valid ranges are `-90..=90` for [`latitude`](Self::latitude) and
-/// `-180..=180` for [`longitude`](Self::longitude); enforcement of those
+/// Valid ranges are `-90..=90` for `latitude` and
+/// `-180..=180` for `longitude`; enforcement of those
 /// ranges lives in the validation layer (`crate::validation`), not in this
 /// value object, so a `GeoCoordinates` can be constructed from raw input
 /// before it is validated. The type does, however, make a non-finite
@@ -114,7 +114,7 @@ pub struct GeoCoordinates {
 impl GeoCoordinates {
     /// Constructs a coordinate pair at sea level (elevation `None`).
     ///
-    /// This is the common constructor; set [`elevation`](Self::elevation)
+    /// This is the common constructor; set `elevation`
     /// directly via a struct literal when a third dimension is needed.
     ///
     /// # Examples
@@ -160,7 +160,7 @@ impl GeoCoordinates {
     /// The calculation treats the Earth as a sphere of radius
     /// 6,371,000 m (the mean radius). This is accurate to within ~0.5% for
     /// most place-matching purposes; it ignores the WGS 84 ellipsoidal
-    /// flattening and any difference in [`elevation`](Self::elevation).
+    /// flattening and any difference in `elevation`.
     ///
     /// The result is symmetric: `a.distance_to(&b) == b.distance_to(&a)`.
     ///

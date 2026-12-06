@@ -485,3 +485,21 @@ pub fn routes() -> Routes {
         .add("/login", get(login))
         .add("/callback", get(callback))
 }
+
+#[cfg(test)]
+mod tests {
+    /// What the discovery and token client negotiates
+    /// (`spec/post-quantum-cryptography`).
+    #[tokio::test]
+    async fn the_oidc_client_negotiates_the_post_quantum_hybrid() {
+        let server = crate::tls_probe::https();
+
+        let sent = super::http_client()
+            .get(format!("https://localhost:{}/", server.port))
+            .send()
+            .await;
+
+        assert!(sent.is_err(), "the certificate is not trusted");
+        assert_eq!(server.group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+}

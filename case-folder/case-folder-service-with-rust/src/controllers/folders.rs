@@ -23,7 +23,7 @@ use crate::{
     main_event_service::{Client as MainEventServiceClient, RecordMove},
     main_patient_service::{self, Client as MainPatientServiceClient, CreatePatient},
     main_place_service::{Client as MainPlaceServiceClient, label_path},
-    main_thing_service::{Client as MainThingServiceClient, NewFolder},
+    main_thing_service::{self, Client as MainThingServiceClient, NewFolder},
     nhs::{format_nhs_number, is_valid_nhs_number},
     responses::{self, List},
 };
@@ -79,7 +79,7 @@ pub async fn index(
 
     // Event-history fetch is best-effort: an unreachable Event Service
     // just means no "latest move" badge, not a failed listing.
-    let history = events.list_all().await.unwrap_or_default();
+    let history = events.list_all().await.unwrap_or_default().moves;
     let latest_by_folder = latest_move_per_folder(&history);
 
     let items: Vec<_> = folders
@@ -265,8 +265,13 @@ pub async fn create(
                 );
                 return responses::unprocessable(errors);
             }
-            // Missing volume or upstream error: silently file unbundled.
-            _ => (None, None),
+            // No such volume: file unbundled.
+            Ok(None) => (None, None),
+            // Unknown whether it exists: do not file it somewhere else
+            // than asked (AC-AR3b).
+            Err(e) => {
+                return responses::service_unavailable(format!("Main Thing Service error: {e}"));
+            }
         },
         None => (None, None),
     };
@@ -286,17 +291,21 @@ pub async fn create(
         .await
     {
         Ok(f) => f,
-        Err(e) => {
+        Err(e @ main_thing_service::Error::DuplicateTitle) => {
             errors.insert("title".into(), e.to_string());
             return responses::unprocessable(errors);
+        }
+        Err(e) => {
+            return responses::service_unavailable(format!("Main Thing Service error: {e}"));
         }
     };
 
     // Synthetic "Folder created" move event seeds the audit trail. From
     // origin `(new folder)` into the starting cabinet, attributed to the
-    // `System` actor. Best-effort: a failure here does not undo the
-    // already-created folder.
-    events
+    // `System` actor. A failure here does not undo the folder, and a folder
+    // with no audit entry is not a success (AC-AR3a). Repeating the create
+    // would not record the missing event, so the `503` says what does.
+    let recorded = events
         .record(RecordMove {
             folder_id: folder.id,
             patient_id: folder.patient_id,
@@ -314,8 +323,16 @@ pub async fn create(
             worker_role_snapshot: None,
             reason: Some("Folder created".into()),
         })
-        .await
-        .ok();
+        .await;
+    if let Err(e) = recorded {
+        tracing::warn!(?e, folder_id = %folder.id, "Folder created but its audit event was not recorded");
+        return responses::service_unavailable(format!(
+            "Folder {} was created but its \"Folder created\" event was not \
+             recorded; do not create it again, record the event with \
+             POST /api/moves: {e}",
+            folder.id
+        ));
+    }
 
     let body = responses::folder(
         &folder,
@@ -355,7 +372,7 @@ pub async fn show(
         Err(e) => return upstream_unavailable("Main Thing Service", e),
     };
     // History is newest-first, so the first entry is the latest move.
-    let history = events.list_for_folder(id).await.unwrap_or_default();
+    let history = events.list_for_folder(id).await.unwrap_or_default().moves;
     let latest = history.first();
     let label = folder
         .cabinet_path_snapshot
@@ -378,12 +395,12 @@ pub async fn history(
     Extension(events): Extension<Arc<dyn MainEventServiceClient>>,
     Path(id): Path<Uuid>,
 ) -> Response {
-    let moves = match events.list_for_folder(id).await {
-        Ok(ms) => ms,
+    let log = match events.list_for_folder(id).await {
+        Ok(log) => log,
         Err(e) => return upstream_unavailable("Main Event Service", e),
     };
-    let items: Vec<_> = moves.iter().map(responses::move_event).collect();
-    Json(List::<responses::Move>::new(items)).into_response()
+    let items: Vec<_> = log.moves.iter().map(responses::move_event).collect();
+    Json(List::<responses::Move>::new(items).truncated(log.truncated)).into_response()
 }
 
 /// Log an upstream-service failure and build a `503 Service

@@ -19,6 +19,7 @@
 | AR-8  | Run fully against in-process stub upstreams via `USE_UPSTREAM_STUBS=1`.                            | NFR-7           |
 | AR-9  | Own no local domain tables; proxy the five Main-X-Services; snapshot labels on write.              | NFR-4, NFR-2    |
 | AR-10 | No HTML, templates, CSS, or client JS — JSON only.                                                | (scope)         |
+| AR-11 | `GET /metrics.prom` counts every answer given, by status class only (never a path or caller), without a session. | (operations) |
 
 ## Acceptance criteria
 
@@ -26,9 +27,21 @@
   `Location` and the resulting `MoveEvent` carries snapshotted worker
   name + role; a blank `worker_id` with `moved_by` text snapshots the
   free text; both blank → `"Unknown porter"`.
+- **AC-AR2a:** when the event is recorded but the folder's cabinet cannot
+  be updated, `POST /api/moves` returns `503` naming the event; repeating
+  it returns `201` and updates the cabinet (root design D-8).
 - **AC-AR3:** `POST /api/folders` for a new NHS Number creates the
   patient upstream and returns `201`; for an existing patient,
   `patient_name`/`date_of_birth` may be omitted.
+- **AC-AR3a:** when the folder is created but its "Folder created" event
+  cannot be recorded, `POST /api/folders` returns `503` naming the folder,
+  not `201`. The folder stays. The message says not to create it again and
+  to record the event with `POST /api/moves`.
+- **AC-AR3b:** when the Main Thing Service cannot look up the requested
+  volume, or cannot create the folder, `POST /api/folders` returns `503`.
+  A folder is never filed outside a volume because the lookup failed. A
+  volume id that names no volume is still ignored, and a title already
+  taken is still a `422`.
 - **AC-AR5:** an invalid NHS Number returns
   `422 { "errors": { "nhs_number": "…" } }`.
 - **AC-AR6:** with the Main Patient Service down, `GET /api/patients/{nhs}`

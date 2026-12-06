@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO merge_redirects (from_ref, to_ref) VALUES ($1, $2)\n         ON CONFLICT (from_ref) DO UPDATE SET to_ref = excluded.to_ref",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8be7d91ad3e0c70e5f6700b26adf76ab0398317304542f7d01449a53f327857"
+}

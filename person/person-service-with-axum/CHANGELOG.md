@@ -8,6 +8,153 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Changed (breaking) — a remote Fluvio broker needs TLS (BUS-4)
+
+- Fluvio connections can now use mutual TLS: `PERSON_FLUVIO_TLS_DOMAIN`,
+  `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE`. A broker that is not
+  on loopback and has none is refused, and the relay does not start,
+  unless `PERSON_FLUVIO_ALLOW_INSECURE=true`. Before this, events always
+  crossed the network in clear.
+
+### Added — the S3 store's key exchange is measured (PQC-3)
+
+- `tests/post_quantum_handshake.rs` (feature `s3`) records, at a local TLS
+  server, that the artifact store negotiates `X25519MLKEM768`. `rcgen` is a
+  new dev-dependency.
+
+### Changed — an erased record verifies (AUD-C14)
+
+- Erasure stamps digests and the MAC over the tombstone instead of nulling
+  them, and marks the row in the new `erased_at` column (two migrations).
+  Records erased earlier are marked but stay `unhashed` until erased
+  again.
+
+### Fixed — record metrics never moved (AUD-M28)
+
+- The `person` created, updated, deleted and matched counters, the match-score
+  histogram and the search-duration histogram were exported and never
+  updated.
+
+### Fixed — requests were not counted (AUD-M27)
+
+- `http_requests_total` was declared and never incremented. So was `http_request_duration_seconds`. Both now update on every answer.
+
+### Fixed — a write during an index rebuild failed as busy (AUD-M13)
+
+- A rebuild holds the directory's write lock until it is committed or
+  dropped, so another engine in the process waits for it.
+
+### Fixed — background index writes block the runtime (AUD-M26)
+
+- The bulk import and the retention sweep write the search index on the blocking
+  pool. `retention::sweep` and the import functions take `&Arc<SearchEngine>`.
+
+### Added — batch deduplicate reaches the whole registry (AUD-M22)
+
+- `deduplicate` takes `limit` and `after` and answers `next_after`, so
+  successive calls take every active record as a probe; probes are also
+  compared with their blocked candidates.
+
+### Fixed — request-path index writes run off the runtime (AUD-M21)
+
+- A handler's search index write waited for the writer lock and committed on
+  a runtime thread. It now runs on the blocking pool, and the response still
+  waits for it.
+
+### Fixed — a merge moves cross-service links to the survivor (AUD-M24)
+
+- The merged person's links stayed on the retired record, so the survivor
+  did not list them and erasing it did not withdraw them. They now move in
+  the merge transaction. Where the survivor already holds the same link, the
+  other is withdrawn. Links stranded by earlier merges are not repaired.
+
+### Added — `deduplicate` says what it covered (AUD-M19)
+
+- The response has `all_records_scanned` and `all_pairs_compared`. A scan
+  reads only part of a large registry, and nothing said so before. The
+  coverage itself is unchanged.
+
+### Fixed — search catch-up blocked the async runtime
+
+- Catch-up wrote the index on an async worker thread. A slow write could hold
+  up other tasks, the one returning a database connection included, until
+  requests timed out waiting for one. The write now runs off the runtime.
+
+### Added — `task search_reindex` (AUD-M14)
+
+- `person-service task search_reindex` rebuilds the search index from the
+  database: every active person that is not deleted, in one commit. Run it
+  with the service stopped. The catch-up loop does not restore a record
+  missed behind its watermark; this does.
+
+### Fixed — default event topic (AUD-G13)
+
+- The default topic is now `mxi-person-events`; Fluvio refuses the dots used
+  before, so the real-broker relay could not publish with the default.
+
+### Fixed — duplicates missed by name-only candidate selection
+
+- A person sharing a tax ID, identifier or document with a new record under a
+  different family name was never compared. They are now. **Creating a person
+  with another's tax ID or passport number now answers `409`** (AUD-M17).
+- Migration `2026120500000003` indexes those values.
+
+### Fixed — duplicates missed among namesakes
+
+- When more persons matched a family name and birth year than the name search
+  returns, a duplicate could be left out and not flagged, including during bulk import.
+  Namesakes sharing the birth date or first given name are now compared too,
+  up to 1,000 (AUD-M15). A match response still holds at most 100. New index migration `2026120500000001`.
+
+### Added — outbox metrics
+
+- `/metrics.prom` now reports the event outbox backlog, the age of the next
+  row to send, whether that read worked, and failed sends
+  (`person_outbox_*`, AUD-M6).
+
+### Added — the integrity checks can cover every row
+
+- `/api/records/verify` and `/api/audit/verify` take `after` and return
+  `next_after`. Before, rows beyond the newest 500 records or 10,000 audit
+  rows could not be checked at all.
+
+### Fixed — soft-deleted records were never verified
+
+- `/api/records/verify` skipped every soft-deleted record, so an edit to one,
+  or a deletion made directly in the database, went unreported. `integrity_resign` skipped them too, leaving their MACs on a retiring key; it now re-signs them, and stops on a row it cannot read.
+- A deleted record whose digests were never restamped on deletion will now be
+  reported as mismatched.
+
+### Fixed — SIEM export counted rejected records as delivered
+
+- A collector's OTLP partial success was ignored. The batch's `seq` range
+  and rejected count are now kept in `siem_export_rejections` (run the
+  migration), counted by `person_siem_rejected_records_total` and logged as an
+  error. They are not replayed; OTLP does not say which records they were.
+- Redirects are no longer followed: a redirected export became a `GET` whose
+  `200` read as delivery.
+- A `2xx` with a body that is not an OTLP response now retains the cursor.
+
+### Fixed — search catch-up between replicas
+
+- Catch-up stalled when more than a batch of rows shared its 5-second window,
+  and permanently skipped a change that committed more than 5 seconds after
+  its timestamp, while reporting no lag. It now follows the writing
+  transaction's id (new `person_search_changes` table; run the migration).
+  Ids carried over by a `pg_restore` are re-stamped.
+- Each replica re-reads the table once after upgrading, as the old watermark
+  file is not readable.
+- **API:** `SearchSyncConfig::lookback_window`, `DEFAULT_LOOKBACK_WINDOW` and
+  `compute_lag_seconds` are gone; `SearchWatermark` is `{ xid, id }`.
+  Lag is now the age of the oldest change not yet applied.
+
 ### Fixed — erasure and retention against concurrent writes
 
 - A retention sweep could erase a record that had been reactivated or

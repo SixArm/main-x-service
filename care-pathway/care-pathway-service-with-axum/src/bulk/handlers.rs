@@ -10,7 +10,7 @@
 //! ```
 //!
 //! Submits are async: a handler stores the input (import), inserts a
-//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`], and returns
+//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`](crate::bulk::worker::BulkJobWorker), and returns
 //! `202 Accepted` with the job id. Mutating routes sit behind the
 //! blanket auth guard; `import` is already a declared destructive POST
 //! (`crate::auth::DESTRUCTIVE_POST_SUFFIXES`). These routes are mounted

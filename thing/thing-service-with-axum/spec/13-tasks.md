@@ -301,7 +301,7 @@ clearly described manual check confirms the acceptance criterion.
   sink's lifetime), partitioned by record `pid` per §7. Config:
   `THING_FLUVIO_ENDPOINT` (the broker's SC address; unset ⇒
   `LoggingSink`, unchanged default behaviour) and `THING_EVENT_TOPIC`
-  (default `mxi.thing.events`). **No silent fallback**: an endpoint
+  (default `mxi-thing-events`). **No silent fallback**: an endpoint
   configured **without** the `fluvio` feature refuses to start the relay
   at all (logged at `error`), rather than a `LoggingSink` masquerade that
   would mark outbox rows `published_at` without ever reaching the broker

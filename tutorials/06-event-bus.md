@@ -212,14 +212,14 @@ grep "relay: published outbox event" /tmp/case-service.log
 
 ```
 […] INFO case_service::relay: relay: published outbox event
-    topic="mxi.case.events" key="ec863465-bac0-40ee-9caf-119b7a04b127"
+    topic="mxi-case-events" key="ec863465-bac0-40ee-9caf-119b7a04b127"
     payload={"actor":null,"entity":"case","event_id":"f9bbb57f-…",
     "kind":"created","name":"Housing benefit appeal",
     "pid":"ec863465-bac0-40ee-9caf-119b7a04b127","schema_version":1,"seq":1}
 ```
 
-`topic="mxi.case.events"` and `key=<pid>` are exactly §7's
-`mxi.<entity>.events` topic-naming and pid-as-partition-key convention,
+`topic="mxi-case-events"` and `key=<pid>` are exactly §7's
+`mxi-<entity>-events` topic-naming and pid-as-partition-key convention,
 even though nothing is actually publishing to a Fluvio topic here — the
 sink interface doesn't change shape between `LoggingSink` and the real
 `FluvioSink` (§7).
@@ -345,7 +345,7 @@ an actual broker, per `agents/share/event-bus.md` §7 and `src/relay.rs`:
 | `CASE_EVENT_RELAY_INTERVAL_SECS` | poll interval | `5` |
 | `CASE_EVENT_RETENTION_DAYS` | published-row TTL | `7` |
 | `CASE_FLUVIO_ENDPOINT` | Fluvio SC address; selects `FluvioSink` over `LoggingSink` | unset |
-| `CASE_EVENT_TOPIC` | topic override | `mxi.case.events` |
+| `CASE_EVENT_TOPIC` | topic override | `mxi-case-events` |
 
 Rebuild with `cargo build --features fluvio`, bring up a **local** broker
 with the crate's own opt-in compose file

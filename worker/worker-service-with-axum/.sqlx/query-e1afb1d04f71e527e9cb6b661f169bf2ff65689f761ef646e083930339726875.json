@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS \"id!\" FROM workers p\n               WHERE p.deleted_at IS NULL\n                 AND LOWER(REGEXP_REPLACE(p.tax_id, '[^0-9A-Za-z]', '', 'g')) = ANY($1)\n             UNION\n             SELECT p.id FROM worker_identifiers i JOIN workers p ON p.id = i.worker_id\n               WHERE p.deleted_at IS NULL\n                 AND LOWER(REGEXP_REPLACE(i.value, '[^0-9A-Za-z]', '', 'g')) = ANY($1)\n             UNION\n             SELECT p.id FROM worker_documents d JOIN workers p ON p.id = d.worker_id\n               WHERE p.deleted_at IS NULL\n                 AND LOWER(REGEXP_REPLACE(d.number, '[^0-9A-Za-z]', '', 'g')) = ANY($1)\n             LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e1afb1d04f71e527e9cb6b661f169bf2ff65689f761ef646e083930339726875"
+}

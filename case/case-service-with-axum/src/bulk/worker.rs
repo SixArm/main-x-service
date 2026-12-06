@@ -3,7 +3,7 @@
 //!
 //! The worker is a thin adapter: it loads the job row, marks it
 //! `running`, reads the input artifact, delegates to the pure-ish
-//! [`pipeline`](crate::bulk::pipeline) functions, writes the output /
+//! [`pipeline`] functions, writes the output /
 //! error-report artifacts, and records the outcome back on the job row.
 //! All the per-row logic lives in the pipeline so it can be tested
 //! directly (DB-gated) without the live worker drain.
@@ -13,7 +13,7 @@
 //! person reference implementation's own asymmetry, since a failed
 //! import audit does not by itself withhold anything the caller did not
 //! already ask to import). An **export**'s audit write is different: it
-//! runs, and its result is propagated, *before* [`bulk_jobs::finish_export`]
+//! runs, and its result is propagated, *before* [`bulk_jobs::finish_export`](crate::models::bulk_jobs::finish_export)
 //! — so a failed audit write fails the whole job rather than letting a
 //! `download_url` for personal-data records reach `completed` with no
 //! accounting of who extracted them.

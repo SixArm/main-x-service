@@ -1,6 +1,6 @@
 //! Prometheus metrics for the patient-flow service.
 //!
-//! A process-wide [`Registry`](prometheus::Registry) with flow
+//! A process-wide [`Registry`] with flow
 //! counters plus the live capacity **gauges** (occupancy, DTOC, open
 //! requests — spec `capacity.md`), rendered at `GET /metrics.prom`
 //! (`metrics_path: /metrics.prom`).

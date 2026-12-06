@@ -4,7 +4,7 @@
 //! update / delete / search) plus `/fhir/metadata` (the
 //! `CapabilityStatement`), per the family contract
 //! ([`agents/share/fhir.md`](../../../../agents/share/fhir.md)). Handlers
-//! return an Axum [`Response`] directly (not the native REST problem
+//! return an Axum `Response` directly (not the native REST problem
 //! shape) so every response carries `application/fhir+json` and every
 //! non-2xx body is a FHIR `OperationOutcome` (§5). Conversions bridge the
 //! wire ⇄ stored [`crate::models::place::Place`] DTO via [`crate::fhir`];
@@ -170,7 +170,12 @@ async fn create(State(state): State<AppState>, body: axum::body::Bytes) -> Respo
             );
         }
     };
-    let _ = state.search_engine.index_place(&stored);
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index index_place failed");
+    }
     let _ = state
         .event_publisher
         .publish(PlaceEvent::new(
@@ -236,8 +241,20 @@ async fn update(
             );
         }
     };
-    let _ = state.search_engine.delete_place(&uuid.to_string());
-    let _ = state.search_engine.index_place(&stored);
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_place failed");
+    }
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index index_place failed");
+    }
     let _ = state
         .event_publisher
         .publish(PlaceEvent::new(
@@ -289,7 +306,14 @@ async fn remove(Path(id): Path<String>, State(state): State<AppState>) -> Respon
             e.to_string(),
         );
     }
-    let _ = state.search_engine.delete_place(&uuid.to_string());
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_place failed");
+    }
     let _ = state
         .event_publisher
         .publish(PlaceEvent::new(

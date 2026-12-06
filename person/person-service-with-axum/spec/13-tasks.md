@@ -877,7 +877,7 @@ PR; split larger tasks (`T-12a`, `T-12b`).
   the sink's lifetime), partitioned on the record `pid` per §7.
   - [x] `src/relay.rs`: `FluvioSink::connect(endpoint, topic)` +
     `impl EventSink`; `fluvio_endpoint()` (`PERSON_FLUVIO_ENDPOINT`) and
-    `event_topic()` (`PERSON_EVENT_TOPIC`, default `mxi.person.events`);
+    `event_topic()` (`PERSON_EVENT_TOPIC`, default `mxi-person-events`);
     `build_sink` (feature-gated both ways so the call site is uniform)
     and `run_drain_loop` extracted so `spawn` selects between sinks.
   - [x] `spawn()` selects `FluvioSink` over `LoggingSink` when
@@ -1438,3 +1438,8 @@ PR; split larger tasks (`T-12a`, `T-12b`).
   search one `search` row; it fails at the read assertion with the read
   call disabled and at the search assertion with the search call
   disabled.
+
+- [x] **AUD-C14: an erased record verifies (2026-12-05).** Reverses the
+      digest half of PE-E1: digests are stamped over the tombstone rather
+      than left null, and `erased_at` replaces the null-digest test for a
+      tombstone. `tests/digests_and_erasure_db.rs`.

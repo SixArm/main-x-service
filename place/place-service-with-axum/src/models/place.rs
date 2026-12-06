@@ -1,10 +1,10 @@
-//! The central [`Place`] aggregate — a physical place identity, modeled on
+//! The central [`Place`](crate::models::place::Place) aggregate — a physical place identity, modeled on
 //! [schema.org/Place](https://schema.org/Place).
 //!
 //! `Place` is the record every other layer revolves around: matching scores
 //! two of them, validation checks one, privacy masks one, and the API tier
 //! persists/serves them. It carries registry bookkeeping (a stable
-//! [`id`](Place::id), audit timestamps, and a [soft-delete](Place::soft_delete)
+//! [`id`](crate::models::place::Place::id), audit timestamps, and a [soft-delete](crate::models::place::Place::soft_delete)
 //! flag) alongside the schema.org descriptive fields.
 //!
 //! # Examples
@@ -68,7 +68,7 @@ pub struct Place {
     /// may be absent. Validation rejects a blank/whitespace name.
     ///
     /// `#[serde(default)]` (to `""`) so an omitted `name` reaches
-    /// [`validate_place`](crate::validation::validate_place) — which
+    /// `validate_place` — which
     /// already rejects a blank name — instead of being refused by the
     /// JSON extractor with a generic "missing field" error before any
     /// handler code runs.

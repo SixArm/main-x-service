@@ -2,18 +2,18 @@
 //!
 //! This module owns a process-wide [`Registry`](prometheus::Registry)
 //! populated with a fixed set of counters. Application code increments the
-//! global handles via [`Metrics::global`] (e.g.
+//! global handles via [`Metrics::global`](crate::metrics::Metrics::global) (e.g.
 //! `crate::metrics::Metrics::global().course_created_total.inc()`).
 //! The REST surface exposes the registry at the **root** path
 //! `GET /metrics.prom` in Prometheus text-exposition format (see the
 //! `metrics_prom` handler in [`crate::api::rest::handlers`]). Configure
 //! your scraper with `metrics_path: /metrics.prom`.
 //!
-//! The registry is a process-wide [`OnceLock`] built on first access —
+//! The registry is a process-wide `OnceLock` built on first access —
 //! there is no axa state to thread through, so handlers reach the
 //! metrics directly.
 //!
-//! `http_requests_total` is observed by [`track_http_requests_mw`], an
+//! `http_requests_total` is observed by [`track_http_requests_mw`](crate::metrics::track_http_requests_mw), an
 //! Axum middleware layered (via `route_layer`, T-18) on both router
 //! surfaces in [`crate::api::rest`] and [`crate::app`].
 //!
@@ -25,19 +25,60 @@
 //! | `course_updated_total` | counter | — |
 //! | `course_deleted_total` | counter | — |
 //! | `course_merged_total` | counter | — |
+//! | `course_search_index_lag_seconds` | gauge | — |
+//! | `course_search_index_pending_records` | int gauge | — |
+//! | `course_search_index_failures_total` | counter | — |
+//! | `course_search_sync_batches_total` | counter | — |
 //! | `http_requests_total` | counter vec | `path`, `status` |
 
 use std::sync::OnceLock;
 
-use axum::extract::{MatchedPath, Request};
-use axum::middleware::Next;
-use axum::response::Response;
-
-use prometheus::{Counter, Encoder, IntCounterVec, Opts, Registry, TextEncoder};
+use prometheus::{Counter, Encoder, Gauge, IntCounterVec, IntGauge, Opts, Registry, TextEncoder};
 
 /// Content type for the Prometheus text-exposition format (version
 /// `0.0.4`). Use this on HTTP responses serving [`Metrics::render`].
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// Register and return the search catch-up gauges and counters: lag,
+/// pending records, failures and committed batches.
+fn search_catch_up_collectors(registry: &Registry) -> (Gauge, IntGauge, Counter, Counter) {
+    let course_search_index_lag_seconds = Gauge::with_opts(Opts::new(
+        "course_search_index_lag_seconds",
+        "Age in seconds of the oldest change this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let course_search_index_pending_records = IntGauge::with_opts(Opts::new(
+        "course_search_index_pending_records",
+        "Changed courses this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let course_search_index_failures_total = Counter::with_opts(Opts::new(
+        "course_search_index_failures_total",
+        "Total search indexing or catch-up synchronization failures.",
+    ))
+    .expect("static counter opts are always valid");
+    let course_search_sync_batches_total = Counter::with_opts(Opts::new(
+        "course_search_sync_batches_total",
+        "Total search catch-up batches committed.",
+    ))
+    .expect("static counter opts are always valid");
+    for collector in [
+        Box::new(course_search_index_lag_seconds.clone()) as Box<dyn prometheus::core::Collector>,
+        Box::new(course_search_index_pending_records.clone()),
+        Box::new(course_search_index_failures_total.clone()),
+        Box::new(course_search_sync_batches_total.clone()),
+    ] {
+        registry
+            .register(collector)
+            .expect("registering a freshly-constructed collector cannot fail");
+    }
+    (
+        course_search_index_lag_seconds,
+        course_search_index_pending_records,
+        course_search_index_failures_total,
+        course_search_sync_batches_total,
+    )
+}
 
 /// Process-wide Prometheus registry and the standard metric handles.
 /// Cloning a counter handle is cheap (`Arc` under the hood); always go
@@ -61,6 +102,15 @@ pub struct Metrics {
     /// metric appears in the exposition from the first scrape even before
     /// any request is recorded.
     pub http_requests_total: IntCounterVec,
+
+    /// Age in seconds of the oldest change this replica has not indexed.
+    pub course_search_index_lag_seconds: Gauge,
+    /// Changed courses this replica has not indexed.
+    pub course_search_index_pending_records: IntGauge,
+    /// Search indexing and catch-up failures.
+    pub course_search_index_failures_total: Counter,
+    /// Search catch-up batches committed.
+    pub course_search_sync_batches_total: Counter,
 }
 
 impl Metrics {
@@ -68,6 +118,7 @@ impl Metrics {
     /// fresh [`Registry`]. Called once by [`Metrics::global`]; the
     /// `.expect`s are infallible because all opts/collectors are
     /// statically valid (distinct names, well-formed labels).
+    #[allow(clippy::too_many_lines)] // one flat list of collector definitions
     fn new() -> Self {
         let registry = Registry::new();
 
@@ -101,6 +152,13 @@ impl Metrics {
         )
         .expect("static counter-vec opts are always valid");
 
+        let (
+            course_search_index_lag_seconds,
+            course_search_index_pending_records,
+            course_search_index_failures_total,
+            course_search_sync_batches_total,
+        ) = search_catch_up_collectors(&registry);
+
         for c in [
             Box::new(course_created_total.clone()) as Box<dyn prometheus::core::Collector>,
             Box::new(course_updated_total.clone()),
@@ -120,6 +178,10 @@ impl Metrics {
             course_deleted_total,
             course_merged_total,
             http_requests_total,
+            course_search_index_lag_seconds,
+            course_search_index_pending_records,
+            course_search_index_failures_total,
+            course_search_sync_batches_total,
         }
     }
 
@@ -151,29 +213,24 @@ impl Metrics {
     }
 }
 
-/// Axum middleware: observe every routed request on
-/// [`Metrics::http_requests_total`] (T-18).
+/// Count each answer in `http_requests_total`, labelled by route template.
 ///
-/// Labelled by the **matched route template** (e.g. `/api/courses/{id}`),
-/// not the raw request path — using the raw path would let each course
-/// `pid` mint its own label series and grow the metric unboundedly.
-/// Reading [`MatchedPath`] requires this to be layered with
-/// [`axum::Router::route_layer`] rather than [`axum::Router::layer`]: a
-/// plain `layer` wraps the whole router *before* route matching runs, so
-/// `MatchedPath` would not yet be resolved; `route_layer` applies to the
-/// already-registered routes, after matching. A request that matches no
-/// route (a stray path returning a raw `404`) never reaches this
-/// middleware at all under `route_layer`, and so is not counted — it
-/// isn't on the declared API surface the metric describes.
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
 pub async fn track_http_requests_mw(
-    matched_path: MatchedPath,
-    req: Request,
-    next: Next,
-) -> Response {
-    let path = matched_path.as_str().to_owned();
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
     let response = next.run(req).await;
     let status = response.status().as_u16().to_string();
-    Metrics::global()
+    let metrics = Metrics::global();
+    metrics
         .http_requests_total
         .with_label_values(&[&path, &status])
         .inc();

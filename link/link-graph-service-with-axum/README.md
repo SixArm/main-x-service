@@ -35,7 +35,7 @@ different services**: person *is the same human as* worker, person
   OQ-9(c)).
 - A **§9 consumer** of the
   [durable event bus](../../agents/share/event-bus.md), subscribing to
-  every `mxi.<entity>.events` topic plus the new `linked` / `unlinked`
+  every `mxi-<entity>-events` topic plus the new `linked` / `unlinked`
   edge events.
 - The home of **merge repointing** (rewrite edges centrally on
   `merged`), the **integrity lifecycle** (`unverified | verified |

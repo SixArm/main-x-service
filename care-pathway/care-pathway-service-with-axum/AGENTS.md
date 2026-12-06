@@ -510,7 +510,6 @@ migrations/               16 plain-SQL up/down pairs, 2022010100000001_care_path
 .sqlx/                    compile-time query data for the `query!` macros (committed)
 config/                   development/production/test yaml
 compose.fluvio.yaml        opt-in local Fluvio broker (`fluvio` feature, BUS-3; not part of CI)
-Dockerfile.fluvio-cli       support image for compose.fluvio.yaml's sc-setup step
 tests/fluvio_relay.rs       `fluvio`-feature-gated, #[ignore]d live-broker round-trip test
 compliance/                crate-root IEC 62304 evidence: lifecycle.md, soup.tsv, traceability.tsv
 tests/otlp_export.rs       the service's OTLP wiring proved over a real HTTP request, in-process collector, no database

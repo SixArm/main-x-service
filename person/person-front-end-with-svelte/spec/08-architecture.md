@@ -39,7 +39,6 @@ the implementation.
                 +-----------------------+   +-----------------------+
 ```
 
-CSRF protection for mutating browser→BFF calls (the synchroniser token
-in `authentication-sessions.md` §4) is not yet implemented — see §13
-T-22 and §16 OQ-3.
+Mutating browser→BFF calls need CSRF proof, and the token exchange needs
+the session's CSRF token (§9).
 

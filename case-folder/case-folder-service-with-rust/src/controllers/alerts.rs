@@ -83,15 +83,15 @@ pub async fn index(
         return responses::service_unavailable("Main Place Service unreachable");
     };
 
-    let moves = match events.list_all().await {
+    let log = match events.list_all().await {
         Ok(m) => m,
         Err(e) => {
             return responses::service_unavailable(format!("Main Event Service unreachable: {e}"));
         }
     };
 
-    let alerts = detect_geofence_breaches(&buildings, &rooms, &cabinets, &moves);
-    Json(List::new(alerts)).into_response()
+    let alerts = detect_geofence_breaches(&buildings, &rooms, &cabinets, &log.moves);
+    Json(List::new(alerts).truncated(log.truncated)).into_response()
 }
 
 /// Resolve each cabinet to the **building** that contains it, by walking

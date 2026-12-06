@@ -16,7 +16,7 @@
 //!
 //! Three sibling tasks this module's acceptance criterion cites were not
 //! yet built when this module landed — T-14c (journey variants), T-14d
-//! (anchors/delays), T-14i (conformance) — so [`JourneyFeatureRow`]
+//! (anchors/delays), T-14i (conformance) — so [`JourneyFeatureRow`](crate::analytics::JourneyFeatureRow)
 //! reserved their columns from day one, `None` with a documented reason
 //! rather than silently omitting them or blocking this task on theirs
 //! (see each field's doc comment). T-14d and T-14i have since landed
@@ -28,8 +28,8 @@
 //! string needs the whole cohort's pipeline, not one instance in
 //! isolation).
 //!
-//! **Directly-follows process map** (spec T-14b) — [`ActivityStep`],
-//! [`build_process_map`] — lives here too, alongside the event-log
+//! **Directly-follows process map** (spec T-14b) — [`ActivityStep`](crate::analytics::ActivityStep),
+//! [`build_process_map`](crate::analytics::build_process_map) — lives here too, alongside the event-log
 //! codec rather than in `src/tba.rs`: both derive a shape from the same
 //! segment/step inputs, and the family doc is explicit that a sequence
 //! analysis (T-14b, T-14c journey variants, T-14i conformance) is not

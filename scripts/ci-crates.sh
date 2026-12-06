@@ -51,13 +51,18 @@ cd "${ROOT}"
 # `-prune` rather than `-not -path`: the latter still *descends* into
 # `target/`, which holds hundreds of thousands of build artefacts and turns
 # a sub-second scan into minutes.
-crates="$(
+# `find` runs on its own so that its failure ends the script: a pipeline
+# reports only its last command's status.
+found="$(
   find . \
        \( -name target -o -name node_modules -o -name .svelte-kit -o -name .git \) -prune \
-       -o -name Cargo.toml -print \
-    | sed 's|^\./||; s|/Cargo\.toml$||; s|^Cargo\.toml$|.|' \
-    | sort -u
+       -o -name Cargo.toml -print
 )"
+crates="$(printf '%s\n' "${found}" | sed 's|^\./||; s|/Cargo\.toml$||; s|^Cargo\.toml$|.|' | sort -u)"
+if [ -z "${crates}" ]; then
+  echo "ci-crates.sh: found no Cargo.toml under ${ROOT}" >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------- filters
 json=0

@@ -13,7 +13,7 @@ repo [`tasks.md`](../../tasks.md) Phase 17.
 | Outbound HTTPS: PASETO key fetch, OIDC, Keycloak, SIEM export, lazy verify, reconcile, case-folder and patient-flow upstream calls | `X25519MLKEM768` preferred | **Done** in code; negotiated group not measured on a deployment |
 | SMTP STARTTLS (authentication) | the same | **Done** in code |
 | S3 artifact store (person, care-pathway) | the same | **Done** in code |
-| Fluvio broker | the same | **Done** in code; no broker run |
+| Fluvio broker | the same, when TLS is configured | **Done** in code; client handshake measured, no TLS broker run |
 | OTLP export over TLS (`tonic`) | the same (it takes the process default) | **Done** in code |
 | **Service to PostgreSQL** (`sqlx`) | **classical only** | **Not done.** Blocked upstream, below |
 | Browser or peer to service | set by the ingress; services do not terminate TLS | Deployment |
@@ -27,28 +27,50 @@ negotiates a classical group, and the connection succeeds.
 Every crate that opens TLS takes `rustls` with `aws_lc_rs` and
 `prefer-post-quantum`, and every binary installs `aws-lc-rs` as the
 process default before it does anything else. `ring` is still compiled in
-(`sqlx`, and AES-256-GCM in worker), so rustls cannot choose by itself.
+(see below), so rustls cannot choose by itself.
 
 Two checks keep this from failing quietly:
 
 - each such crate's `tests/post_quantum_tls.rs` asserts that the default
   provider's first key-exchange group is `X25519MLKEM768`;
 - [`scripts/check-crypto-inventory.py`](../../scripts/check-crypto-inventory.py),
-  run by `scripts/ci-check.sh docs`, fails if anything selects `ring` for
-  TLS again, or adds a cryptographic dependency that
+  run by `scripts/ci-check.sh docs`, fails if a manifest or source of ours
+  selects `ring` again, or adds a cryptographic dependency that
   [`ci/crypto-inventory.json`](../../ci/crypto-inventory.json) does not name.
 
-Neither measures what a real connection negotiates.
+Neither measures what a real connection negotiates. The verifier's
+`tests/post_quantum_handshake.rs` does, for its key-set fetch: a local TLS
+server records the group. person and care-pathway do the same for their S3
+store, behind the `s3` feature; `ci-check.sh test` runs those too. So do
+the SMTP, SIEM export, OpenID Connect, Keycloak and service HTTP clients.
+All negotiate the hybrid. Database and OTLP connections are not measured:
+they are known to be classical (PQC-1, PQC-6). The Fluvio client also
+negotiates the hybrid, **when TLS is configured**; see
+[event-bus.md](../../agents/share/event-bus.md#fluvio-connection-security).
+
+## Where `ring` is still compiled in
+
+Nothing in this repository selects it: every `sqlx` line takes
+`tls-rustls-aws-lc-rs`, worker's AES-256-GCM uses `aws-lc-rs`, and the
+verifier's Keycloak client installs `aws-lc-rs`. These dependencies still
+bring it in:
+
+| Dependency | How | Used for |
+|---|---|---|
+| `axa` | enables `sqlx/tls-rustls-ring-webpki` | database TLS |
+| `axa-opentelemetry` | enables `opentelemetry-otlp/tls-ring` | OTLP export TLS |
+| `rusty_paseto` 0.10 | a required dependency for `v4_public` | token signatures |
+| `axum-keycloak-auth` 0.8 | through `jsonwebtoken` 9 | Keycloak token signatures |
 
 ## The database gap
 
 `sqlx-core` 0.9.1 builds its TLS client with an explicit provider, and
 picks `ring` whenever any `tls-rustls-ring-*` feature is on, whatever
-the process default is. `axa` 0.20 (and the current `axa` source)
+the process default is. `axa` 0.24.2
 enables `tls-rustls-ring-webpki`. So no change in this repository alone
-moves database connections off `ring`. It needs an `axa` release that
-selects `tls-rustls-aws-lc-rs`, and then the same change to each crate's
-own `sqlx` line, in one step.
+moves database connections off `ring`. Each crate's own `sqlx` line already
+selects `tls-rustls-aws-lc-rs`; `ring` wins while both are on, so database
+connections move when an `axa` release stops selecting it.
 
 The server must be set too. PostgreSQL 18 offers `X25519:prime256v1` by
 default. With a server linked to OpenSSL 3.5 or later, a deployment sets:
@@ -59,6 +81,13 @@ ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
 
 Setting it before the client change is harmless and changes nothing for
 these services.
+
+The example stacks set it, and the
+[first-deployment runbook](../../agents/share/runbooks/first-deployment.md#database-tls-and-key-exchange)
+says how. Measured 2026-12-05 on `postgres:18-alpine` (18.4, OpenSSL
+3.5.7) with TLS turned on: a client offering the hybrid alone, or the
+OpenSSL 3.5 defaults, negotiated `X25519MLKEM768`; one offering `X25519`
+alone connected with `X25519`.
 
 ## Inventory
 
@@ -117,6 +146,11 @@ Answers assumed until the owner says otherwise.
 | Who reviews this | Nobody yet |
 
 ## Measuring a hop
+
+`scripts/check-ingress-pqc.py HOST:PORT` offers the hybrid alone and exits
+`0` only when it is negotiated, `1` when the endpoint refuses it, and `2`
+when it could not tell. Run it against each ingress after a deployment, and
+with `--starttls postgres` against a database with TLS on. By hand:
 
 With OpenSSL 3.5 or later, against any TLS 1.3 server (an ingress, for
 example):

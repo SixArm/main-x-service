@@ -1,6 +1,6 @@
 //! Prometheus metrics for the case service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry)
+//! This module owns a process-wide [`Registry`]
 //! populated with a fixed set of counters. Application code increments the
 //! global [`Metrics`] via [`Metrics::global`] (e.g.
 //! `Metrics::global().case_created_total.inc()` in the cases controller).
@@ -20,16 +20,61 @@
 //! | `case_updated_total` | counter | — |
 //! | `case_deleted_total` | counter | — |
 //! | `case_merged_total` | counter | — |
+//! | `case_search_index_lag_seconds` | gauge | — |
+//! | `case_search_index_pending_records` | int gauge | — |
+//! | `case_search_index_failures_total` | counter | — |
+//! | `case_search_sync_batches_total` | counter | — |
 //! | `http_requests_total` | counter vec | `method`, `path`, `status` |
 
 use std::sync::OnceLock;
 
-use prometheus::{Counter, Encoder, IntCounterVec, Opts, Registry, TextEncoder};
+use prometheus::{Counter, Encoder, Gauge, IntCounterVec, IntGauge, Opts, Registry, TextEncoder};
 
 /// Content type for the Prometheus text-exposition format. Set this on the
 /// HTTP response that serves [`Metrics::render`] so scrapers parse it
 /// correctly.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4";
+
+/// Register and return the search catch-up gauges and counters: lag,
+/// pending records, failures and committed batches.
+fn search_catch_up_collectors(registry: &Registry) -> (Gauge, IntGauge, Counter, Counter) {
+    let case_search_index_lag_seconds = Gauge::with_opts(Opts::new(
+        "case_search_index_lag_seconds",
+        "Age in seconds of the oldest change this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let case_search_index_pending_records = IntGauge::with_opts(Opts::new(
+        "case_search_index_pending_records",
+        "Changed cases this replica has not indexed.",
+    ))
+    .expect("static gauge opts are always valid");
+    let case_search_index_failures_total = Counter::with_opts(Opts::new(
+        "case_search_index_failures_total",
+        "Total search indexing or catch-up synchronization failures.",
+    ))
+    .expect("static counter opts are always valid");
+    let case_search_sync_batches_total = Counter::with_opts(Opts::new(
+        "case_search_sync_batches_total",
+        "Total search catch-up batches committed.",
+    ))
+    .expect("static counter opts are always valid");
+    for collector in [
+        Box::new(case_search_index_lag_seconds.clone()) as Box<dyn prometheus::core::Collector>,
+        Box::new(case_search_index_pending_records.clone()),
+        Box::new(case_search_index_failures_total.clone()),
+        Box::new(case_search_sync_batches_total.clone()),
+    ] {
+        registry
+            .register(collector)
+            .expect("registering a freshly-constructed collector cannot fail");
+    }
+    (
+        case_search_index_lag_seconds,
+        case_search_index_pending_records,
+        case_search_index_failures_total,
+        case_search_sync_batches_total,
+    )
+}
 
 /// Process-wide Prometheus registry and the standard case-service metric
 /// handles.
@@ -53,6 +98,15 @@ pub struct Metrics {
 
     /// HTTP requests handled, labeled by `method`, `path`, and `status`.
     pub http_requests_total: IntCounterVec,
+
+    /// Age in seconds of the oldest change this replica has not indexed.
+    pub case_search_index_lag_seconds: Gauge,
+    /// Changed cases this replica has not indexed.
+    pub case_search_index_pending_records: IntGauge,
+    /// Search indexing and catch-up failures.
+    pub case_search_index_failures_total: Counter,
+    /// Search catch-up batches committed.
+    pub case_search_sync_batches_total: Counter,
 }
 
 impl Metrics {
@@ -62,6 +116,7 @@ impl Metrics {
     /// Called once by [`Metrics::global`]. The `.expect`s are infallible:
     /// every `Opts`/collector here is statically valid, and registering a
     /// freshly-constructed collector into an empty registry cannot collide.
+    #[allow(clippy::too_many_lines)] // one flat list of collector definitions
     fn new() -> Self {
         let registry = Registry::new();
 
@@ -107,6 +162,13 @@ impl Metrics {
             .register(Box::new(http_requests_total.clone()))
             .expect("registering a freshly-constructed collector cannot fail");
 
+        let (
+            case_search_index_lag_seconds,
+            case_search_index_pending_records,
+            case_search_index_failures_total,
+            case_search_sync_batches_total,
+        ) = search_catch_up_collectors(&registry);
+
         Self {
             registry,
             case_created_total,
@@ -114,6 +176,10 @@ impl Metrics {
             case_deleted_total,
             case_merged_total,
             http_requests_total,
+            case_search_index_lag_seconds,
+            case_search_index_pending_records,
+            case_search_index_failures_total,
+            case_search_sync_batches_total,
         }
     }
 
@@ -145,6 +211,37 @@ impl Metrics {
             .expect("text encoder writes to a Vec which never fails");
         String::from_utf8(buf).expect("Prometheus text encoder produces UTF-8")
     }
+}
+
+/// Count each answer in `http_requests_total`, labelled by route template.
+///
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
+pub async fn track_http_requests_mw(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
+    // A caller chooses the method, so only known ones name a series.
+    let method = match req.method().as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") => {
+            known.to_owned()
+        }
+        _ => "OTHER".to_owned(),
+    };
+    let response = next.run(req).await;
+    let status = response.status().as_u16().to_string();
+    let metrics = Metrics::global();
+    metrics
+        .http_requests_total
+        .with_label_values(&[&method, &path, &status])
+        .inc();
+    response
 }
 
 #[cfg(test)]

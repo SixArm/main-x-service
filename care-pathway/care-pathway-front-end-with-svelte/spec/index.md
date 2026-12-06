@@ -249,6 +249,19 @@ Lily Design System headless `ThemePicker`/`LocalePicker` — see
 `AGENTS.md` ground rule 4. This stopped being a dependency-light app on
 2026-07-19 (§15); forms remain plain inputs, not a form-builder library.
 
+### Security headers
+
+Every server response MUST carry a content security policy,
+`x-frame-options: DENY`, `x-content-type-options: nosniff` and
+`referrer-policy: same-origin`. The policy allows scripts only from this
+origin (SvelteKit's inline script by nonce), forbids framing, plugins and a
+foreign `<base>`, and lets the browser connect only to this origin.
+Styles may be inline, and pictures may come from any `https:` address.
+Styles and fonts come from this origin only: the data widgets' icon and
+text fonts are served from `static/svar/`, and every widget theme is given
+`fonts={false}` so it fetches nothing from its vendor.
+Both live in `src/lib/security-headers.ts`.
+
 ## 8. Architecture
 
 `ApiClient` (lean, raw-JSON, get/post/put/delete) → `CarePathwayRepository`
@@ -291,6 +304,20 @@ fields (incl. `in_language` as "Languages").
 | `/review-queue` (item 17, CPFE-T8) | `GET /api/care-pathways/review-queue?status=` · `POST /api/care-pathways/review-queue/{id}/decision` (`{status: confirmed\|rejected}`) |
 | — (unwired, §6.1/§13) | `GET /api/care-pathways/search?q=`, `GET /api/care-pathways/events/recent` |
 | — (repository only, not wired to a route) | `GET /api/instances/{pid}` (`InstanceDetail`), `GET /api/instances/caseload` |
+
+### Session and CSRF
+
+- At sign-in (`/verify`) the BFF keeps the session's CSRF token from the
+  authentication service's `__Host-mxi_csrf` `Set-Cookie`, in a cookie of
+  the same name on this origin, readable by the browser.
+- Every token exchange, including the one sign-out makes, sends it as
+  `X-CSRF-Token`; without it the authentication service answers `403`.
+  Sign-out clears it with the session cookie.
+- The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
+  request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
+  is this app's own; otherwise it answers `403`. So a signed-out visitor
+  cannot make a mutating request.
+- A session signed in before this was kept has no token: sign in again.
 
 ## 10. Persistence
 

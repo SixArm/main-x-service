@@ -3,8 +3,8 @@
 //! Slim, self-contained Serde structs for exactly the elements this
 //! service populates (per [`agents/share/fhir.md`](../../../../agents/share/fhir.md)
 //! §3, `high` fidelity) plus the shared envelope types every FHIR
-//! endpoint returns: [`FhirOperationOutcome`] for errors and
-//! [`FhirBundle`] for search sets. Field names and casing follow FHIR
+//! endpoint returns: [`FhirOperationOutcome`](crate::fhir::resources::FhirOperationOutcome) for errors and
+//! [`FhirBundle`](crate::fhir::resources::FhirBundle) for search sets. Field names and casing follow FHIR
 //! JSON (`resourceType`, `postalCode`, `fullUrl`, and the reserved-word
 //! renames `use`/`type`). Absent optionals and empty arrays are omitted
 //! so resources stay clean.

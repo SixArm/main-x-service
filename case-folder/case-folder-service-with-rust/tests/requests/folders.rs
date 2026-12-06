@@ -281,3 +281,89 @@ async fn create_folder_joins_only_its_own_patients_volume() {
     })
     .await;
 }
+
+/// Pins (AC-AR3a, AUD-G12): a folder whose "Folder created" event cannot
+/// be recorded is not reported as a success. The `503` names the folder
+/// and says how to record the event, and doing that works.
+#[tokio::test]
+#[serial]
+async fn create_folder_without_its_audit_event_is_not_a_success() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let cabinet = super::seed_location_chain("Cabinet F10");
+        super::seed_patient_in_main_patient_service("943 476 5919", "Alice Johnson");
+        super::main_event_service().fail_records_after(Some(0));
+
+        let response = request
+            .post("/api/folders")
+            .json(&serde_json::json!({
+                "nhs_number": "943 476 5919",
+                "title": "Volume 1",
+                "cabinet_id": cabinet.id.to_string(),
+            }))
+            .await;
+        assert_eq!(response.status_code(), 503, "{}", response.text());
+        let folders = super::main_thing_service().snapshot();
+        let [folder] = folders.as_slice() else {
+            panic!("one folder, got {}", folders.len());
+        };
+        let error = response.json::<serde_json::Value>()["error"].to_string();
+        for part in [
+            &folder.id.to_string(),
+            "do not create it again",
+            "POST /api/moves",
+        ] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+
+        super::main_event_service().fail_records_after(None);
+        let repair = request
+            .post("/api/moves")
+            .json(&serde_json::json!({
+                "folder_id": folder.id.to_string(),
+                "to_cabinet_id": cabinet.id.to_string(),
+                "reason": "Folder created",
+            }))
+            .await;
+        assert_eq!(repair.status_code(), 201, "{}", repair.text());
+        assert_eq!(super::main_event_service().snapshot().len(), 1);
+    })
+    .await;
+}
+
+/// Pins (AC-AR3b, AUD-G15): when the Main Thing Service cannot look up the
+/// requested volume, or cannot create the folder, the answer is `503` and
+/// nothing is filed. A title already taken stays a `422`.
+#[tokio::test]
+#[serial]
+async fn create_folder_reports_a_thing_service_failure_as_503() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        super::seed_patient_in_main_patient_service("943 476 5919", "Alice Johnson");
+        let mut body = serde_json::json!({
+            "nhs_number": "943 476 5919",
+            "title": "Volume 1",
+            "volume_id": uuid::Uuid::new_v4().to_string(),
+        });
+
+        super::main_thing_service().set_volume_lookup_fails(true);
+        let r = request.post("/api/folders").json(&body).await;
+        assert_eq!(r.status_code(), 503, "volume lookup: {}", r.text());
+        assert!(super::main_thing_service().snapshot().is_empty());
+        super::main_thing_service().set_volume_lookup_fails(false);
+
+        body["volume_id"] = serde_json::Value::Null;
+        super::main_thing_service().set_create_fails(true);
+        let r = request.post("/api/folders").json(&body).await;
+        assert_eq!(r.status_code(), 503, "create: {}", r.text());
+        assert!(super::main_event_service().snapshot().is_empty());
+        super::main_thing_service().set_create_fails(false);
+
+        let r = request.post("/api/folders").json(&body).await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        let r = request.post("/api/folders").json(&body).await;
+        assert_eq!(r.status_code(), 422, "duplicate title: {}", r.text());
+        assert!(r.json::<serde_json::Value>()["errors"]["title"].is_string());
+    })
+    .await;
+}

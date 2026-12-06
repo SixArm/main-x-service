@@ -4,18 +4,18 @@
 //! Bulk operations move opaque byte artifacts — the uploaded input file,
 //! the export output, and the per-row error report — that are referenced
 //! from `bulk_jobs.{input,result,error_report}_url`. Storage is behind
-//! the [`ArtifactStore`] trait so the concrete backend is config-driven.
+//! the [`ArtifactStore`](crate::bulk::store::ArtifactStore) trait so the concrete backend is config-driven.
 //!
 //! Two backends ship:
 //!
-//! - [`LocalFsArtifactStore`] — dev and test. Writes under a configurable
+//! - [`LocalFsArtifactStore`](crate::bulk::store::LocalFsArtifactStore) — dev and test. Writes under a configurable
 //!   base directory (`PERSON_BULK_ARTIFACT_DIR`) and returns `file://`
 //!   references, confined to that base (SEC-B4).
-//! - [`S3ArtifactStore`] — deployment, behind the **`s3` cargo feature**.
+//! - `S3ArtifactStore` — deployment, behind the **`s3` cargo feature**.
 //!   Any S3-compatible object store (AWS S3, MinIO, Ceph RGW, R2), with
 //!   **presigned, short-lived GET URLs** as the shared doc §3 requires.
 //!
-//! Selected at runtime by [`from_env`]; see that function for the
+//! Selected at runtime by `from_env`; see that function for the
 //! environment variables. Ported from the care-pathway service, the
 //! family's reference implementation (`agents/share/bulk-import-export.md`
 //! §12).

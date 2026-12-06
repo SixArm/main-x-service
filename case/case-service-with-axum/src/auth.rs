@@ -42,7 +42,7 @@
 //! case-insensitive), the [`enforce`] decision — wired as an Axum
 //! middleware layer in `src/app.rs` — requires a valid bearer token on
 //! every route except the public health/ping, OpenAPI/Swagger, and
-//! Prometheus metrics paths (see [`is_public_path`]). It is **off by
+//! Prometheus metrics paths (see `is_public_path`). It is **off by
 //! default**: unset/blank/junk
 //! ⇒ today's behaviour, where the extractor is opt-in per handler and
 //! `GET /api/cases/whoami` proves end-to-end verification.
@@ -207,7 +207,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// **without restarting** this service. On a failed fetch it keeps the
 /// current key set (a transient auth-service outage never locks callers
 /// out). Interval from `CASE_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); **`0` disables** the loop.
+/// `KEY_REFRESH_DEFAULT_SECS`); **`0` disables** the loop.
 ///
 /// A no-op when `CASE_PASETO_KEYS_URL` is unset (env-supplied keys have
 /// nothing to re-fetch). Call once at boot (`app.rs::after_routes`).
@@ -406,7 +406,7 @@ const POLICY_WATCH_SECS: u64 = 15;
 /// Spawn a background task that hot-reloads the ABAC policy when the
 /// `CASE_ABAC_POLICY_FILE` changes on disk — so operators can edit the
 /// policy file and have it take effect without a restart. It polls the
-/// file's mtime every [`POLICY_WATCH_SECS`] and calls [`reload_policy`]
+/// file's mtime every `POLICY_WATCH_SECS` and calls [`reload_policy`]
 /// on a change (mtime-poll, not an OS notify, to stay dependency-light).
 ///
 /// A no-op when `CASE_ABAC_POLICY_FILE` is unset — an inline

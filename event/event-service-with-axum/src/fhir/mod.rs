@@ -25,7 +25,7 @@
 //! | `event_status` | `status` (via [`event_status_to_appointment_status`]) |
 //! | `organizers` / `performers` / `attendees` | `participant` (role-coded) |
 //! | `location` | `participant` (`location`-coded, display only) |
-//! | `identifiers` | `identifier` (`system|value`; type↔system map) |
+//! | `identifiers` | `identifier` (`system\|value`; type↔system map) |
 
 pub mod resources;
 pub mod search;

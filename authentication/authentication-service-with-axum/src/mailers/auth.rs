@@ -165,6 +165,36 @@ impl Emailer {
 #[cfg(test)]
 mod tests {
     use super::{DEFAULT_FROM, Smtp, message_from};
+    use lettre::AsyncTransport;
+    use rustls::NamedGroup;
+
+    /// What the real SMTP transport negotiates after `STARTTLS`
+    /// (`spec/post-quantum-cryptography`).
+    #[tokio::test]
+    async fn the_smtp_transport_negotiates_the_post_quantum_hybrid() {
+        let server = crate::tls_probe::smtp_starttls();
+        let smtp = Smtp {
+            host: "localhost".to_string(),
+            port: server.port,
+            secure: true,
+            credentials: None,
+        };
+        let message = message_from(
+            DEFAULT_FROM,
+            "probe@example.com",
+            "probe".to_string(),
+            "probe".to_string(),
+            "probe".to_string(),
+        )
+        .expect("message");
+
+        // As at start-up, which `main` does before any client exists.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let sent = smtp.transport().expect("transport").send(message).await;
+
+        assert!(sent.is_err(), "the certificate is not trusted");
+        assert_eq!(server.group(), Some(NamedGroup::X25519MLKEM768));
+    }
 
     fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let pairs: Vec<(String, String)> = pairs

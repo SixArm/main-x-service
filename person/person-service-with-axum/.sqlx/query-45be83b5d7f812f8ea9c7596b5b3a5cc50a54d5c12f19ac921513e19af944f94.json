@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id\n         FROM persons p\n         WHERE p.deleted_at IS NOT NULL\n           AND p.deleted_at < $1\n           AND p.erased_at IS NULL\n           AND ($3::uuid IS NULL OR p.id = $3)\n         ORDER BY p.deleted_at ASC\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "persons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "45be83b5d7f812f8ea9c7596b5b3a5cc50a54d5c12f19ac921513e19af944f94"
+}

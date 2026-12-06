@@ -5,7 +5,7 @@
 //! the short-lived signed-token case `agents/share/jwt.md` explicitly
 //! tolerates. The **session is NOT a JWT**: per `jwt.md`, signing in mints
 //! an **opaque server-side session id** held in the HttpOnly `cts_session`
-//! cookie and backed by an in-process session store on [`AuthState`]. (A
+//! cookie and backed by an in-process session store on [`AuthState`](crate::auth::AuthState). (A
 //! durable Postgres-backed store is a roadmap upgrade — see `spec/auth.md`.)
 //! The magic token's `aud` claim stops it being replayed as anything else.
 //!

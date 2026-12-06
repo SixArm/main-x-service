@@ -3,7 +3,7 @@
 //! Soundex collapses names that *sound* alike onto a shared four-character
 //! code, letting the matcher recognise homophone misspellings (Smith/Smyth,
 //! Robert/Rupert) that pure edit-distance metrics under-score. The name
-//! matcher in [`algorithms`](crate::matching::algorithms) applies a small
+//! matcher in [`algorithms`] applies a small
 //! phonetic bonus when two family names share a Soundex code.
 
 /// Computes the four-character Soundex code for a name.

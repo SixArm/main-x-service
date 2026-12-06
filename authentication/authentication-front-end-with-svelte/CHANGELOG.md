@@ -10,6 +10,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security — content security policy and frame protection
+
+- Every page now carries a content security policy,
+  `x-frame-options: DENY`, `x-content-type-options: nosniff` and
+  `referrer-policy: same-origin`. Before, none was set (AUD-M4).
+- A deployment that framed this app, or added a script, font or API from
+  another origin, must change `src/lib/security-headers.ts`.
+
 ### Added — SSO-only mode (T-14)
 
 - `PUBLIC_MAGIC_LINK_SIGNIN_ENABLED=false` hides the email form and

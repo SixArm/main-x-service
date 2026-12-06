@@ -1,9 +1,9 @@
 //! `entity_links` model — the cross-service **write side**
 //! (`agents/share/cross-service-linking.md` §4.1).
 //!
-//! [`Model::upsert`] is the idempotent create/update on the
-//! `(from_pid, kind, to_ref, valid_from)` unique key; [`Model::list_active`]
-//! lists one instance's live outbound edges; [`Model::soft_delete`]
+//! `Model::upsert` is the idempotent create/update on the
+//! `(from_pid, kind, to_ref, valid_from)` unique key; `Model::list_active`
+//! lists one instance's live outbound edges; `Model::soft_delete`
 //! withdraws one. Validation of the edge — that `to_ref` parses and the
 //! `kind`/endpoint pair is permitted — lives in `controllers/links.rs`
 //! and is DB-free; this layer is pure persistence.

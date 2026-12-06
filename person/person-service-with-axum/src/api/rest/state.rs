@@ -1,4 +1,4 @@
-//! [`AppState`](crate::api::rest::state::AppState): the shared services every REST handler is given.
+//! [`AppState`]: the shared services every REST handler is given.
 //!
 //! Axum clones `AppState` per request, so every field is cheap to clone
 //! (an `Arc` or a pooled connection). It bundles the database, person
@@ -181,13 +181,13 @@ fn env_keys_verifier(issuer: &str, audience: &str) -> Verifier {
 ///
 /// - `PERSON_PASETO_KEYS_URL` — URL of the auth-service published key
 ///   set (`/.well-known/paseto-keys`). **Unset/blank** ⇒ exactly the
-///   env-key-set path ([`verifier_from_env`]). **Set** ⇒ fetch once at
+///   env-key-set path (`verifier_from_env`). **Set** ⇒ fetch once at
 ///   boot; on success the fetched key set **wins** over
 ///   `PERSON_PASETO_KEYS`; on failure (network/HTTP/parse) log a
 ///   warning and fall back to the env path — the service always boots,
 ///   auth-service downtime never prevents startup.
 /// - `PERSON_TOKEN_ISSUER` / `PERSON_TOKEN_AUDIENCE` — expected `iss` /
-///   `aud`, same defaults as [`verifier_from_env`].
+///   `aud`, same defaults as `verifier_from_env`.
 ///
 /// The fetch happens once at boot; there is no refresh loop (periodic
 /// refresh is a possible future item — spec §15).

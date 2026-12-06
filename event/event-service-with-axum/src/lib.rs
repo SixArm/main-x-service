@@ -57,16 +57,25 @@ pub mod client_limits;
 pub mod compliance;
 pub mod config;
 pub mod controllers;
+pub mod cursor_key;
 pub mod db;
 pub mod error;
 pub mod fhir;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 pub mod matching;
 pub mod metrics;
 pub mod models;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 pub mod privacy;
 pub mod relay;
 pub mod search;
+/// Durable per-replica search catch-up synchronization and lag metrics.
+pub mod search_sync;
 pub mod streaming;
+/// Command-line tasks.
+pub mod tasks;
 pub mod validation;
 
 // Re-exports: surface the crate-wide error types at the root so callers

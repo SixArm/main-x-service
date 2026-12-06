@@ -9,13 +9,13 @@
 //! `urn:mxi:course:*` extensions. It is a courtesy shape for FHIR-shaped
 //! tooling, **not** interoperable with a standards-only client.
 //!
-//! [`to_fhir_basic`] renders a stored course for outbound responses;
-//! [`from_fhir_basic`] parses an inbound resource. Resource shapes live in
-//! [`resources`], search-parameter parsing in [`search`], and the mounted
+//! [`to_fhir_basic`](crate::fhir::to_fhir_basic) renders a stored course for outbound responses;
+//! [`from_fhir_basic`](crate::fhir::from_fhir_basic) parses an inbound resource. Resource shapes live in
+//! [`resources`](crate::fhir::resources), search-parameter parsing in [`search`], and the mounted
 //! Axum endpoints in [`crate::api::rest::fhir`].
 //!
 //! Conversions are **lossy where the model has no FHIR home** — documented
-//! inline and in [`from_fhir_basic`]'s doc — never silent.
+//! inline and in [`from_fhir_basic`](crate::fhir::from_fhir_basic)'s doc — never silent.
 
 /// FHIR resource + envelope wire types (`Basic`, `OperationOutcome`, `Bundle`).
 pub mod resources;

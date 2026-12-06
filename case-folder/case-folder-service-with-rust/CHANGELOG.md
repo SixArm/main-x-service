@@ -10,6 +10,64 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Added — Prometheus metrics (AUD-M8)
+
+- `GET /metrics.prom` reports `case_folder_http_requests_total` by status
+  class. It needs no session and carries no paths or identifiers.
+
+### Fixed — Thing service failures on folder creation (AUD-G15)
+
+- When the requested volume could not be looked up, the folder was created
+  outside it with a `201`. It is now a `503` and nothing is created.
+- When the folder could not be created for any reason other than a taken
+  title, the answer was a `422` blaming the title. It is now a `503`.
+
+### Fixed — a folder could be created with no audit entry (AUD-G12)
+
+- `POST /api/folders` answered `201` when the "Folder created" event could
+  not be recorded. It now answers `503`, names the folder, and says to record
+  the event with `POST /api/moves` instead of creating the folder again.
+
+### Fixed — a half-saved move reported success (AUD-G5)
+
+- `POST /api/moves` answered `201`, and a volume move `200`, when the move
+  event was recorded but a cabinet update failed, leaving the folder shown in
+  its old place with nothing to correct it. Both now answer `503`, say what was
+  saved, and can be repeated.
+
+### Fixed — the server did not build outside tests
+
+- `axa`'s `ratelimit` feature was enabled only under `[dev-dependencies]`,
+  so `cargo build` failed on `axa::ratelimit` while tests and clippy passed.
+
+### Added — a container image
+
+- `Dockerfile`, built from the repository root (AUD-M5). There was none.
+
+### Fixed — a long history could lose its newest moves
+
+- Moves were read through relevance-ranked search, so past 500 the set was
+  arbitrary and "latest move", presence and alerts could be wrong. They are
+  now read newest first from `event-service`'s `GET /api/events?keyword=`.
+- **Upgrade `event-service` first.** Against one without that listing, every
+  history view fails.
+
+### Fixed — move history silently cut off
+
+- History stopped at 500 moves, or at the first short search page, without
+  saying so. The client now follows `has_more` from `event-service`, and
+  affected responses carry `truncated` or `history_truncated`.
+- `GET /api/moves/{id}` fetches the event by id; it returned `404` for a move
+  outside the first 500.
+- The front-end does not yet show the new fields.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

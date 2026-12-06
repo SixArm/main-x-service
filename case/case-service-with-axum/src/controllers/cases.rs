@@ -30,9 +30,9 @@ use crate::streaming;
 /// landed.
 ///
 /// `check-duplicates` no longer scans at all — it blocks on the search
-/// index instead (see [`check_duplicates`] and
+/// index instead (see `check_duplicates` and
 /// [`CHECK_DUPLICATES_CANDIDATE_LIMIT`]); a unit test still pins its
-/// historical value. [`deduplicate`] (spec §13 T-7) reuses it for a
+/// historical value. `deduplicate` (spec §13 T-7) reuses it for a
 /// different purpose: the maximum number of active cases loaded as
 /// **scan seeds** for the batch dedup pass.
 pub const CHECK_DUPLICATES_SCAN_CAP: u64 = 1000;
@@ -45,6 +45,40 @@ pub const CHECK_DUPLICATES_SCAN_CAP: u64 = 1000;
 /// is what removes the old scale cliff, where record 1001 was
 /// unreachable however obvious a duplicate it was.
 pub const CHECK_DUPLICATES_CANDIDATE_LIMIT: usize = 200;
+
+/// Most namesakes scored beyond the search candidates.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against `query`: the index's candidates and, when
+/// they fill [`CHECK_DUPLICATES_CANDIDATE_LIMIT`] and so may have left some
+/// out, every record with exactly its title (up to 1,000).
+///
+/// A failed namesake lookup is logged and leaves the index's candidates.
+pub(crate) async fn candidate_pids(
+    db: &sqlx::PgPool,
+    index: &crate::search::SearchEngine,
+    query: &Case,
+) -> crate::search::Result<Vec<uuid::Uuid>> {
+    let hits = index.candidates(query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
+    let mut pids = parse_pids(&hits);
+    if hits.len() < CHECK_DUPLICATES_CANDIDATE_LIMIT {
+        return Ok(pids);
+    }
+    match CaseModel::pids_with_title(db, &query.title, SAME_NAME_MAX).await {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more namesakes than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<uuid::Uuid> = pids.iter().copied().collect();
+            pids.extend(same.into_iter().filter(|pid| !seen.contains(pid)));
+        }
+        Err(error) => tracing::warn!(%error, "namesake lookup failed"),
+    }
+    Ok(pids)
+}
 
 // ─── Pagination (agents/share/restful.md) ───────────────────────────────
 
@@ -748,8 +782,8 @@ async fn check_duplicates(
             ),
         ));
     };
-    let candidates = index.candidates(&query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
-    let rows = CaseModel::find_by_pids(&ctx.db, &parse_pids(&candidates)).await?;
+    let pids = candidate_pids(&ctx.db, index, &query).await?;
+    let rows = CaseModel::find_by_pids(&ctx.db, &pids).await?;
     // The cached registry-wide value frequencies (match-evidence.md §7).
     let frequencies = crate::frequencies::current(&ctx.db).await;
     let mut hits: Vec<ScoredRef> = Vec::new();
@@ -779,6 +813,7 @@ async fn check_duplicates(
     }
     // Best score first (see [`score_desc`]).
     hits.sort_by(|a, b| score_desc(a.score, b.score));
+    hits.truncate(CHECK_DUPLICATES_CANDIDATE_LIMIT);
     format::json(hits)
 }
 
@@ -794,6 +829,13 @@ struct BatchDeduplicationRequest {
     /// [`auto_merge_allowed`].
     #[serde(default = "default_auto_merge_threshold")]
     auto_merge_threshold: f64,
+    /// Most records scanned as probes by this request, 1 to
+    /// [`CHECK_DUPLICATES_SCAN_CAP`] (the default).
+    #[serde(default)]
+    limit: Option<u64>,
+    /// Continue after this record: the previous response's `next_after`.
+    #[serde(default)]
+    after: Option<uuid::Uuid>,
 }
 
 impl Default for BatchDeduplicationRequest {
@@ -801,6 +843,8 @@ impl Default for BatchDeduplicationRequest {
         Self {
             threshold: None,
             auto_merge_threshold: DEFAULT_AUTO_MERGE_THRESHOLD,
+            limit: None,
+            after: None,
         }
     }
 }
@@ -816,6 +860,15 @@ const fn default_auto_merge_threshold() -> f64 {
 struct BatchDeduplicationResponse {
     /// Number of cases loaded as scan seeds.
     cases_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_after: Option<uuid::Uuid>,
     /// Number of duplicate pairs found (stored rows reported).
     duplicates_found: usize,
     /// Stored pairs marked `automerged` (score at or above
@@ -853,12 +906,32 @@ fn batch_review_item(
     }
 }
 
+/// A `422` saying `why`.
+fn unprocessable(why: &str) -> Error {
+    Error::CustomError(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorDetail::new("unprocessable_entity", why),
+    )
+}
+
+/// A `503`: duplicates cannot be looked for without the search index.
+fn search_unavailable() -> Error {
+    Error::CustomError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorDetail::new(
+            "search_unavailable",
+            "the search index is unavailable, so duplicates cannot be checked",
+        ),
+    )
+}
+
 /// Scan the stored cases for likely duplicates and queue them for review.
 /// `POST /api/cases/deduplicate` (a destructive-classed POST under ABAC,
 /// like merge).
 ///
-/// Loads up to [`CHECK_DUPLICATES_SCAN_CAP`] active cases as scan seeds,
-/// and for each seed asks the search index for its own **blocked**
+/// Loads up to `limit` active cases, newest first, from `after` as scan
+/// seeds; `next_after` continues while cases are left (AUD-M22). For each
+/// seed it asks the search index for its own **blocked**
 /// candidates — the same fuzzy-title/exact-identifier/phonetic routes,
 /// capped at [`CHECK_DUPLICATES_CANDIDATE_LIMIT`], that [`check_duplicates`]
 /// scores a single query against — rather than comparing every pair in
@@ -886,26 +959,32 @@ async fn deduplicate(
     caller: MaybeAuthUser,
     Json(req): Json<BatchDeduplicationRequest>,
 ) -> Result<Response> {
-    let engine = MatchingEngine::new(MatchConfig::default());
-    let Some(index) = crate::search::engine() else {
-        return Err(Error::CustomError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorDetail::new(
-                "search_unavailable",
-                "the search index is unavailable, so duplicates cannot be checked",
-            ),
-        ));
-    };
-    let rows = CaseModel::list(&ctx.db, CHECK_DUPLICATES_SCAN_CAP).await?;
-    if rows.len() as u64 == CHECK_DUPLICATES_SCAN_CAP {
-        tracing::warn!(
-            cap = CHECK_DUPLICATES_SCAN_CAP,
-            "deduplicate scan hit the row cap; cases beyond the cap are \
-             not used as scan seeds (though one can still surface as a \
-             candidate of a seed within the cap). Run it more often, or \
-             narrow the corpus."
-        );
+    let limit = req.limit.unwrap_or(CHECK_DUPLICATES_SCAN_CAP);
+    if limit == 0 || limit > CHECK_DUPLICATES_SCAN_CAP {
+        return Err(unprocessable(&format!(
+            "limit must be from 1 to {CHECK_DUPLICATES_SCAN_CAP}"
+        )));
     }
+    let before = match req.after {
+        None => None,
+        Some(pid) => Some(
+            CaseModel::id_of(&ctx.db, pid)
+                .await?
+                .ok_or_else(|| unprocessable("after names no case"))?,
+        ),
+    };
+    let engine = MatchingEngine::new(MatchConfig::default());
+    let index = crate::search::engine().ok_or_else(search_unavailable)?;
+    // One more than the scan takes, to tell whether any are left.
+    let mut rows = CaseModel::list_before(&ctx.db, before, limit + 1).await?;
+    let more = rows.len() as u64 > limit;
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_after = if more {
+        rows.last().map(|row| row.pid)
+    } else {
+        None
+    };
+    let all_records_scanned = before.is_none() && !more;
     let mut known: std::collections::HashMap<uuid::Uuid, Case> = std::collections::HashMap::new();
     let mut seeds = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -920,8 +999,8 @@ async fn deduplicate(
     let mut seen_pairs = std::collections::HashSet::new();
     let mut new_items = Vec::new();
     for (pid, case) in &seeds {
-        let candidate_ids = index.candidates(case, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
-        for cand_pid in parse_pids(&candidate_ids) {
+        tokio::task::yield_now().await;
+        for cand_pid in candidate_pids(&ctx.db, index, case).await? {
             if cand_pid == *pid {
                 continue; // never pair a case with itself
             }
@@ -974,6 +1053,10 @@ async fn deduplicate(
         .count();
     format::json(BatchDeduplicationResponse {
         cases_scanned: seeds.len(),
+        all_records_scanned,
+        // Each seed is compared with its search candidates only.
+        all_pairs_compared: false,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         queued_for_review,
@@ -1325,7 +1408,7 @@ async fn erase(
     // commit, as for soft delete: the database is the source of truth, and
     // a failed removal is logged and repaired by `search_reindex`, which
     // indexes only live rows.
-    crate::streaming::deindex_best_effort(uuid);
+    crate::streaming::deindex_best_effort(uuid).await;
     format::json(outcome)
 }
 

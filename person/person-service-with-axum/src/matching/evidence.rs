@@ -2,21 +2,21 @@
 //! the service's similarity score (`agents/share/match-evidence.md`).
 //!
 //! The service keeps scoring pairs with its own renormalising scorer
-//! ([`super::scoring`]), and that score still ranks candidates and fills
+//! (`super::scoring`), and that score still ranks candidates and fills
 //! the review queue. A score cannot tell "nothing here contradicts a
 //! match" from "the data proves a match": two people sharing a name and a
 //! birth date score `1.0`, and so do twins. A merge deletes a record, so
 //! the decision to merge without a human is taken on evidence instead.
 //!
 //! Evidence comes from the canonical `person-matcher` engine, reached
-//! through [`super::adapter::to_matcher_person`]: [`pair_evidence`] maps
+//! through `super::adapter::to_matcher_person`: [`pair_evidence`](crate::matching::evidence::pair_evidence) maps
 //! both records, calls `match_persons_with_frequencies`, and returns the
-//! engine's [`Evidence`] as the wire DTO [`MatchEvidence`]. Only the
+//! engine's `Evidence` as the wire DTO [`MatchEvidence`](crate::matching::evidence::MatchEvidence). Only the
 //! evidence is taken from the engine; the engine's own score is not used.
 //!
 //! # What evidence discloses
 //!
-//! A [`MatchEvidence`] holds component **names** (`"family_name"`,
+//! A [`MatchEvidence`](crate::matching::evidence::MatchEvidence) holds component **names** (`"family_name"`,
 //! `"identifier"`, `"contradiction:identifier:united_kingdom_..."`), bits,
 //! a count and a verdict. It never holds a field value: not a name, not a
 //! date, not an identifier, not even a masked one. What it does say is
@@ -27,10 +27,10 @@
 //!
 //! # The auto-merge gate
 //!
-//! [`auto_merge_permitted`] is the one rule: a pair may be flagged or
+//! [`auto_merge_permitted`](crate::matching::evidence::auto_merge_permitted) is the one rule: a pair may be flagged or
 //! executed as an automatic merge only when its score clears the
 //! threshold **and** its strength is
-//! [`EvidenceStrength::Proven`]. `consistent` and `contradicted` pairs
+//! [`EvidenceStrength::Proven`](crate::matching::evidence::EvidenceStrength::Proven). `consistent` and `contradicted` pairs
 //! stay `pending` for a person to decide, whatever their score (§4).
 //!
 //! # Value frequencies (§7)
@@ -38,7 +38,7 @@
 //! Agreeing on "Smith" proves less than agreeing on "Zbigniewska". The
 //! matcher can weigh given name, family name and birth date by the
 //! value's own share of records, and only the service can count those
-//! shares. [`ValueFrequencySource`] is that count; [`FrequencyCache`]
+//! shares. [`ValueFrequencySource`](crate::matching::evidence::ValueFrequencySource) is that count; [`FrequencyCache`](crate::matching::evidence::FrequencyCache)
 //! keeps one for the interactive paths, rebuilt in the background.
 
 use std::collections::HashMap;

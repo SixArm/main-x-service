@@ -58,7 +58,7 @@ ENV SQLX_OFFLINE=true
 # differently from its package/directory name). The migration SQL is
 # embedded into the binary at compile time by `sqlx::migrate!`, so the
 # runtime stage below needs no loose migration files.
-RUN cargo build --release --bin authentication-service-cli
+RUN cargo build --release --locked --bin authentication-service-cli
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

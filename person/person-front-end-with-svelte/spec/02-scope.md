@@ -36,5 +36,4 @@
 - Consent management UI.
 - Identity-document detail editing (read-only on detail page).
 - Batch deduplication scan UI (API exists; defer until ops asks).
-- CSRF synchroniser token on mutating browser→BFF calls (§13 T-22 remaining work; `SameSite=Lax` is the only backstop today).
 

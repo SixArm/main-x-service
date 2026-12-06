@@ -17,11 +17,14 @@ use person_service::metrics::METRICS;
 use person_service::models::{Gender, HumanName, Person};
 use person_service::search::SearchEngine;
 use person_service::search_sync::{
-    DEFAULT_LOOKBACK_WINDOW, SearchIndexSink, SearchSyncConfig, SearchSynchronizer, watermark_path,
+    DEFAULT_FRESHNESS_TARGET, SearchIndexSink, SearchSyncConfig, SearchSynchronizer,
+    SearchWatermark, save_watermark, watermark_path,
 };
 use tempfile::TempDir;
 
-struct FailingSink;
+/// Fails every write, and records the thread the write ran on.
+#[derive(Clone, Default)]
+struct FailingSink(std::sync::Arc<std::sync::OnceLock<std::thread::ThreadId>>);
 
 impl SearchIndexSink for FailingSink {
     fn apply_changes(
@@ -29,6 +32,7 @@ impl SearchIndexSink for FailingSink {
         _upserts: &[Person],
         _deletes: &[String],
     ) -> person_service::Result<()> {
+        let _ = self.0.set(std::thread::current().id());
         Err(person_service::Error::Search(
             "simulated replica disk write failure".to_string(),
         ))
@@ -74,7 +78,6 @@ async fn replica_catch_up_converges_across_create_update_failure_restart_and_del
         index_path: replica_b_dir.path().to_path_buf(),
         poll_interval: Duration::from_secs(1),
         batch_size: 200,
-        lookback_window: DEFAULT_LOOKBACK_WINDOW,
     };
 
     // Cold-start Replica B reports pending work before syncing, then catches up.
@@ -111,11 +114,19 @@ async fn replica_catch_up_converges_across_create_update_failure_restart_and_del
     engine_a.index_person(&person).expect("update replica a");
 
     let failures_before = METRICS.person_search_index_failures_total.get();
+    let sink = FailingSink::default();
     let mut failing_sync_b =
-        SearchSynchronizer::new(db.clone(), repo.clone(), FailingSink, b_sync_cfg.clone());
+        SearchSynchronizer::new(db.clone(), repo.clone(), sink.clone(), b_sync_cfg.clone());
     assert!(
         failing_sync_b.sync_once().await.is_err(),
         "simulated sink failure must fail sync_once"
+    );
+    // The tests' runtime has one thread, so a write on it would stall every
+    // task, the one returning a database connection included.
+    assert_ne!(
+        sink.0.get(),
+        Some(&std::thread::current().id()),
+        "the index write blocked the async runtime"
     );
     assert!(
         METRICS.person_search_index_failures_total.get() > failures_before,
@@ -183,4 +194,210 @@ async fn replica_catch_up_converges_across_create_update_failure_restart_and_del
         .execute(&db)
         .await
         .expect("cleanup test person");
+}
+
+fn family(name: &str) -> Person {
+    Person::new(
+        HumanName {
+            use_type: None,
+            family: name.to_string(),
+            given: vec!["Test".to_string()],
+            prefix: vec![],
+            suffix: vec![],
+        },
+        Gender::Female,
+    )
+}
+
+fn replica(
+    db: &sqlx::PgPool,
+    dir: &TempDir,
+    engine: &Arc<SearchEngine>,
+) -> SearchSynchronizer<Arc<SearchEngine>> {
+    SearchSynchronizer::new(
+        db.clone(),
+        Arc::new(PgPersonRepository::new(db.clone())),
+        engine.clone(),
+        SearchSyncConfig {
+            index_path: dir.path().to_path_buf(),
+            poll_interval: Duration::from_secs(1),
+            batch_size: 200,
+        },
+    )
+}
+
+/// Touch `ids` in one statement, so they share one `updated_at`.
+async fn touch(db: impl sqlx::PgExecutor<'_>, ids: &[uuid::Uuid]) {
+    sqlx::query("UPDATE persons SET active = active WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+async fn setup() -> (sqlx::PgPool, PgPersonRepository) {
+    let config = Config::from_env().expect("config");
+    let db = create_connection(&config.database).await.expect("connect");
+    (db.clone(), PgPersonRepository::new(db))
+}
+
+async fn remove(db: &sqlx::PgPool, ids: &[uuid::Uuid]) {
+    sqlx::query("DELETE FROM persons WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+/// AUD-C4: more than two batches of rows at one instant are all indexed,
+/// including across a restart part of the way through.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn catch_up_pages_through_rows_that_share_a_timestamp() {
+    let (db, repo) = setup().await;
+    let name = format!("Samestamp{}", Utc::now().timestamp_micros());
+    let dir = TempDir::new().unwrap();
+    let engine = Arc::new(SearchEngine::new(dir.path()).unwrap());
+    replica(&db, &dir, &engine)
+        .sync_until_caught_up()
+        .await
+        .unwrap();
+
+    let mut ids = Vec::new();
+    for _ in 0..401 {
+        let created = repo
+            .create(&family(&name), &AuditContext::default())
+            .await
+            .unwrap();
+        ids.push(created.id);
+    }
+    touch(&db, &ids).await;
+
+    // One page, then a restart from the saved watermark.
+    replica(&db, &dir, &engine).sync_once().await.unwrap();
+    let first_page = engine.search(&name, 1_000).unwrap().len();
+    let rest = replica(&db, &dir, &engine)
+        .sync_until_caught_up()
+        .await
+        .unwrap();
+
+    let found = engine.search(&name, 1_000).unwrap().len();
+    remove(&db, &ids).await;
+    assert_eq!(first_page, 200);
+    assert_eq!(found, 401);
+    assert_eq!(rest.fetched, 201, "the restart resumed, not rescanned");
+}
+
+/// A watermark from another database history is discarded, not trusted.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_watermark_ahead_of_the_database_rebuilds() {
+    let (db, repo) = setup().await;
+    let name = format!("Restored{}", Utc::now().timestamp_micros());
+    let created = repo
+        .create(&family(&name), &AuditContext::default())
+        .await
+        .unwrap();
+    let dir = TempDir::new().unwrap();
+    let engine = Arc::new(SearchEngine::new(dir.path()).unwrap());
+    save_watermark(
+        dir.path(),
+        SearchWatermark {
+            xid: i64::MAX,
+            id: uuid::Uuid::nil(),
+        },
+    )
+    .unwrap();
+
+    replica(&db, &dir, &engine)
+        .sync_until_caught_up()
+        .await
+        .unwrap();
+
+    let found = engine.search(&name, 10).unwrap();
+    remove(&db, &[created.id]).await;
+    assert_eq!(found, vec![created.id.to_string()]);
+}
+
+/// AUD-C4: a change that commits long after it was stamped is still picked up.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn catch_up_sees_a_change_that_commits_late() {
+    let (db, repo) = setup().await;
+    let stamp = Utc::now().timestamp_micros();
+    let (slow_name, fast_name) = (format!("Slow{stamp}"), format!("Fast{stamp}"));
+    let slow = repo
+        .create(&family("Before"), &AuditContext::default())
+        .await
+        .unwrap();
+    let dir = TempDir::new().unwrap();
+    let engine = Arc::new(SearchEngine::new(dir.path()).unwrap());
+    let mut sync = replica(&db, &dir, &engine);
+    sync.sync_until_caught_up().await.unwrap();
+
+    let mut late = db.begin().await.unwrap();
+    sqlx::query("UPDATE person_names SET family = $2 WHERE person_id = $1")
+        .bind(slow.id)
+        .bind(&slow_name)
+        .execute(&mut *late)
+        .await
+        .unwrap();
+    touch(&mut *late, &[slow.id]).await;
+    // Longer than any window a timestamp-based catch-up would re-scan.
+    tokio::time::sleep(DEFAULT_FRESHNESS_TARGET + Duration::from_secs(1)).await;
+    let fast = repo
+        .create(&family(&fast_name), &AuditContext::default())
+        .await
+        .unwrap();
+    sync.sync_until_caught_up().await.unwrap();
+    late.commit().await.unwrap();
+    sync.sync_until_caught_up().await.unwrap();
+
+    let found = engine.search(&slow_name, 10).unwrap();
+    let lag = sync.refresh_lag_metrics().await.unwrap();
+    remove(&db, &[slow.id, fast.id]).await;
+    assert_eq!(found, vec![slow.id.to_string()], "lag {lag:?}");
+}
+
+/// A logical restore keeps the source cluster's transaction ids, which this
+/// one has not reached; those rows are still indexed, and `persons` is not
+/// rewritten to do it.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn changes_restored_from_another_cluster_are_indexed() {
+    let (db, repo) = setup().await;
+    let name = format!("Foreign{}", Utc::now().timestamp_micros());
+    let created = repo
+        .create(&family(&name), &AuditContext::default())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE person_search_changes SET change_xid = $2 WHERE person_id = $1")
+        .bind(created.id)
+        .bind(1_i64 << 50)
+        .execute(&db)
+        .await
+        .unwrap();
+    let stamped = "SELECT updated_at FROM persons WHERE id = $1";
+    let before: chrono::DateTime<Utc> = sqlx::query_scalar(stamped)
+        .bind(created.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let dir = TempDir::new().unwrap();
+    let engine = Arc::new(SearchEngine::new(dir.path()).unwrap());
+
+    let mut sync = replica(&db, &dir, &engine);
+    sync.sync_until_caught_up().await.unwrap();
+
+    let found = engine.search(&name, 10).unwrap();
+    let after: chrono::DateTime<Utc> = sqlx::query_scalar(stamped)
+        .bind(created.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let pending = sync.refresh_lag_metrics().await.unwrap().pending_records;
+    remove(&db, &[created.id]).await;
+    assert_eq!(found, vec![created.id.to_string()]);
+    assert_eq!(pending, 0);
+    assert_eq!(after, before);
 }

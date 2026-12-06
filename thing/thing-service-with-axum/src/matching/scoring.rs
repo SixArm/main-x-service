@@ -1,8 +1,8 @@
 //! Weighted scoring engine that combines the per-component similarity
-//! functions into a single [`MatchResult`](crate::matching::scoring::MatchResult)
-//! for two [`Thing`](crate::models::thing::Thing) records.
+//! functions into a single [`MatchResult`]
+//! for two `Thing` records.
 //!
-//! [`compute_match`](crate::matching::scoring::compute_match) is the public
+//! [`compute_match`] is the public
 //! entry point. It implements the matching pipeline:
 //!
 //! 1. **Deterministic short-circuit** — if the records share a globally-unique
@@ -110,7 +110,7 @@ pub struct MatchBreakdown {
     pub deterministic_match: bool,
 }
 
-/// The result of comparing two [`Thing`] records.
+/// The result of comparing two `Thing` records.
 #[derive(Debug, Clone)]
 pub struct MatchResult {
     /// Overall match score in `[0.0, 1.0]`.

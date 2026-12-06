@@ -7,7 +7,7 @@
 //! endpoints.
 //!
 //! Every statement against `audit_log` is here, including the address
-//! retention sweep ([`scrub_addresses`]), the checkpoint reads, and the
+//! retention sweep ([`scrub_addresses`](crate::db::audit::scrub_addresses)), the checkpoint reads, and the
 //! `integrity_resign` task's re-MAC.
 
 use axa::postgres_sqlx::Db;
@@ -861,6 +861,45 @@ pub async fn siem_cursor_advance(db: &PgPool, seq: i64) -> Result<()> {
     )
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Record that the collector rejected `rejected` of the `batch` records
+/// between `first` and `last`, and advance the cursor past them, together.
+///
+/// # Errors
+///
+/// When either write fails.
+pub async fn siem_record_rejection(
+    db: &PgPool,
+    first: i64,
+    last: i64,
+    batch: i64,
+    rejected: i64,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query!(
+        "INSERT INTO siem_export_rejections
+             (first_seq, last_seq, batch_records, rejected_records)
+         VALUES ($1, $2, $3, $4)",
+        first,
+        last,
+        batch,
+        rejected,
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO siem_export_cursor (id, last_exported_seq, updated_at)
+         VALUES (1, $1, NOW())
+         ON CONFLICT (id) DO UPDATE
+         SET last_exported_seq = GREATEST(siem_export_cursor.last_exported_seq, EXCLUDED.last_exported_seq),
+             updated_at = NOW()",
+        last,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

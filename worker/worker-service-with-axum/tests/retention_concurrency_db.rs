@@ -151,7 +151,7 @@ async fn a_sweep_removes_the_purged_record_from_the_search_index() {
         .await
         .unwrap();
     let index = tempfile::TempDir::new().unwrap();
-    let search = SearchEngine::new(index.path()).unwrap();
+    let search = std::sync::Arc::new(SearchEngine::new(index.path()).unwrap());
     search.index_worker(&created).unwrap();
     search.reload().unwrap();
     assert_eq!(search.search(&created.name.family, 10).unwrap().len(), 1);

@@ -9,6 +9,7 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { svelteTesting } from "@testing-library/svelte/vite";
 import { defineConfig } from "vitest/config";
+import { contentSecurityPolicy } from "./src/lib/security-headers.ts";
 
 export default defineConfig({
     plugins: [
@@ -18,6 +19,7 @@ export default defineConfig({
 
             // adapter-auto picks the right build target for the host platform.
             adapter: adapter(),
+            csp: contentSecurityPolicy(),
 
             alias: {
                 // `$lib` → src/lib for clean absolute-ish imports.

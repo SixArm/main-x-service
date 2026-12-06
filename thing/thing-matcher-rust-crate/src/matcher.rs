@@ -42,6 +42,22 @@ use crate::scorer::{Scorer, SimilarityAlgorithm};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// Refuse an evidence bar that is not finite and positive: at or below zero,
+/// a pair with no evidence at all would be `Proven`.
+fn deserialize_proof_bits<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bits = <f64 as serde::Deserialize>::deserialize(deserializer)?;
+    if bits.is_finite() && bits > 0.0 {
+        Ok(bits)
+    } else {
+        Err(serde::de::Error::custom(
+            "proof_bits must be finite and positive",
+        ))
+    }
+}
+
 /// Tunable configuration for the matching engine.
 ///
 /// All weights are dimensionless and contribute to a renormalised weighted
@@ -148,7 +164,10 @@ pub struct MatchConfig {
     /// [`crate::MatchStrength::Proven`]. Default `30` (a million records at one
     /// false merge in a thousand). Does not affect `score` or `is_match`.
     /// See `agents/share/match-evidence.md` §4 and spec §5.12.
-    #[serde(default = "default_proof_bits")]
+    #[serde(
+        default = "default_proof_bits",
+        deserialize_with = "deserialize_proof_bits"
+    )]
     pub proof_bits: f64,
 }
 

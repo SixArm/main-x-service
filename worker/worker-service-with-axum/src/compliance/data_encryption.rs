@@ -41,11 +41,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
 use integrity_mac::{assess_key_hex, resolve_root_key};
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use uuid::Uuid;
@@ -696,6 +696,22 @@ mod tests {
 
     const KEY_1: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const KEY_2: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    /// Written by the `ring` implementation: data stored then must still open
+    /// whatever library provides AES-256-GCM now.
+    #[test]
+    fn an_envelope_written_by_the_earlier_aead_library_still_opens() {
+        let ks = CipherKeySet::load("worker-service", Some(KEY_1), None, Some("k1"));
+        let opened = ks
+            .decrypt(
+                Domain::AssessmentNotes,
+                "k1",
+                b"row-aad",
+                "O5h1bhAv7rSDczDRoPgah4Gg-U-sYJmDioq1kpj9YE6tiE5UOINLi8XU91Zpb-xdRcFtGQ",
+            )
+            .unwrap();
+        assert_eq!(opened, b"stored before the change");
+    }
 
     #[test]
     fn disabled_keyset_keeps_plaintext_and_refuses_envelopes() {

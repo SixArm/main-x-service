@@ -1,11 +1,11 @@
 //! JSONL codec — the lossless reference format
 //! (`agents/share/bulk-import-export.md` §5).
 //!
-//! One [`BulkCaseRow`] per line — `{"pid": "...", "title": "...", …}` —
+//! One [`BulkCaseRow`](crate::bulk::row::BulkCaseRow) per line — `{"pid": "...", "title": "...", …}` —
 //! so a JSONL round-trip is lossless including nested identifiers /
 //! subjects / keywords / the `Custom`-carrying enum variants. Reading is
 //! line-oriented: the caller iterates lines and parses each with
-//! [`parse_line`], recording per-row parse errors (§7) rather than
+//! [`parse_line`](crate::bulk::jsonl::parse_line), recording per-row parse errors (§7) rather than
 //! aborting the whole file.
 
 use super::row::BulkCaseRow;

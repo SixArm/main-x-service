@@ -1,3 +1,4 @@
+import { csrfHeader } from "#lib/csrf.js";
 import type { Problem } from "./types.js";
 
 /** Construction options for {@link ApiClient}. */
@@ -168,7 +169,11 @@ export class ApiClient {
     const url = this.buildUrl(path, opts.query);
     const init: RequestInit = {
       method,
-      headers: { ...this.defaultHeaders, ...opts.headers },
+      headers: {
+        ...this.defaultHeaders,
+        ...csrfHeader(method),
+        ...opts.headers,
+      },
       signal: opts.signal,
     };
     if (opts.body !== undefined) {

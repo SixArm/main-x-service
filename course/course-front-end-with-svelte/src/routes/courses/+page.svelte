@@ -20,8 +20,9 @@
 
     let query = $state("");
     let courses = $state<Course[]>([]);
-    let total = $state(0);
+    let next = $state<string | null>(null);
     let loading = $state(false);
+    let loadingMore = $state(false);
     let error = $state<string | null>(null);
     let fuzzy = $state(true);
 
@@ -31,6 +32,7 @@
     async function runSearch(q: string) {
         loading = true;
         error = null;
+        next = null;
         try {
             // The service falls back to `list` when `q` is empty,
             // which is the "show all" behaviour this page wants on
@@ -39,13 +41,28 @@
             // hits.
             const res = await repo.search({ q: q.trim(), limit: 50, fuzzy });
             courses = res.items;
-            total = res.total;
+            next = res.next;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
             courses = [];
-            total = 0;
         } finally {
             loading = false;
+        }
+    }
+
+    // Append the page the last response named.
+    async function loadMore() {
+        if (!next || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const res = await repo.nextPage(next);
+            courses = [...courses, ...res.items];
+            next = res.next;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -85,15 +102,26 @@
             {loading
                 ? t("courses.loading")
                 : translate(
-                      total === 1
+                      courses.length === 1 && !next
                           ? "courses.recordCount.one"
                           : "courses.recordCount.other",
                       i18n.locale,
-                  ).replace("{n}", String(total))}
+                  ).replace("{n}", `${courses.length}${next ? "+" : ""}`)}
         </span>
     </div>
     {#if error}
         <div class="banner error">{error}</div>
     {/if}
     <CourseGrid {courses} onselect={openCourse} />
+    {#if next}
+        <div class="row">
+            <button
+                type="button"
+                onclick={() => void loadMore()}
+                disabled={loadingMore}
+            >
+                {loadingMore ? t("courses.loading") : t("list.more")}
+            </button>
+        </div>
+    {/if}
 </section>

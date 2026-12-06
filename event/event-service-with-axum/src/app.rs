@@ -123,6 +123,7 @@ impl App {
     /// Returns an axa error if the domain config cannot be read from the
     /// environment or the Tantivy search index cannot be opened/created.
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         let config = Config::from_env().map_err(|e| axa::Error::string(&e.to_string()))?;
         let search_engine = SearchEngine::new(&config.search.index_path)
             .map_err(|e| axa::Error::string(&e.to_string()))?;
@@ -141,6 +142,14 @@ impl App {
         // unless `EVENT_EVENT_TRANSPORT=outbox` AND `EVENT_EVENT_RELAY` are
         // set, so the default `memory` transport never spawns it.
         crate::relay::spawn(ctx.db.clone());
+        // Catch this replica's search index up with writes made elsewhere
+        // or missed here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(
+            ctx.db.clone(),
+            state.event_repository.clone(),
+            state.search_engine.clone(),
+            &state.config.search,
+        );
         // PRO-H11: the real gRPC server, spawned alongside the REST
         // router rather than blocking boot on it. Shares this exact
         // `AppState` (cloned — the REST router below takes the
@@ -173,6 +182,7 @@ impl App {
         // After the auth guard, so the lockout counts its 401s; inside the
         // telemetry layer, so a 429 is measured.
         let router = crate::client_limits::from_env(router)?;
+        crate::cursor_key::init_from_env()?;
         Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
 }
@@ -197,6 +207,11 @@ fn defaults() -> Defaults {
 }
 
 impl App {
+    /// CLI-task registration hook.
+    pub fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(crate::tasks::search::SearchReindex);
+    }
+
     /// Connect the database and build the context.
     ///
     /// # Errors
@@ -218,7 +233,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::db::MIGRATOR`]).
@@ -305,7 +324,8 @@ impl App {
             }
             Command::Db { command } => Self::db(&ctx, command).await,
             Command::Task { name, params } => {
-                let tasks = Tasks::default();
+                let mut tasks = Tasks::default();
+                Self::register_tasks(&mut tasks);
                 let Some(name) = name else {
                     for task in tasks.list() {
                         println!("{}\t{}", task.name, task.detail);

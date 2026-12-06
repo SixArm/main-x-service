@@ -454,6 +454,8 @@ Configuration via environment variables or `.env` file:
 | `MATCHING_THRESHOLD`       | Match score threshold        | 0.7            | No       |
 | `GRPC_PORT` | gRPC server port (Tonic stub) | 50051 | No |
 | `SEARCH_CACHE_SIZE_MB` | Tantivy cache budget in MB | 512 | No |
+| `SEARCH_SYNC_INTERVAL_MS` | Search catch-up interval (0 = off) | 1000 | No |
+| `SEARCH_SYNC_BATCH_SIZE` | Catch-up rows per page | 200 | No |
 | `OTLP_SERVICE_NAME` | service.name sent to the collector | worker-service | No |
 | `OTLP_ENDPOINT` | OTLP collector endpoint; unset means export is off | (off) | No |
 | `OTLP_ALLOW_INSECURE` | Allow plain `http` to a remote collector | off | No |

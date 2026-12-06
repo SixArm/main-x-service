@@ -262,6 +262,11 @@ async fn collection_reads_omit_hidden_and_reduce_masked_records() {
             .json(&json!({ "threshold": 0.5 }))
             .await
             .json();
+        assert!(scan["all_records_scanned"].is_boolean(), "{scan}");
+        assert_eq!(
+            scan["all_pairs_compared"], scan["all_records_scanned"],
+            "{scan}"
+        );
         let names_hidden = |items: &Value| {
             items.as_array().unwrap().iter().any(|i| {
                 i["organization_id_a"] == hidden.as_str()

@@ -1,6 +1,6 @@
 //! The person wire-type flattening declaration
 //! (`agents/share/bulk-import-export.md` §5) — shared by every flat /
-//! columnar bulk format ([`super::csv`], [`super::parquet_format`]). One
+//! columnar bulk format (`super::csv`, `super::parquet_format`). One
 //! column list, one classification per column; each format renders it in
 //! its own way (CSV as text cells, Parquet as typed Arrow columns), but
 //! neither redeclares it, so the two formats' column sets cannot drift

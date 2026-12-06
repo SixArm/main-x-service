@@ -97,7 +97,7 @@
     <p class="surface">No dated instances on this pathway.</p>
 {:else}
     <div class="gantt-wrap" data-testid="instance-gantt">
-        <Willow>
+        <Willow fonts={false}>
             <Gantt {tasks} readonly />
         </Willow>
     </div>

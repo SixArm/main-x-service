@@ -21,7 +21,7 @@ export const load: PageServerLoad = ({ locals }) => {
 export const actions: Actions = {
   signout: async ({ locals, fetch, cookies }) => {
     if (locals.sessionId) {
-      await signout(fetch, locals.sessionId);
+      await signout(fetch, locals.sessionId, cookies.get(CSRF_COOKIE));
     }
     cookies.delete(SESSION_COOKIE, { path: "/" });
     cookies.delete(CSRF_COOKIE, { path: "/" });

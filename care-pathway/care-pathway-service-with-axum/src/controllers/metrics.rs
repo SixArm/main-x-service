@@ -25,7 +25,7 @@ use crate::metrics::{CONTENT_TYPE, Metrics};
 /// is owned text and the header is a static, valid value).
 #[debug_handler]
 async fn metrics_prom() -> Result<Response> {
-    let body = Metrics::global().render();
+    let body = Metrics::global().render() + &crate::outbox_metrics::scrape().await;
     let response = Response::builder()
         .header(CONTENT_TYPE_HEADER, CONTENT_TYPE)
         .body(Body::from(body))?;

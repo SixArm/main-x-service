@@ -141,3 +141,17 @@ to a person.
 Every CRUD / merge / link writes to `audit_log` with old + new JSON,
 user ID, IP, user agent, timestamp.
 
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `max_candidates` records (1 to 1,000, default 100) as
+scan probes, newest first, and compares every pair of them. When the
+registry holds more, each probe MUST also be compared with its blocked
+candidates anywhere in the registry (as `check-duplicates`), and the response
+MUST carry `next_after` while records are left, which the request's `after`
+continues from (AUD-M22). Calling until `next_after` is absent takes every
+record active throughout as a probe. A `max_candidates` out of range or an
+unknown `after` is a `422`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).

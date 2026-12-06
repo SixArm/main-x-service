@@ -351,6 +351,22 @@ single-use (cleared on consumption).
   advisory lock, so the quota is exact and shared across
   horizontally-scaled instances.
 
+### OTLP export
+
+With `OTLP_ENDPOINT` set, the service MUST export spans and the
+`http.server.request.duration` metric over OTLP/gRPC and answer each
+request with a `traceparent`; unset, export is off. Plain `http` to another
+host MUST stop the boot unless `OTLP_ALLOW_INSECURE` is set
+([observability](../../../agents/share/observability.md)). While export is on, the sign-in link MUST NOT be logged, in any
+environment. Account email addresses are logged, so they reach the collector.
+
+### Request metrics
+
+Every answer MUST be counted in `http_requests_total` on
+`GET /metrics.prom`, labelled `method`, `path`, `status`, where `path` is the matched route
+template, or `unmatched`: never a raw path. Refusals, rate limits,
+timeouts and caught panics count too.
+
 ## 8. Architecture
 
 axa `App` (`src/app.rs`) registers the `auth`, `token`,
@@ -1020,6 +1036,13 @@ only by that subject.
         at-least-once and failing closed on plain `http://` to non-loopback
         hosts unless `AUTH_SIEM_ALLOW_INSECURE=true`. Verified with DB-free
         unit/loopback HTTP tests and DB-gated cursor/retry tests.
+  - [x] **SIEM export no longer counts rejected records as delivered (AUD-C8)**
+        *(2026-12-04)*. A `2xx` response is read: an OTLP partial success
+        advances the cursor and records the batch's `id` range and rejected
+        count in `siem_export_rejections`
+        (migration `2026120400000002`), counted by
+        `auth_siem_rejected_records_total`, never replayed. A body that is not
+        an OTLP response retains the cursor, and redirects are not followed.
 
 - [x] **T-13 (S) Adopt the `Accepts-version` header helper.** *(resolved 2026-09-04.)* Per
       [`agents/share/api-versioning.md`](../../../agents/share/api-versioning.md)
@@ -1409,6 +1432,17 @@ only by that subject.
       `+oidc` / both) for clippy `-D warnings` and `cargo test`; the
       DB-gated request suites that mint bearers are `cfg(feature =
       "paseto")` and stay `#[ignore]`d.
+- [x] **EV-2 fix (2026-12-06) — OIDC could not reach an `https`
+      provider.** `openidconnect`'s `reqwest` feature brings `reqwest` 0.12
+      with no TLS, and no version of the lock file had any, so discovery,
+      JWKS and token exchange failed against every real identity provider.
+      The stub-provider tests speak `http` on loopback and could not see it.
+      The `oidc` feature now turns on `rustls` (the process-default
+      provider, system certificates).
+      `the_oidc_client_negotiates_the_post_quantum_hybrid` failed before
+      the change and passes after; a one-off fetch of a public provider's
+      discovery document answered `200`. No sign-in against a real `https`
+      provider has been run end to end.
 - [x] **EV-2 (2026-09-19) — SAML 2.0 SP evaluated and deferred (not
       merely unscheduled).** Surveyed the Rust SAML ecosystem for a
       crate clearing the same bar `openidconnect` cleared for the OIDC

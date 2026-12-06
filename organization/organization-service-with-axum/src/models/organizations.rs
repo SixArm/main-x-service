@@ -159,6 +159,25 @@ impl Model {
         row.ok_or(ModelError::EntityNotFound)
     }
 
+    /// `pid`s of rows not deleted whose name is `name`, ignoring case;
+    /// `limit` at most.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn pids_with_name(db: &PgPool, name: &str, limit: i64) -> ModelResult<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT pid FROM organizations
+             WHERE deleted_at IS NULL AND LOWER(name) = LOWER($1)
+             ORDER BY id
+             LIMIT $2",
+            name,
+            limit,
+        )
+        .fetch_all(db)
+        .await?)
+    }
+
     /// Fetch the active rows for a list of public ids, **preserving the
     /// order of `pids`**.
     ///
@@ -243,7 +262,7 @@ impl Model {
     /// stable enough to page through as long as rows are only appended.
     /// A row inserted *during* a page walk shifts everything after it by
     /// one. A signed cursor carries an offset underneath, so the list can
-    /// repeat or skip one row then, as [`agents/share/restful.md`] says;
+    /// repeat or skip one row then, as `agents/share/restful.md` says;
     /// `id` is unique, so it is never more than one.
     ///
     /// # Errors
@@ -266,6 +285,50 @@ impl Model {
         .fetch_all(db)
         .await?;
         Ok(rows)
+    }
+
+    /// One page of active organizations, newest first, older than the row
+    /// `before` (an internal id): the batch scan's walk. A position by id
+    /// holds when rows are deleted (AUD-M22).
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn list_before(
+        db: &PgPool,
+        before: Option<i64>,
+        limit: u64,
+    ) -> ModelResult<Vec<Self>> {
+        let rows = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM organizations
+               WHERE deleted_at IS NULL AND ($1::bigint IS NULL OR id < $1)
+               ORDER BY id DESC
+               LIMIT $2"#,
+            before,
+            to_i64(limit),
+        )
+        .fetch_all(db)
+        .await?;
+        Ok(rows)
+    }
+
+    /// The internal id of the row `pid`, soft-deleted or not, so that a
+    /// scan can continue after a record deleted in the meantime.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn id_of(db: &PgPool, pid: Uuid) -> ModelResult<Option<i64>> {
+        Ok(
+            sqlx::query_scalar!("SELECT id FROM organizations WHERE pid = $1", pid)
+                .fetch_optional(db)
+                .await?,
+        )
     }
 
     /// One page of active organizations **oldest first** — the search

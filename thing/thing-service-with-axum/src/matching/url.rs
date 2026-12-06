@@ -1,4 +1,4 @@
-//! URL similarity for [`Thing`](crate::models::thing::Thing) matching.
+//! URL similarity for [`Thing`] matching.
 //!
 //! Many schema.org/Thing properties are URLs (`url`, `main_entity_of_page`,
 //! `same_as`, `subject_of`). This module compares them after light

@@ -4,8 +4,8 @@
 //! The unauthenticated magic-link endpoints (`POST /api/auth/signup` and
 //! `POST /api/auth/magic-link`) can be abused to email-bomb a victim or to
 //! probe for the existence of accounts. This module throttles issuance by a
-//! **normalised email** key: at most [`MAX_REQUESTS`] requests per
-//! [`WINDOW`].
+//! **normalised email** key: at most [`MAX_REQUESTS`](crate::rate_limit::MAX_REQUESTS) requests per
+//! [`WINDOW`](crate::rate_limit::WINDOW).
 //!
 //! Design notes:
 //!
@@ -18,7 +18,7 @@
 //! - **Wall-clock window.** A distributed limiter must compare against a
 //!   shared clock, so the window is measured with `requested_at`
 //!   (`TIMESTAMPTZ`) rather than a per-process monotonic `Instant`. Tests
-//!   inject a synthetic "now" through [`check_at`] for determinism.
+//!   inject a synthetic "now" through [`check_at`](crate::rate_limit::check_at) for determinism.
 //! - **Exact under concurrency.** Each check serialises on a per-key
 //!   transaction-scoped advisory lock (`pg_advisory_xact_lock(hashtext(key))`),
 //!   so two simultaneous requests for the same email cannot both slip past

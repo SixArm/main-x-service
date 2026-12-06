@@ -118,46 +118,114 @@ async fn a_soft_delete_restamps_every_digest() {
     purge(&db, created.id).await;
 }
 
-/// PE-E1: erasure leaves no keyed digest of the erased content. It nulls
-/// the MAC as it nulls the two hashes.
+/// AUD-C14: an erased record carries digests of its tombstone, which holds
+/// no erased content, so it verifies and an edit to it is flagged.
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL via DB_URL"]
-async fn erasure_nulls_the_mac_with_the_hashes() {
+async fn an_erased_record_verifies_and_an_edit_to_it_is_flagged() {
     with_mac_key();
     let db = connect().await;
     let repo = PgPersonRepository::new(db.clone());
     let created = repo
-        .create(&a_person("ErasedMac"), &AuditContext::default())
+        .create(&a_person("ErasedVerified"), &AuditContext::default())
         .await
         .unwrap();
-    let (_, before) = stored_record(&db, created.id).await.unwrap().unwrap();
-    assert!(before.content_mac.is_some(), "a fresh record carries a MAC");
+    let before = verification_of(&db, created.id).await.1;
+    erase_now(&db, created.id).await;
 
+    let (report, after) = verification_of(&db, created.id).await;
+    assert_ne!(after, before, "the digests describe the tombstone");
+    assert!(report.verified, "{report:?}");
+    assert_eq!(report.unhashed, 0, "{report:?}");
+    assert_eq!(report.intact, 1, "{report:?}");
+    assert_eq!(report.sha3_intact, 1, "{report:?}");
+    assert_eq!(report.mac_valid, 1, "{report:?}");
+
+    sqlx::query("UPDATE person_names SET family = 'Restored' WHERE person_id = $1")
+        .bind(created.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (report, _) = verification_of(&db, created.id).await;
+    assert!(!report.verified, "an edited tombstone must be flagged");
+    assert_eq!(report.mismatched.len(), 1);
+
+    purge(&db, created.id).await;
+}
+
+/// AUD-C14: a tombstone written before erasure stamped digests is marked
+/// erased by the backfill, and erasing it again stamps them.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL via DB_URL"]
+async fn an_old_tombstone_is_marked_and_a_second_erasure_stamps_it() {
+    with_mac_key();
+    let db = connect().await;
+    let repo = PgPersonRepository::new(db.clone());
+    let created = repo
+        .create(&a_person("ErasedBefore"), &AuditContext::default())
+        .await
+        .unwrap();
+    erase_now(&db, created.id).await;
+    sqlx::query(
+        "UPDATE persons SET erased_at = NULL, content_hash = NULL,
+             content_hash_sha3 = NULL, content_mac = NULL
+         WHERE id = $1",
+    )
+    .bind(created.id)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    sqlx::query(include_str!(
+        "../migrations/2026120500000007_erased_at_backfill.up.sql"
+    ))
+    .execute(&db)
+    .await
+    .expect("run the backfill");
+    let marked: bool =
+        sqlx::query_scalar("SELECT erased_at IS NOT NULL FROM persons WHERE id = $1")
+            .bind(created.id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(marked, "the old tombstone is marked erased");
+
+    erase_now(&db, created.id).await;
+    let (report, _) = verification_of(&db, created.id).await;
+    assert!(report.verified && report.intact == 1, "{report:?}");
+
+    purge(&db, created.id).await;
+}
+
+/// Erase `id` and commit.
+async fn erase_now(db: &PgPool, id: Uuid) {
     let audit = AuditLogRepository::new(db.clone());
     let access = AccessContext::from_parts(None, None, None);
     let mut txn = db.begin().await.unwrap();
-    erasure::erase(&mut txn, created.id, Some("tester"), &access, &audit)
+    erasure::erase(&mut txn, id, Some("tester"), &access, &audit)
         .await
         .unwrap();
     txn.commit().await.unwrap();
+}
 
-    // Read the columns directly, so this check does not depend on the
-    // erased record assembling (that is PE-E3's test, below).
-    let (hash, sha3, mac): (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT content_hash, content_hash_sha3, content_mac FROM persons WHERE id = $1",
-    )
-    .bind(created.id)
-    .fetch_one(&db)
-    .await
-    .unwrap();
-    assert_eq!(hash, None);
-    assert_eq!(sha3, None);
-    assert_eq!(
-        mac, None,
-        "a MAC over erased content must not survive the erasure"
-    );
-
-    purge(&db, created.id).await;
+/// The integrity report for the one record `id`, and its stored SHA-256.
+async fn verification_of(
+    db: &PgPool,
+    id: Uuid,
+) -> (record_integrity::RecordIntegrityReport, Option<String>) {
+    let (person, digests) = stored_record(db, id)
+        .await
+        .expect("the record reads")
+        .expect("the row is retained");
+    let sha256 = digests.content_hash.clone();
+    let report = record_integrity::verify(&[record_integrity::StoredRecord {
+        person,
+        sha256: digests.content_hash,
+        sha3: digests.content_hash_sha3,
+        mac: digests.content_mac,
+        deleted_at_micros: digests.deleted_at.map(|d| d.timestamp_micros()),
+    }]);
+    (report, sha256)
 }
 
 /// Whether backend `pid` is waiting for an advisory lock.
@@ -318,12 +386,8 @@ async fn an_erased_record_reassembles_as_its_tombstone() {
     assert_eq!(stored.birth_date, None, "the birth date is scrubbed");
     assert_eq!(stored.gender, Gender::Unknown);
     assert!(digests.deleted_at.is_some(), "the erased record is retired");
-    assert_eq!(digests.content_hash, None);
-    assert_eq!(digests.content_hash_sha3, None);
-    assert_eq!(
-        digests.content_mac, None,
-        "PE-E1: no MAC over erased content"
-    );
+    assert!(digests.content_hash.is_some(), "the tombstone is hashed");
+    assert!(digests.content_mac.is_some(), "the tombstone carries a MAC");
 
     purge(&db, created.id).await;
 }
@@ -350,6 +414,16 @@ async fn the_backfill_flags_an_old_non_primary_tombstone() {
         .unwrap();
     txn.commit().await.unwrap();
 
+    // An erasure of that time also left the record unhashed.
+    sqlx::query(
+        "UPDATE persons SET content_hash = NULL, content_hash_sha3 = NULL,
+             content_mac = NULL
+         WHERE id = $1",
+    )
+    .bind(created.id)
+    .execute(&db)
+    .await
+    .unwrap();
     sqlx::query("UPDATE person_names SET is_primary = FALSE WHERE person_id = $1")
         .bind(created.id)
         .execute(&db)

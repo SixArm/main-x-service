@@ -4,7 +4,7 @@
 //! filters through Tantivy search when `query` is supplied), evaluates per-record
 //! ABAC visibility and obligations, applies `MaskingProfile`, streams encoded
 //! JSONL/CSV/TSV records into a temporary spool file, and streams that file into
-//! [`ArtifactStore::put_stream`] so memory remains bounded by one page.
+//! [`ArtifactStore::put_stream`](crate::bulk::store::ArtifactStore::put_stream) so memory remains bounded by one page.
 
 use std::collections::BTreeMap;
 use std::fs::File;

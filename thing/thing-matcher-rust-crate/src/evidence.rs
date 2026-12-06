@@ -544,7 +544,7 @@ pub(crate) fn compute(
 
     let strength = if !contradictions.is_empty() {
         MatchStrength::Contradicted
-    } else if weight_bits >= proof_bits {
+    } else if proof_bits.is_finite() && proof_bits > 0.0 && weight_bits >= proof_bits {
         MatchStrength::Proven
     } else if is_match {
         MatchStrength::Consistent

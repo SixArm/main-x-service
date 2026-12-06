@@ -13,7 +13,7 @@
 -- JSONB retained ONLY for opaque snapshots (audit old/new values, merge
 -- transferred_data).
 --
--- Target: PostgreSQL 15+. Soft-delete via is_deleted / deleted_at.
+-- Target and tested: PostgreSQL 18. Soft-delete via is_deleted / deleted_at.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 //!
 //! [`PersonRepository`] is the storage-agnostic trait the rest of the
 //! service depends on; [`PgPersonRepository`] is the PostgreSQL
-//! implementation. The implementation maps the rich domain [`Person`](crate::models::Person)
+//! implementation. The implementation maps the rich domain `Person`
 //! to/from the normalized child tables (names, identifiers, addresses,
 //! contacts, links, documents, emergency contacts, photos), wraps
 //! multi-table writes in a transaction, performs soft deletes, and — when
@@ -17,7 +17,7 @@
 //! ## Record digests (INT-V1)
 //!
 //! Each write stamps the record's digests **over the record as stored**,
-//! read back inside the write's own transaction ([`stamp_digests`]), not
+//! read back inside the write's own transaction (`stamp_digests`), not
 //! over the value the caller sent. The two differ: storage drops an
 //! address's `use`, truncates a time of death to microseconds, and skips a
 //! telecom entry it cannot tag, so a digest over the caller's value made
@@ -27,6 +27,7 @@
 use axa::cursor_pagination::escape_like;
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::models::{
@@ -403,7 +404,7 @@ async fn apply_update_rows(
 /// # Errors
 ///
 /// When the record cannot be read back or serialized, or the update fails.
-async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<()> {
+pub(crate) async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let row = fetch_person_row(conn, id, true).await?.ok_or_else(|| {
         crate::Error::Validation("person not found while stamping digests".into())
     })?;
@@ -772,8 +773,36 @@ pub trait PersonRepository: Send + Sync {
     /// Find persons whose family name matches `query` (case-insensitive).
     async fn search(&self, query: &str) -> Result<Vec<Person>>;
 
+    /// Ids of persons not deleted whose family name is `family` and who share
+    /// the birth date or the first given name, ignoring case. Those with the
+    /// birth date come first, `limit` at most.
+    async fn ids_sharing_name(
+        &self,
+        family: &str,
+        given: Option<&str>,
+        birth_date: Option<chrono::NaiveDate>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>>;
+
+    /// Ids of persons not deleted holding any of `keys` as a tax ID, an
+    /// identifier value or a document number, `limit` at most. A key is
+    /// lower case with only ASCII letters and digits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    async fn ids_sharing_identifier(&self, keys: &[String], limit: i64) -> Result<Vec<Uuid>>;
+
     /// Page through active, non-deleted persons via `limit`/`offset`.
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Person>>;
+
+    /// Up to `limit` active persons in id order, from after the id
+    /// `after`: the batch scan's walk. A position by id, unlike an offset,
+    /// holds when rows are deleted or merged (AUD-M22).
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Person>>;
+
+    /// Whether the row `id` exists, soft-deleted or not.
+    async fn row_exists(&self, id: &Uuid) -> Result<bool>;
 }
 
 /// `PostgreSQL` [`PersonRepository`] backed by sqlx.
@@ -817,6 +846,41 @@ impl PgPersonRepository {
         self
     }
 
+    /// Move the duplicate's cross-service edges to the survivor (AUD-M24),
+    /// auditing each and, under the outbox transport, enqueueing `linked`
+    /// for a moved edge and `unlinked` for a withdrawn one. Called after
+    /// the `merged` event is enqueued, so consumers see the merge first.
+    async fn move_links(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        survivor: &Person,
+        duplicate_id: &Uuid,
+        ctx: &AuditContext,
+    ) -> Result<()> {
+        let (moved, withdrawn) =
+            crate::db::entity_links::move_to_survivor(conn, *duplicate_id, survivor.id).await?;
+        let moved = moved.into_iter().map(|link| (link, EventKind::Linked));
+        let withdrawn = withdrawn
+            .into_iter()
+            .map(|link| (link, EventKind::Unlinked));
+        for (link, kind) in moved.chain(withdrawn) {
+            if self.transport.is_outbox() {
+                crate::api::rest::links::enqueue_link_event(conn, survivor, &link, None, kind)
+                    .await?;
+            }
+            if let Some(ref audit_log) = self.audit_log {
+                let row = serde_json::to_value(&link).map_err(|e| {
+                    crate::Error::Validation(format!("failed to serialize link: {e}"))
+                })?;
+                let was = serde_json::json!({ "from_pid": duplicate_id });
+                audit_log
+                    .log_update_on(&mut *conn, "person_link", link.id, was, row, ctx)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// When the outbox transport is active, enqueue one `event_outbox`
     /// row for `kind` applied to `person` **on `conn`** — pass the open
     /// transaction so the row commits with the entity write (the outbox
@@ -857,6 +921,20 @@ impl PgPersonRepository {
 
     /// Publish `event` if a publisher is set; log and swallow any error.
     fn publish_event(&self, event: crate::streaming::PersonEvent) {
+        // Every committed write comes here once, whichever API made it. A
+        // merge announces its duplicate as `Deleted` too.
+        match &event {
+            crate::streaming::PersonEvent::Created { .. } => {
+                crate::metrics::METRICS.person_created_total.inc();
+            }
+            crate::streaming::PersonEvent::Updated { .. } => {
+                crate::metrics::METRICS.person_updated_total.inc();
+            }
+            crate::streaming::PersonEvent::Deleted { .. } => {
+                crate::metrics::METRICS.person_deleted_total.inc();
+            }
+            _ => {}
+        }
         if let Some(ref publisher) = self.event_publisher
             && let Err(e) = publisher.publish(event)
         {
@@ -1277,6 +1355,9 @@ impl PersonRepository for PgPersonRepository {
             }
         }
 
+        self.move_links(&mut txn, survivor, duplicate_id, ctx)
+            .await?;
+
         // SEC-B10: write the merge audit rows **inside** the transaction so
         // they commit atomically with the merge — a crash after commit can no
         // longer leave a durable merge with no audit trail. An audit-write
@@ -1391,6 +1472,81 @@ impl PersonRepository for PgPersonRepository {
 
     /// Page through active, non-deleted persons, hydrating each to a full
     /// record. (One follow-up `get_by_id` per row — fine for modest pages.)
+    async fn ids_sharing_name(
+        &self,
+        family: &str,
+        given: Option<&str>,
+        birth_date: Option<chrono::NaiveDate>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT p.id AS "id!"
+             FROM persons p JOIN person_names n ON n.person_id = p.id
+             WHERE p.deleted_at IS NULL AND LOWER(n.family) = LOWER($1)
+               AND (p.birth_date = $2 OR LOWER(n.given[1]) = LOWER($3))
+             GROUP BY p.id, p.birth_date
+             ORDER BY (p.birth_date = $2) IS TRUE DESC, p.id
+             LIMIT $4"#,
+            family,
+            birth_date,
+            given,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn ids_sharing_identifier(&self, keys: &[String], limit: i64) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT p.id AS "id!" FROM persons p
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(p.tax_id, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             UNION
+             SELECT p.id FROM person_identifiers i JOIN persons p ON p.id = i.person_id
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(i.value, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             UNION
+             SELECT p.id FROM person_documents d JOIN persons p ON p.id = d.person_id
+               WHERE p.deleted_at IS NULL
+                 AND LOWER(REGEXP_REPLACE(d.number, '[^0-9A-Za-z]', '', 'g')) = ANY($1)
+             LIMIT $2"#,
+            keys,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Person>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT id FROM persons
+             WHERE deleted_at IS NULL AND active = true
+               AND ($1::uuid IS NULL OR id > $1)
+             ORDER BY id ASC
+             LIMIT $2",
+            after,
+            to_i64(limit),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let mut persons = Vec::new();
+        for id in ids {
+            if let Some(person) = self.get_by_id(&id).await? {
+                persons.push(person);
+            }
+        }
+        Ok(persons)
+    }
+
+    async fn row_exists(&self, id: &Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM persons WHERE id = $1) AS "exists!""#,
+            id,
+        )
+        .fetch_one(&self.db)
+        .await?)
+    }
+
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Person>> {
         // `ORDER BY id` is load-bearing, not cosmetic: without an explicit
         // ORDER BY, Postgres does not guarantee a stable row order across
@@ -1482,6 +1638,45 @@ pub async fn rows_for_verification(db: &PgPool, limit: i64) -> Result<Vec<Stored
     Ok(rows)
 }
 
+/// One page of [`rows_for_verification`]'s rows in id order, after `after`
+/// (the nil id starts). Following the last id of each page covers every row
+/// (AUD-C13).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn rows_for_verification_after(
+    db: &PgPool,
+    after: Uuid,
+    limit: i64,
+) -> Result<Vec<StoredDigests>> {
+    let rows = sqlx::query_as!(
+        StoredDigests,
+        "SELECT id, content_hash, content_hash_sha3, content_mac, deleted_at
+         FROM persons
+         WHERE id > $1
+         ORDER BY id
+         LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// The person `id` as stored, soft-deleted or not, for integrity
+/// verification and re-signing. `get_by_id` hides a soft-deleted row, so
+/// reading through it left deleted records unchecked (AUD-C11).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Person>> {
+    let mut conn = db.acquire().await?;
+    read_person(&mut conn, id, true).await
+}
+
 /// Up to `limit` `persons` rows carrying a MAC, in id order — the
 /// `integrity_resign` task's walk.
 ///
@@ -1555,97 +1750,156 @@ pub async fn person_ids_with_identifier(
     Ok(ids)
 }
 
-/// Minimal projection of a `persons` row used by [`search_changes_since`]
+/// Minimal projection of a `persons` row used by [`search_changes_after`]
 /// to decide whether a replica should upsert or delete the document in
 /// its local Tantivy index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchChangeRow {
     /// Person identifier.
     pub id: Uuid,
-    /// Last database modification timestamp.
-    pub updated_at: DateTime<Utc>,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
     /// Whether the person record is active.
     pub active: bool,
     /// Soft-delete / Art. 17 erasure timestamp, if any.
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
-/// Return up to `limit` `persons` rows at or strictly after
-/// `(since_updated_at, since_id)`, ordered deterministically by
-/// `(updated_at ASC, id ASC)` for per-replica search catch-up.
+/// Ids of the persons that belong in the search index (active and not
+/// deleted, as the catch-up loop has it), in id order, `limit` of them
+/// after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM persons
+         WHERE deleted_at IS NULL AND active AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
 ///
 /// # Errors
 ///
 /// Returns [`crate::Error::Database`] if the query fails.
-pub async fn search_changes_since(
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE person_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `persons` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
     db: &PgPool,
-    since_updated_at: Option<DateTime<Utc>>,
-    since_id: Uuid,
+    after: (i64, Uuid),
+    before_xid: i64,
     limit: u64,
 ) -> Result<Vec<SearchChangeRow>> {
-    let rows = match since_updated_at {
-        Some(ts) => {
-            sqlx::query_as!(
-                SearchChangeRow,
-                "SELECT id, updated_at, active, deleted_at
-                 FROM persons
-                 WHERE (updated_at, id) > ($1, $2)
-                 ORDER BY updated_at ASC, id ASC
-                 LIMIT $3",
-                ts,
-                since_id,
-                to_i64(limit),
-            )
-            .fetch_all(db)
-            .await?
-        }
-        None => {
-            sqlx::query_as!(
-                SearchChangeRow,
-                "SELECT id, updated_at, active, deleted_at
-                 FROM persons
-                 ORDER BY updated_at ASC, id ASC
-                 LIMIT $1",
-                to_i64(limit),
-            )
-            .fetch_all(db)
-            .await?
-        }
-    };
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, p.active, p.deleted_at
+         FROM person_search_changes c
+         JOIN persons p ON p.id = c.person_id
+         WHERE (c.change_xid, c.person_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.person_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
     Ok(rows)
 }
 
-/// Snapshot of database search freshness relative to a replica's
-/// committed `(watermark_updated_at, watermark_id)` cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SearchLagSnapshot {
-    /// Most recent `updated_at` across `persons` (`None` when the table is empty).
-    pub latest_updated_at: Option<DateTime<Utc>>,
-    /// Number of rows strictly newer than the replica's watermark.
+    /// Rows after the cursor that the replica has not applied.
     pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
 }
 
-/// Measure how many `persons` rows are newer than the given watermark and
-/// capture the newest `updated_at` in PostgreSQL.
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
 ///
 /// # Errors
 ///
 /// Returns [`crate::Error::Database`] if the query fails.
-pub async fn search_lag_snapshot(
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
     db: &PgPool,
-    watermark_updated_at: Option<DateTime<Utc>>,
-    watermark_id: Uuid,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
 ) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
     let row = sqlx::query_as!(
         SearchLagSnapshot,
-        r#"SELECT MAX(updated_at) AS latest_updated_at,
-                  COUNT(*) FILTER (
-                      WHERE $1::timestamptz IS NULL
-                         OR (updated_at, id) > ($1::timestamptz, $2::uuid)
-                  ) AS "pending_records!"
-           FROM persons"#,
-        watermark_updated_at,
-        watermark_id,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM person_search_changes c
+           JOIN persons p ON p.id = c.person_id
+           WHERE (c.change_xid, c.person_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.person_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
     )
     .fetch_one(db)
     .await?;

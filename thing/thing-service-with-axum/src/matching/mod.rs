@@ -1,4 +1,4 @@
-//! Probabilistic matching for [`Thing`](crate::models::thing::Thing) records.
+//! Probabilistic matching for `Thing` records.
 //!
 //! This module is the service-side matching layer. It is split into one
 //! sub-module per scoring component plus a
@@ -19,7 +19,7 @@
 //!   similarity.
 //! - [`phonetic`](crate::matching::phonetic) — Soundex, used as a small bonus.
 //! - [`adapter`](crate::matching::adapter) — converts a service
-//!   [`Thing`](crate::models::thing::Thing) into the canonical `thing-matcher`
+//!   `Thing` into the canonical `thing-matcher`
 //!   shape.
 //!
 //! # Examples
@@ -34,7 +34,7 @@
 //! assert!(result.score > 0.95);
 //! ```
 
-/// Adapter from the service [`Thing`](crate::models::thing::Thing) to the
+/// Adapter from the service [`Thing`] to the
 /// canonical `thing-matcher` representation.
 pub mod adapter;
 /// Free-text description similarity (Jaro-Winkler).
@@ -78,7 +78,7 @@ use thing_matcher::ValueFrequencies;
 /// Object-safe so [`AppState`](crate::api::rest::AppState) can hold an
 /// `Arc<dyn ThingMatcher>`.
 pub trait ThingMatcher: Send + Sync {
-    /// Score two things, returning the full [`MatchResult`](scoring::MatchResult).
+    /// Score two things, returning the full [`MatchResult`].
     fn score(&self, a: &Thing, b: &Thing) -> MatchResult;
     /// Score two things with value `frequencies` adjusting the evidence
     /// (match-evidence.md §7). The score is the same as [`Self::score`]'s.
@@ -95,7 +95,7 @@ pub trait ThingMatcher: Send + Sync {
 }
 
 /// Weighted-fuzzy matching strategy. Wraps the native weighted
-/// [`compute_match`](scoring::compute_match) scorer with a configurable
+/// [`compute_match`] scorer with a configurable
 /// `is_match` threshold. The service's sole [`ThingMatcher`]
 /// implementation today; the name (matching the sibling `event-service`/
 /// `worker-service` convention) leaves room for a future

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\" FROM places\n           WHERE is_deleted = false AND global_location_number = ANY($1)\n         UNION\n         SELECT p.id FROM place_identifiers i JOIN places p ON p.id = i.place_id\n           WHERE p.is_deleted = false\n             AND i.identifier_type = 'global_location_number' AND i.value = ANY($1)\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8f4d5c5f04084d814ac5e3d0d04ae5b1e311bb793b63ebb9d56754f160cc89d5"
+}

@@ -4,12 +4,12 @@
 //! [`crate::matching::algorithms`] into an overall match score for a
 //! pair of persons. Two strategies live here:
 //!
-//! - [`ProbabilisticScorer`](crate::matching::scoring::ProbabilisticScorer) — a weighted average over the components
+//! - [`ProbabilisticScorer`] — a weighted average over the components
 //!   that are *present on both records*, with the absent components
 //!   dropped from both numerator and denominator (renormalization), so
 //!   sparse records are not unfairly penalized. Tax-ID and document
 //!   exact matches short-circuit to near-certain scores.
-//! - [`DeterministicScorer`](crate::matching::scoring::DeterministicScorer) — rule-based points: a tax-ID / identifier
+//! - [`DeterministicScorer`] — rule-based points: a tax-ID / identifier
 //!   / document exact match short-circuits to `1.0`; otherwise it awards
 //!   one point each for strong name, DOB, and gender agreement (plus an
 //!   optional address point) and divides by the points available.

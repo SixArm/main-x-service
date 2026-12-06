@@ -37,7 +37,10 @@ export async function load({ fetch, parent }) {
         cache.setMoves(recentMoves.items);
         cache.setPatients(patients.items);
         // `page.data.title` convention (see `./+layout.svelte`).
-        return { title: 'Dashboard · Case Tracking' };
+        return {
+            historyTruncated: stats.historyTruncated || recentMoves.truncated,
+            title: 'Dashboard · Case Tracking',
+        };
     } catch (e) {
         error(503, (e as Error).message);
     }

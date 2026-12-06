@@ -2,7 +2,7 @@
 //! worker (`agents/share/bulk-import-export.md` §6, §7; crate spec §9.4,
 //! §13 T-10).
 //!
-//! [`process_import_job`] and [`process_export_job`] carry the whole
+//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
 //! per-row / per-job logic and take a plain `&PgPool`, so the
 //! axa background worker ([`crate::bulk::worker`]) is a thin adapter
 //! and the logic is exercised directly by request-level tests without
@@ -56,7 +56,7 @@ use uuid::Uuid;
 use axa::Error;
 use care_pathway_matcher::{CarePathway, Confidence, MatchConfig, MatchResult, MatchingEngine};
 
-use crate::controllers::care_pathways::CHECK_DUPLICATES_CANDIDATE_LIMIT;
+use crate::controllers::care_pathways::candidate_pids;
 use crate::models::care_pathways::Model as PathwayModel;
 use crate::models::review_queue::{self, NewReviewItem};
 use crate::privacy::mask_pathway;
@@ -410,20 +410,16 @@ async fn find_keyless_duplicate(
         );
         return None;
     };
-    let hits = match engine.candidates(pathway, CHECK_DUPLICATES_CANDIDATE_LIMIT) {
-        Ok(hits) => hits,
+    let pids = match candidate_pids(db, engine, pathway).await {
+        Ok(pids) => pids,
         Err(e) => {
             tracing::warn!("bulk import: candidate search failed: {e}");
             return None;
         }
     };
-    if hits.is_empty() {
+    if pids.is_empty() {
         return None;
     }
-    let pids: Vec<Uuid> = hits
-        .iter()
-        .filter_map(|s| Uuid::parse_str(s).ok())
-        .collect();
     let rows = match PathwayModel::find_by_pids(db, &pids).await {
         Ok(rows) => rows,
         Err(e) => {

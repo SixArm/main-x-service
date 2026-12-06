@@ -363,3 +363,103 @@ async fn a_written_record_verifies() {
         "a row edited in SQL must be flagged"
     );
 }
+
+/// AUD-C12: a deleted event, whether deleted or merged away, is still
+/// verified. It used to be skipped, and deleting left stale digests.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_deleted_record_is_still_verified() {
+    let app = common::create_test_router().await;
+    let call = |method: &'static str, uri: String, body: Option<serde_json::Value>| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let parsed: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, parsed)
+        }
+    };
+    let create = |tag: &'static str| {
+        let call = &call;
+        async move {
+            let body = json!({
+                "name": format!("{} {tag}", uuid::Uuid::new_v4().simple()),
+                "start_date": match tag {
+                    "Deleted" => "2031-02-01T09:00:00Z",
+                    "Main" => "2033-06-15T14:00:00Z",
+                    _ => "2035-11-30T20:00:00Z",
+                }
+            });
+            let (status, created) = call("POST", "/api/events".to_string(), Some(body)).await;
+            assert!(status.is_success(), "create: {status} {created}");
+            created["id"].as_str().expect("an id").to_string()
+        }
+    };
+    let deleted = create("Deleted").await;
+    let main = create("Main").await;
+    let duplicate = create("Duplicate").await;
+
+    let status = call("DELETE", format!("/api/events/{deleted}"), None)
+        .await
+        .0;
+    assert!(status.is_success(), "delete: {status}");
+    let (status, merged) = call(
+        "POST",
+        "/api/events/merge".to_string(),
+        Some(json!({ "main_event_id": main, "duplicate_event_id": duplicate })),
+    )
+    .await;
+    assert!(status.is_success(), "merge: {status} {merged}");
+
+    let pool = sqlx::PgPool::connect(&std::env::var("DB_URL").expect("DB_URL"))
+        .await
+        .expect("connect for the tamper step");
+    let mismatched = || async {
+        let (status, report) =
+            call("GET", "/api/records/verify?limit=1000".to_string(), None).await;
+        assert!(status.is_success(), "verify: {report}");
+        let named = report["mismatched"].as_array().expect("a mismatched list");
+        [&deleted, &duplicate].map(|id| named.iter().any(|m| m["id"] == id.as_str()))
+    };
+    assert_eq!(
+        mismatched().await,
+        [false, false],
+        "a deletion and a merge the service made must verify"
+    );
+
+    for id in [&deleted, &duplicate] {
+        sqlx::query("UPDATE events SET name = name || ' (edited in SQL)' WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(id).unwrap())
+            .execute(&pool)
+            .await
+            .expect("tamper");
+    }
+    let flagged = mismatched().await;
+    // Leave no deliberately corrupted row for the other suites.
+    for id in [&deleted, &duplicate] {
+        sqlx::query("DELETE FROM events WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(id).unwrap())
+            .execute(&pool)
+            .await
+            .expect("purge");
+    }
+    assert_eq!(
+        flagged,
+        [true, true],
+        "edits to deleted records must be flagged"
+    );
+}

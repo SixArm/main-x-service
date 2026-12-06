@@ -1,7 +1,7 @@
 //! Match scoring calculations.
 //!
 //! Combines the per-component scores from
-//! [`algorithms`](crate::matching::algorithms) into a single overall match
+//! [`algorithms`] into a single overall match
 //! score. Two strategies live here:
 //!
 //! - [`ProbabilisticScorer`] — a weighted sum across name, birth date,
@@ -17,11 +17,11 @@
 //! **Not the service's scoring path.** [`ProbabilisticScorer`] counts a
 //! component neither worker holds as `0`, so two identical workers with no
 //! shared identifier score under the threshold (spec §13 T-23). Since
-//! T-23 closed, the service's [`ProbabilisticMatcher`](super::ProbabilisticMatcher)
+//! T-23 closed, the service's `ProbabilisticMatcher`
 //! scores through the `worker-matcher` engine instead, which renormalises
 //! over the components both records hold. The scorers stay as a library
 //! surface (and [`DeterministicScorer`] still scores
-//! [`DeterministicMatcher`](super::DeterministicMatcher)).
+//! `DeterministicMatcher`).
 
 use super::MatchScoreBreakdown;
 use super::algorithms::{

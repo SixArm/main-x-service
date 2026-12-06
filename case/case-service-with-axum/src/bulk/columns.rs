@@ -1,6 +1,6 @@
-//! The [`row::BulkCaseRow`](super::row::BulkCaseRow) flattening
-//! declaration (`agents/share/bulk-import-export.md` §5) — [`super::csv`]
-//! renders it; [`super::jsonl`] does not need it (JSONL carries the row's
+//! The `row::BulkCaseRow` flattening
+//! declaration (`agents/share/bulk-import-export.md` §5) — `super::csv`
+//! renders it; `super::jsonl` does not need it (JSONL carries the row's
 //! full JSON `Value` verbatim, one object per line).
 //!
 //! - **scalars** → one column each: `pid`, `title`, `case_number`,

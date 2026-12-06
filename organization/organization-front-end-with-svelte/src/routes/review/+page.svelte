@@ -430,7 +430,7 @@
 
     <h2>{t("review.board.title")}</h2>
     <div class="board-wrap" data-testid="review-board">
-        <Willow>
+        <Willow fonts={false}>
             <Kanban
                 {cards}
                 {columns}

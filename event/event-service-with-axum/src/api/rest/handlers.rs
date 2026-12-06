@@ -12,8 +12,13 @@
 //! appropriate [`StatusCode`].
 
 use crate::api::{ApiProblem, ok};
+use axa::cursor_pagination::{CursorLimits, CursorPage};
 use axa::extract::{Json, Path, Query};
-use axum::{extract::State, http::StatusCode, response::IntoResponse};
+use axum::{
+    extract::{OriginalUri, State},
+    http::{StatusCode, header::LINK},
+    response::IntoResponse,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -72,7 +77,7 @@ pub async fn metrics_prom() -> impl IntoResponse {
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::METRICS.render(),
+        crate::metrics::METRICS.render() + &crate::outbox_metrics::scrape().await,
     )
 }
 
@@ -176,7 +181,10 @@ pub async fn create_event(
             // Index after a successful insert. A search-index failure
             // is non-fatal: the DB row is authoritative, so we log and
             // still report 201 rather than rolling back the create.
-            if let Err(e) = state.search_engine.index_event(&event) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &event).await {
+                crate::metrics::METRICS
+                    .event_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to index event: {}", e);
             }
             ok(StatusCode::CREATED, event)
@@ -263,7 +271,10 @@ pub async fn update_event(
     payload.id = id;
     match state.event_repository.update(&payload).await {
         Ok(event) => {
-            if let Err(e) = state.search_engine.index_event(&event) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &event).await {
+                crate::metrics::METRICS
+                    .event_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to update event in search index: {}", e);
             }
             ok(StatusCode::OK, event)
@@ -308,7 +319,12 @@ pub async fn delete_event(
 ) -> impl IntoResponse {
     match state.event_repository.delete(&id).await {
         Ok(()) => {
-            if let Err(e) = state.search_engine.delete_event(&id.to_string()) {
+            if let Err(e) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .event_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to delete event from search index: {}", e);
             }
             StatusCode::NO_CONTENT.into_response()
@@ -330,12 +346,15 @@ pub async fn delete_event(
 pub struct SearchQuery {
     /// Free-text query (name / description / keywords / parties / identifiers).
     pub q: String,
-    /// Max results to return (defaults to 10, capped at 100).
-    #[serde(default = "default_limit")]
-    pub limit: usize,
-    /// Number of leading results to skip (pagination).
+    /// Page size (default 10, at most 500; anything else is a `422`). Read
+    /// from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
     #[serde(default)]
-    pub offset: usize,
+    pub limit: Option<String>,
+    /// From the previous page's `Link: rel="next"`. Read from the URI by
+    /// [`CursorPage::new`].
+    #[serde(default)]
+    pub cursor: Option<String>,
     /// Use fuzzy title search instead of exact full-text search.
     #[serde(default)]
     pub fuzzy: bool,
@@ -352,9 +371,103 @@ pub struct SearchQuery {
     pub event_type: Option<EventType>,
 }
 
-/// Default `limit` for search when unspecified.
-fn default_limit() -> usize {
-    10
+/// Page sizes of `GET /api/events/search`.
+const SEARCH_LIMITS: CursorLimits = CursorLimits {
+    default_limit: 10,
+    max_limit: 500,
+};
+
+/// Page sizes of `GET /api/events`: a larger `limit` is refused, not clamped.
+const LIST_LIMITS: CursorLimits = CursorLimits {
+    default_limit: 50,
+    max_limit: 500,
+};
+
+/// The longest `keyword` filter, the stored per-keyword cap (SEC-M1).
+const MAX_KEYWORD_LEN: usize = 512;
+
+/// Query-string parameters for `GET /events`, besides `limit` and `cursor`.
+#[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
+pub struct ListQuery {
+    /// Only events carrying exactly this keyword.
+    pub keyword: Option<String>,
+    /// Mask sensitive PII (party emails, etc.) before returning.
+    #[serde(default)]
+    pub mask_sensitive: bool,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/events",
+    tag = "events",
+    params(
+        ListQuery,
+        ("limit" = Option<u64>, Query, description = "Page size, default 50, at most 500"),
+        ("cursor" = Option<String>, Query, description = "From the previous page's Link header")
+    ),
+    responses(
+        (status = 200, description = "Events, latest start_date first", body = Vec<Event>),
+        (status = 422, description = "Invalid limit, cursor or keyword"),
+        (status = 500, description = "Internal server error")
+    )
+)]
+/// `GET /events` — active events, latest `start_date` first, optionally only
+/// those carrying one keyword.
+///
+/// Unlike search this order does not depend on relevance, so a reader that
+/// stops early holds the newest events. Pages by signed cursor
+/// (`agents/share/restful.md`): `Link: rel="next"` while rows follow.
+pub async fn list_events(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Query(params): Query<ListQuery>,
+) -> impl IntoResponse {
+    let page = match CursorPage::new(crate::cursor_key::key(), LIST_LIMITS, &uri) {
+        Ok(page) => page,
+        Err(refused) => {
+            return ApiProblem::new("invalid_page", refused.to_string()).respond(refused.status());
+        }
+    };
+    if params
+        .keyword
+        .as_deref()
+        .is_some_and(|keyword| keyword.len() > MAX_KEYWORD_LEN)
+    {
+        return ApiProblem::new("validation", "keyword is too long")
+            .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    // A failed read is an error, never a short page: the caller would take
+    // the missing events not to exist.
+    let failed = |error: crate::Error| {
+        ApiProblem::new("internal_error", error.to_string())
+            .respond(StatusCode::INTERNAL_SERVER_ERROR)
+    };
+    let ids = match state
+        .event_repository
+        .list_newest_ids(params.keyword.as_deref(), page.limit() + 1, page.offset())
+        .await
+    {
+        Ok(ids) => ids,
+        Err(error) => return failed(error),
+    };
+    let (ids, more) = page.split(ids);
+    let mut events = Vec::with_capacity(ids.len());
+    for id in ids {
+        match state.event_repository.get_by_id(&id).await {
+            Ok(Some(event)) if params.mask_sensitive => {
+                events.push(crate::privacy::mask_event(&event));
+            }
+            Ok(Some(event)) => events.push(event),
+            // Deleted since the ids were read.
+            Ok(None) => {}
+            Err(error) => return failed(error),
+        }
+    }
+    let mut response = ok(StatusCode::OK, events);
+    if more && let Some(link) = page.next_link() {
+        response.headers_mut().insert(LINK, link);
+    }
+    response
 }
 
 /// Paginated search results envelope.
@@ -364,12 +477,13 @@ pub struct SearchResponse {
     pub events: Vec<Event>,
     /// Number of events on this page.
     pub total: usize,
+    /// Whether the index holds hits after this page. A short page does not
+    /// mean the end: post-filters and deleted rows shorten pages.
+    pub has_more: bool,
     /// Echo of the original query string.
     pub query: String,
-    /// Echo of the requested offset.
-    pub offset: usize,
-    /// Echo of the effective (capped) limit.
-    pub limit: usize,
+    /// The effective page size.
+    pub limit: u64,
 }
 
 #[utoipa::path(
@@ -377,13 +491,17 @@ pub struct SearchResponse {
     path = "/api/events/search",
     tag = "search",
     params(SearchQuery),
-    responses((status = 200, description = "Search results", body = SearchResponse))
+    responses(
+        (status = 200, description = "Search results; `Link: rel=\"next\"` while hits follow", body = SearchResponse),
+        (status = 422, description = "Invalid limit or cursor"),
+        (status = 500, description = "Search error")
+    )
 )]
 /// `GET /events/search` — full-text / fuzzy search over events.
 ///
 /// Serves HTTP `GET /api/events/search`. Runs a full-text or (when
-/// `fuzzy`) a fuzzy title search against the Tantivy index for
-/// `offset + limit` hits, hydrates each hit id from the repository,
+/// `fuzzy`) a fuzzy title search against the Tantivy index, takes the
+/// page the signed cursor names, hydrates each hit id from the repository,
 /// then applies the optional post-filters in `params`:
 /// `event_status`, `event_type`, and the `date_from` / `date_to`
 /// `start_date` bounds (compared as `yyyy-mm-dd` strings). When
@@ -393,22 +511,36 @@ pub struct SearchResponse {
 ///
 /// Filtering happens after hydration (not in the index query) because
 /// the status/type/date predicates are applied against the
-/// authoritative DB records, not the index's denormalized copy. `limit`
-/// is capped at 100 to bound work per request.
+/// authoritative DB records, not the index's denormalized copy. Whether
+/// more follow is decided from the index hits, so a page the filters
+/// shorten does not end the walk.
 ///
 /// # Errors
 ///
+/// - `422 Unprocessable Entity` — a `limit` of zero or above 500, or a
+///   cursor this service did not sign for this search.
 /// - `500 Internal Server Error` — the search-engine query failed.
 ///   (Individual unpar-seable hit ids and repository misses are skipped
 ///   silently rather than failing the whole request.)
 pub async fn search_events(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<SearchQuery>,
 ) -> impl IntoResponse {
-    // Cap the page size and fetch enough hits to cover the offset; the
-    // skip/take below applies the pagination window after hydration.
-    let limit = params.limit.min(100);
-    let total_needed = params.offset + limit;
+    // Observed when it drops, on every way out.
+    let _timer = crate::metrics::METRICS
+        .event_search_duration_seconds
+        .start_timer();
+    let page = match CursorPage::new(crate::cursor_key::key(), SEARCH_LIMITS, &uri) {
+        Ok(page) => page,
+        Err(refused) => {
+            return ApiProblem::new("invalid_page", refused.to_string()).respond(refused.status());
+        }
+    };
+    let offset = usize::try_from(page.offset()).unwrap_or(usize::MAX);
+    let limit = usize::try_from(page.limit()).unwrap_or(usize::MAX);
+    // One hit beyond the page says whether more follow.
+    let total_needed = offset.saturating_add(limit).saturating_add(1);
 
     let event_ids = if params.fuzzy {
         state.search_engine.fuzzy_search(&params.q, total_needed)
@@ -424,7 +556,12 @@ pub async fn search_events(
         }
     };
 
-    let paginated: Vec<_> = ids.into_iter().skip(params.offset).take(limit).collect();
+    let window: Vec<_> = ids
+        .into_iter()
+        .skip(offset)
+        .take(limit.saturating_add(1))
+        .collect();
+    let (paginated, has_more) = page.split(window);
     let mut events = Vec::new();
     for id_str in paginated {
         let Ok(id) = Uuid::parse_str(&id_str) else {
@@ -466,12 +603,16 @@ pub async fn search_events(
 
     let response = SearchResponse {
         total: events.len(),
+        has_more,
         events,
         query: params.q,
-        offset: params.offset,
-        limit,
+        limit: page.limit(),
     };
-    ok(StatusCode::OK, response)
+    let mut response = ok(StatusCode::OK, response);
+    if has_more && let Some(link) = page.next_link() {
+        response.headers_mut().insert(LINK, link);
+    }
+    response
 }
 
 // ---------------------------------------------------------------------------
@@ -578,11 +719,12 @@ pub async fn match_event(
             }
         };
 
+    crate::metrics::METRICS.record_match(match_results.iter().map(|m| m.score));
     let threshold = payload.threshold.unwrap_or(0.5);
     let matches: Vec<MatchResponse> = match_results
         .into_iter()
         .filter(|m| m.score >= threshold)
-        .take(payload.limit)
+        .take(payload.limit.min(NAME_BLOCK))
         .map(to_match_response)
         .collect();
 
@@ -611,7 +753,8 @@ pub struct DuplicateCheckResponse {
 /// `check_duplicates`, and (PRO-H11) the gRPC `CreateEvent` RPC: block
 /// by name + date, score through the `event-matcher` crate with the
 /// cached value frequencies, keep the matcher's matches (score at or
-/// above the configured `threshold_score`), each with its evidence.
+/// above the configured `threshold_score`) and the pairs whose evidence is
+/// `proven` whatever their score, each with its evidence.
 pub(crate) async fn check_duplicates_internal(
     state: &AppState,
     event: &Event,
@@ -623,15 +766,25 @@ pub(crate) async fn check_duplicates_internal(
         .find_matches(event, &candidates, frequencies.as_ref())
         .map_or_else(
             |_| Vec::new(),
-            |results| {
+            |mut results| {
+                // Proven pairs come first so the cap cannot drop one; each
+                // group stays best-first.
+                results.sort_by_key(|m| !m.evidence.is_proven());
                 results
                     .into_iter()
-                    .filter(|m| m.is_match)
+                    .filter(|m| m.is_match || m.evidence.is_proven())
+                    .take(NAME_BLOCK)
                     .map(to_match_response)
                     .collect()
             },
         )
 }
+
+/// Index hits scored per probe before namesakes are added.
+const NAME_BLOCK: usize = 100;
+
+/// Most namesakes scored beyond the name search.
+const SAME_NAME_MAX: i64 = 1_000;
 
 /// Build the candidate set for matching ("blocking").
 ///
@@ -640,20 +793,44 @@ pub(crate) async fn check_duplicates_internal(
 /// the probe event's own `id`. This name + date blocking is the key
 /// scalability lever: it bounds the number of full record loads and
 /// pairwise scores to a small, plausible set rather than the entire
-/// event table. Up to 100 index hits are considered.
+/// event table. Up to 100 index hits are considered; when there are that many, every
+/// event with exactly this name is too (up to 1,000, nearest in time first).
 async fn blocking_candidates(state: &AppState, event: &Event) -> Vec<Event> {
     // Block on the calendar day of the start date (yyyy-mm-dd); the
     // matcher's time component still scores sub-day proximity.
     let date = event.start_date.format("%Y-%m-%d").to_string();
-    let candidate_ids = state
+    let hits = state
         .search_engine
-        .search_by_name_and_date(&event.name, Some(&date), 100)
+        .search_by_name_and_date(&event.name, Some(&date), NAME_BLOCK)
         .unwrap_or_default();
+    let full = hits.len() >= NAME_BLOCK;
+    let mut ids: Vec<Uuid> = hits
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    // A full block may have left some out, so score the namesakes too.
+    if full {
+        match state
+            .event_repository
+            .ids_with_name(&event.name, event.start_date, SAME_NAME_MAX)
+            .await
+        {
+            Ok(same) => {
+                if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                    tracing::warn!(
+                        limit = SAME_NAME_MAX,
+                        "more namesakes than are compared; a duplicate may be missed"
+                    );
+                }
+                let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+                ids.extend(same.into_iter().filter(|id| !seen.contains(id)));
+            }
+            Err(error) => tracing::warn!(%error, "namesake lookup failed"),
+        }
+    }
+    add_identifier_candidates(state, event, &mut ids).await;
     let mut candidates = Vec::new();
-    for id_str in candidate_ids {
-        let Ok(id) = Uuid::parse_str(&id_str) else {
-            continue;
-        };
+    for id in ids {
         if id == event.id {
             continue;
         }
@@ -662,6 +839,31 @@ async fn blocking_candidates(state: &AppState, event: &Event) -> Vec<Event> {
         }
     }
     candidates
+}
+
+/// Add every event sharing an identifier value with `event`: a rescheduled
+/// or retitled listing is not found by name and date.
+async fn add_identifier_candidates(state: &AppState, event: &Event, ids: &mut Vec<Uuid>) {
+    let values: Vec<String> = event
+        .identifiers
+        .iter()
+        .map(|id| id.value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
+    if values.is_empty() {
+        return;
+    }
+    match state
+        .event_repository
+        .ids_sharing_identifier(&values, SAME_NAME_MAX)
+        .await
+    {
+        Ok(shared) => {
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(shared.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "identifier lookup failed"),
+    }
 }
 
 /// Convert an internal [`MatchResult`](crate::matching::MatchResult)
@@ -803,7 +1005,7 @@ fn merge_event_data(
     (merged, transferred)
 }
 
-/// Why [`merge_by_id`] did not merge.
+/// Why `merge_by_id` did not merge.
 #[derive(Debug)]
 pub(crate) enum MergeRefused {
     /// `main` and `duplicate` are the same id (SEC-B5).
@@ -904,10 +1106,18 @@ pub(crate) async fn merge_by_id(
 
     // Post-merge search-index updates are best-effort: the merge is
     // already committed, so failures here are logged but do not fail it.
-    if let Err(e) = state.search_engine.delete_event(&duplicate.id.to_string()) {
+    if let Err(e) =
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+    {
+        crate::metrics::METRICS
+            .event_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to remove duplicate from search index: {}", e);
     }
-    if let Err(e) = state.search_engine.index_event(&merged) {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &merged).await {
+        crate::metrics::METRICS
+            .event_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to update search index for merged event: {}", e);
     }
     Ok((merged, duplicate, transferred))
@@ -992,6 +1202,9 @@ pub async fn merge_events(
 // Batch deduplication
 // ---------------------------------------------------------------------------
 
+/// Most records one batch-deduplicate request takes as probes.
+const DEDUPLICATE_PAGE_MAX: usize = 1_000;
+
 #[utoipa::path(
     post,
     path = "/api/events/deduplicate",
@@ -1015,7 +1228,7 @@ pub async fn merge_events(
 /// evidence is `Proven`
 /// ([`permits_auto_merge`](crate::matching::permits_auto_merge),
 /// `agents/share/match-evidence.md` §4) is merged through
-/// [`merge_by_id`], the same path as `POST /api/events/merge`, into the
+/// `merge_by_id`, the same path as `POST /api/events/merge`, into the
 /// older event (earlier `created_at`, then the lower id), and its row
 /// becomes `automerged`. A merge that fails leaves its row `pending` and
 /// is counted in `auto_merge_failed`; the scan carries on. Value frequencies are counted from the
@@ -1026,31 +1239,92 @@ pub async fn merge_events(
 /// Unlike the real-time path this does not use name + date blocking —
 /// it is an explicit, bounded full scan, so the 1000-row cap and the
 /// per-row `max_candidates` cap keep it tractable.
+#[allow(clippy::too_many_lines)] // linear scan, persist, report
 pub async fn batch_deduplicate(
     State(state): State<AppState>,
     Json(req): Json<crate::models::BatchDeduplicationRequest>,
 ) -> impl IntoResponse {
-    let events = match state.event_repository.list_active(1000, 0).await {
+    let limit = req.limit.unwrap_or(DEDUPLICATE_PAGE_MAX);
+    if limit == 0 || limit > DEDUPLICATE_PAGE_MAX {
+        return ApiProblem::new(
+            "validation",
+            format!("limit must be between 1 and {DEDUPLICATE_PAGE_MAX}"),
+        )
+        .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(after) = req.after {
+        match state.event_repository.row_exists(&after).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return ApiProblem::new("validation", "after names no event")
+                    .respond(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            Err(e) => {
+                return ApiProblem::new("database_error", format!("Failed to list events: {e}"))
+                    .respond(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+    // One more than the scan takes, to tell whether any are left.
+    let take = u64::try_from(limit).unwrap_or(u64::MAX);
+    let mut events = match state
+        .event_repository
+        .list_active_after(req.after, take + 1)
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             return ApiProblem::new("database_error", format!("Failed to list events: {e}"))
                 .respond(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-
+    let more = events.len() > limit;
+    events.truncate(limit);
+    let next_after = if more {
+        events.last().map(|record| record.id)
+    } else {
+        None
+    };
+    let all_records_scanned = req.after.is_none() && !more;
     let events_scanned = events.len();
+    let all_pairs_compared =
+        all_records_scanned && req.max_candidates.saturating_add(1) >= events_scanned;
     let frequencies = crate::matching::FrequencySource::from_events(&events);
+    // Unless every pair is scored anyway, also score each probe against its
+    // blocked candidates, wherever they are (as `check-duplicates` does).
+    let mut blocked: Vec<Vec<usize>> = vec![Vec::new(); events_scanned];
+    if !all_pairs_compared {
+        // Where each record was loaded to.
+        let mut at: std::collections::HashMap<Uuid, usize> =
+            events.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+        for (i, found) in blocked.iter_mut().enumerate() {
+            for record in blocking_candidates(&state, &events[i]).await {
+                let j = *at.entry(record.id).or_insert_with(|| {
+                    events.push(record);
+                    events.len() - 1
+                });
+                if j != i {
+                    found.push(j);
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    }
     let created_at: std::collections::HashMap<Uuid, chrono::DateTime<chrono::Utc>> =
         events.iter().map(|e| (e.id, e.created_at)).collect();
     // Each candidate pair, and whether the gate lets it merge itself.
     let mut found: Vec<(crate::db::review_queue::NewReviewItem, bool)> = Vec::new();
     let mut seen: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::default();
 
-    for (i, event) in events.iter().enumerate() {
-        let candidates: Vec<_> = events[i + 1..]
-            .iter()
-            .take(req.max_candidates)
-            .cloned()
+    for (i, event) in events.iter().take(events_scanned).enumerate() {
+        // The window of records that follow it in the page, then the blocked
+        // candidates that window leaves out.
+        let window =
+            i + 1..events_scanned.min(i.saturating_add(req.max_candidates).saturating_add(1));
+        let candidates: Vec<_> = window
+            .clone()
+            .chain(blocked[i].iter().copied().filter(|j| !window.contains(j)))
+            .map(|j| events[j].clone())
             .collect();
         if candidates.is_empty() {
             continue;
@@ -1063,7 +1337,9 @@ pub async fn batch_deduplicate(
             .iter()
             .filter_map(|c| state.matcher.match_events(event, c, &frequencies).ok());
         for m in matches {
-            if m.score < req.threshold {
+            // A proven pair is queued whatever its score; it is never merged
+            // on that account merged (see `mergeable` below).
+            if m.score < req.threshold && !m.evidence.is_proven() {
                 continue;
             }
             // Normalize the pair key (low id first) so a symmetric
@@ -1078,8 +1354,15 @@ pub async fn batch_deduplicate(
             }
             // Auto-merge only on proof: a high score with `consistent` or
             // `contradicted` evidence is a pair for a person to look at.
-            let mergeable =
-                crate::matching::permits_auto_merge(m.score, req.auto_merge_threshold, &m.evidence);
+            // A pair here only because its evidence is proven is below
+            // `threshold`, and is never merged whatever
+            // `auto_merge_threshold` says.
+            let mergeable = m.score >= req.threshold
+                && crate::matching::permits_auto_merge(
+                    m.score,
+                    req.auto_merge_threshold,
+                    &m.evidence,
+                );
             found.push((
                 crate::db::review_queue::NewReviewItem {
                     record_id_a: event.id,
@@ -1123,6 +1406,9 @@ pub async fn batch_deduplicate(
 
     let response = crate::models::BatchDeduplicationResponse {
         events_scanned,
+        all_records_scanned,
+        all_pairs_compared,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         auto_merge_failed,
@@ -1133,7 +1419,7 @@ pub async fn batch_deduplicate(
 }
 
 /// Merge each proven pair of a batch scan through the one merge path
-/// ([`merge_by_id`]), returning how many merged and how many failed.
+/// (`merge_by_id`), returning how many merged and how many failed.
 ///
 /// `rows[i]` is the stored row for a pair the gate let merge when
 /// `mergeable[i]`. Only a row still `pending` is merged, so a person's
@@ -1209,13 +1495,12 @@ fn review_row_to_item(
     }
 }
 
-/// Default page size for `GET /api/events/review-queue`.
-pub const REVIEW_QUEUE_DEFAULT_LIMIT: u64 = 100;
-
-/// Largest review-queue page; a `limit` above it, or of zero, is a `422`,
-/// never clamped (`agents/share/restful.md`). Paging past it by signed
-/// cursor comes with repo `tasks.md` CUR-1.
-pub const REVIEW_QUEUE_MAX_LIMIT: u64 = 500;
+/// Page sizes of `GET /api/events/review-queue`: a larger `limit` is
+/// refused, not clamped (`agents/share/restful.md`).
+const REVIEW_QUEUE_LIMITS: CursorLimits = CursorLimits {
+    default_limit: 100,
+    max_limit: 500,
+};
 
 /// Query parameters for `GET /api/events/review-queue`.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -1223,8 +1508,13 @@ pub struct ReviewQueueListQuery {
     /// Optional status-token filter (`pending` / `confirmed` /
     /// `rejected` / `automerged`).
     pub status: Option<String>,
-    /// Page size (default 100, at most 500; anything else is a `422`).
-    pub limit: Option<u64>,
+    /// Page size (default 100, at most 500; anything else is a `422`). Read
+    /// from the URI by [`CursorPage::new`], declared here for `OpenAPI`.
+    #[param(value_type = Option<u64>)]
+    pub limit: Option<String>,
+    /// From the previous page's `Link: rel="next"`. Read from the URI by
+    /// [`CursorPage::new`].
+    pub cursor: Option<String>,
 }
 
 /// Response body for `GET /api/events/review-queue`.
@@ -1260,17 +1550,18 @@ pub struct ReviewDecisionRequest {
     params(ReviewQueueListQuery),
     responses(
         (status = 200, description = "Stored review-queue items, newest first", body = ReviewQueueListResponse),
-        (status = 422, description = "Unknown status token, or a limit of 0 or above 500"),
+        (status = 422, description = "Unknown status token, or an invalid limit or cursor"),
         (status = 500, description = "Internal server error")
     )
 )]
 /// `GET /events/review-queue` — list the stored review queue (T-15).
 ///
-/// Newest first, optionally filtered to one status. A `limit` above
-/// [`REVIEW_QUEUE_MAX_LIMIT`] or of zero is refused with a `422`, not
-/// clamped; there is no cursor yet (repo `tasks.md` CUR-1).
+/// Newest first, optionally filtered to one status. Pages by signed cursor:
+/// `Link: rel="next"` while rows follow. A `limit` of zero or above 500 is
+/// refused with a `422`, not clamped.
 pub async fn get_review_queue(
     State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
     Query(query): Query<ReviewQueueListQuery>,
 ) -> impl IntoResponse {
     if let Some(status) = query.status.as_deref()
@@ -1282,19 +1573,30 @@ pub async fn get_review_queue(
         )
         .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let limit = query.limit.unwrap_or(REVIEW_QUEUE_DEFAULT_LIMIT);
-    if limit == 0 || limit > REVIEW_QUEUE_MAX_LIMIT {
-        return ApiProblem::new(
-            "invalid_limit",
-            format!("limit must be between 1 and {REVIEW_QUEUE_MAX_LIMIT}"),
-        )
-        .respond(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    match crate::db::review_queue::list(&state.db, query.status.as_deref(), 0, limit).await {
+    let page = match CursorPage::new(crate::cursor_key::key(), REVIEW_QUEUE_LIMITS, &uri) {
+        Ok(page) => page,
+        Err(refused) => {
+            return ApiProblem::new("invalid_page", refused.to_string()).respond(refused.status());
+        }
+    };
+    // One row beyond the page says whether more follow.
+    match crate::db::review_queue::list(
+        &state.db,
+        query.status.as_deref(),
+        page.offset(),
+        page.limit().saturating_add(1),
+    )
+    .await
+    {
         Ok(rows) => {
+            let (rows, more) = page.split(rows);
             let items: Vec<_> = rows.iter().map(review_row_to_item).collect();
             let total = items.len();
-            ok(StatusCode::OK, ReviewQueueListResponse { items, total })
+            let mut response = ok(StatusCode::OK, ReviewQueueListResponse { items, total });
+            if more && let Some(link) = page.next_link() {
+                response.headers_mut().insert(LINK, link);
+            }
+            response
         }
         Err(e) => ApiProblem::new(
             "database_error",
@@ -1602,7 +1904,7 @@ pub async fn verify_record_integrity(
     // which is the point, since an identifier edit lives there.
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        match state.event_repository.get_by_id(&row.id).await {
+        match crate::db::read_for_verification(&state.db, row.id).await {
             Ok(Some(event)) => {
                 records.push(crate::compliance::record_integrity::StoredRecord {
                     event,
@@ -1612,9 +1914,8 @@ pub async fn verify_record_integrity(
                     active: row.active,
                 });
             }
-            // A row that vanished between the two queries, or that the
-            // getter hides, is skipped rather than reported: neither is a
-            // finding.
+            // A row that vanished between the two queries is skipped
+            // rather than reported: it is not a finding.
             Ok(None) => {}
             Err(e) => {
                 return ApiProblem::new(

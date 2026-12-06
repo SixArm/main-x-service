@@ -11,7 +11,7 @@
 //! 8. `GET  /api/auth/account/audit`               — GDPR right of access: the subject's own audit trail (bearer).
 //! 9. `DELETE /api/auth/account`                   — GDPR right to erasure: soft-delete + anonymise (bearer).
 //!
-//! Every endpoint writes a best-effort [`AuthEvent`] row (signup,
+//! Every endpoint writes a best-effort `AuthEvent` row (signup,
 //! magic-link request/redeem, signout) for the security + compliance
 //! audit trail. The audit row may distinguish outcomes (e.g.
 //! `rate_limited` / `unknown_email` / `existing`) for review, but the
@@ -163,7 +163,8 @@ fn deliver_magic_link(ctx: &AppContext, user: &users::Model, locale: &str, front
     // development (no SMTP there, so the console log is the authoritative
     // way to open the link); in every other environment log the issuance
     // without the token/URL. The email path still delivers it to the user.
-    if log_magic_link_url(&ctx.environment) {
+    // With OTLP export on, logs leave the process, so the URL stays out too.
+    if log_magic_link_url(&ctx.environment, crate::app::App::exporting()) {
         let link = format!("{frontend}/verify?token={token}");
         tracing::info!(
             email = %user.email,
@@ -181,8 +182,8 @@ fn deliver_magic_link(ctx: &AppContext, user: &users::Model, locale: &str, front
 
 /// Whether the magic-link **token/URL** may be written to the log — only in
 /// the `development` environment (SEC-A3). Pure, so the gate is unit-tested.
-fn log_magic_link_url(env: &Environment) -> bool {
-    matches!(env, Environment::Development)
+fn log_magic_link_url(env: &Environment, exporting: bool) -> bool {
+    matches!(env, Environment::Development) && !exporting
 }
 
 /// SEC-A5 — perform one Argon2 password hash and discard it.
@@ -1002,12 +1003,15 @@ mod tests {
     /// never lands in production (or test) logs.
     #[test]
     fn magic_link_url_logged_only_in_development() {
-        assert!(log_magic_link_url(&Environment::Development));
-        assert!(!log_magic_link_url(&Environment::Production));
-        assert!(!log_magic_link_url(&Environment::Test));
-        assert!(!log_magic_link_url(&Environment::Other(
-            "staging".to_string()
-        )));
+        assert!(log_magic_link_url(&Environment::Development, false));
+        // Not when logs are exported to a collector.
+        assert!(!log_magic_link_url(&Environment::Development, true));
+        assert!(!log_magic_link_url(&Environment::Production, false));
+        assert!(!log_magic_link_url(&Environment::Test, false));
+        assert!(!log_magic_link_url(
+            &Environment::Other("staging".to_string()),
+            false
+        ));
     }
 
     fn allowlist() -> Vec<String> {

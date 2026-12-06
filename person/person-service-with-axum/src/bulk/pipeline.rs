@@ -1,7 +1,7 @@
 //! The import/export pipeline — the testable core of the bulk worker
 //! (`agents/share/bulk-import-export.md` §6, §7).
 //!
-//! [`process_import_job`] and [`process_export_job`] carry the whole
+//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
 //! per-row / per-job logic and take their collaborators (database
 //! connection, repository, search engine) as arguments, so the axa
 //! background worker ([`crate::bulk::worker`]) is a thin adapter and the
@@ -51,7 +51,8 @@ use crate::db::review_queue::{self, NewReviewItem};
 use crate::matching::PersonMatcher;
 use crate::models::Person;
 use crate::privacy::mask_person;
-use crate::search::SearchEngine;
+use crate::search::{SearchEngine, index_off_runtime};
+use std::sync::Arc;
 
 use super::BulkFormat;
 use super::MaskingProfile;
@@ -373,17 +374,13 @@ async fn find_keyless_duplicate(
     matcher: &dyn PersonMatcher,
     person: &Person,
 ) -> Option<crate::matching::MatchResult> {
-    use chrono::Datelike;
-
-    let birth_year = person.birth_date.map(|d| d.year());
-    let candidate_ids = search
-        .search_by_name_and_year(&person.name.family, birth_year, 50)
+    let candidate_ids = crate::matching::blocking::candidate_ids(repo, search, person, 50)
+        .await
         .ok()?;
 
     let mut candidates = Vec::new();
-    for id_str in candidate_ids {
-        if let Ok(pid) = Uuid::parse_str(&id_str)
-            && pid != person.id
+    for pid in candidate_ids {
+        if pid != person.id
             && let Ok(Some(p)) = repo.get_by_id(&pid).await
         {
             candidates.push(p);
@@ -408,7 +405,7 @@ async fn find_keyless_duplicate(
 async fn create_and_queue_for_review(
     db: &PgPool,
     repo: &dyn PersonRepository,
-    search: &SearchEngine,
+    search: &Arc<SearchEngine>,
     mut person: Person,
     duplicate: crate::matching::MatchResult,
     ctx: &crate::db::AuditContext,
@@ -417,7 +414,7 @@ async fn create_and_queue_for_review(
         person.id = Uuid::new_v4();
     }
     let saved = repo.create(&person, ctx).await.map_err(|e| e.to_string())?;
-    if let Err(e) = search.index_person(&saved) {
+    if let Err(e) = index_off_runtime(search, &saved).await {
         tracing::warn!("bulk import: failed to index person {}: {}", saved.id, e);
     }
     let item = NewReviewItem {
@@ -463,7 +460,7 @@ async fn create_and_queue_for_review(
 pub async fn process_import_job(
     db: &PgPool,
     repo: &dyn PersonRepository,
-    search: &SearchEngine,
+    search: &Arc<SearchEngine>,
     matcher: &dyn PersonMatcher,
     input: &[u8],
     format: BulkFormat,
@@ -508,7 +505,7 @@ pub async fn process_import_job(
 pub async fn process_import_stream(
     db: &PgPool,
     repo: &dyn PersonRepository,
-    search: &SearchEngine,
+    search: &Arc<SearchEngine>,
     matcher: &dyn PersonMatcher,
     reader: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
     format: BulkFormat,
@@ -605,7 +602,7 @@ pub async fn process_import_stream(
         // concurrent importers of the same key produce exactly one record.
         match import_upsert_locked(db, repo, &mut person, ctx).await {
             Ok((saved, was_upsert)) => {
-                if let Err(e) = search.index_person(&saved) {
+                if let Err(e) = index_off_runtime(search, &saved).await {
                     tracing::warn!("bulk import: failed to index person {}: {}", saved.id, e);
                 }
                 if was_upsert {
@@ -646,7 +643,7 @@ fn encode_parquet(_records: &[Person]) -> Result<Vec<u8>> {
 
 /// Run an export, returning the encoded byte buffer of matching records
 /// **and** the number of records exported (for the audit row, §8). The
-/// encoding is [`jsonl`], [`csv`], or [`super::parquet_format`] per
+/// encoding is [`jsonl`], [`csv`], or `super::parquet_format` per
 /// `params.format`.
 ///
 /// Uses the repository's family-name `search` when `params.query` is set,
@@ -718,9 +715,9 @@ mod db_tests {
             .expect("connect to DB_URL")
     }
 
-    fn search_engine() -> (tempfile::TempDir, SearchEngine) {
+    fn search_engine() -> (tempfile::TempDir, std::sync::Arc<SearchEngine>) {
         let dir = tempfile::tempdir().unwrap();
-        let engine = SearchEngine::new(dir.path()).unwrap();
+        let engine = std::sync::Arc::new(SearchEngine::new(dir.path()).unwrap());
         (dir, engine)
     }
 
@@ -836,7 +833,7 @@ mod db_tests {
             tokio::spawn(async move {
                 let repo = PgPersonRepository::new(db.clone());
                 let dir = tempfile::tempdir().unwrap();
-                let search = SearchEngine::new(dir.path()).unwrap();
+                let search = std::sync::Arc::new(SearchEngine::new(dir.path()).unwrap());
                 let out = process_import_job(
                     &db,
                     &repo,

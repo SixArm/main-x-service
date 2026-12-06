@@ -1,18 +1,18 @@
 //! Bearer-token authentication for the organization API.
 //!
-//! [`AuthUser`] is an Axum extractor that pulls `Authorization: Bearer
+//! [`AuthUser`](crate::auth::AuthUser) is an Axum extractor that pulls `Authorization: Bearer
 //! <paseto>`, verifies the PASETO `v4.public` (Ed25519) signature, issuer,
 //! audience and expiry against the
 //! [authentication-service](../../../authentication/authentication-service-with-axum)
-//! published key set, and yields the verified [`Claims`]. Verification is
+//! published key set, and yields the verified `Claims`. Verification is
 //! stateless and offline — no database hit, no introspection call — so any
 //! handler can require authentication by taking an `AuthUser` argument, and
 //! a handler that wants the caller identity *when present* (e.g. to stamp
-//! an audit `actor`) takes [`MaybeAuthUser`] instead.
+//! an audit `actor`) takes [`MaybeAuthUser`](crate::auth::MaybeAuthUser) instead.
 //!
 //! ## Key source
 //!
-//! The process-wide [`verifier`] is seeded at boot by [`init_from_env`]
+//! The process-wide [`verifier`](crate::auth::verifier) is seeded at boot by `init_from_env`
 //! (called from `App::after_routes` before serving) and configured from the
 //! environment:
 //!
@@ -35,10 +35,10 @@
 //! ## Blanket enforcement
 //!
 //! When `ORGANIZATION_REQUIRE_AUTH` is truthy (`1`/`true`/`yes`/`on`,
-//! case-insensitive), the [`enforce`] decision — wired as an Axum
+//! case-insensitive), the [`enforce`](crate::auth::enforce) decision — wired as an Axum
 //! middleware layer in `src/app.rs` — requires a valid bearer token on
 //! every route except the public health/ping, OpenAPI/Swagger, and
-//! Prometheus metrics paths (see [`is_public_path`]). It is **off by
+//! Prometheus metrics paths (see `is_public_path`). It is **off by
 //! default**: unset/blank/junk
 //! ⇒ today's behaviour, where the extractor is opt-in per handler and
 //! `GET /api/organizations/whoami` proves end-to-end verification.
@@ -53,10 +53,10 @@
 //! checked against an **attribute-based access control** policy per
 //! `agents/share/authorization-attributes.md`: the request's action is
 //! derived from the HTTP method plus this crate's destructive named
-//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`]), and the shared engine in the
+//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`](crate::auth::DESTRUCTIVE_POST_SUFFIXES)), and the shared engine in the
 //! `authentication-verifier` crate evaluates the policy over the
 //! token's `attrs` claim. The policy is read once on first use
-//! ([`policy`], a process-wide `OnceLock` like [`verifier`]) from
+//! ([`policy`](crate::auth::policy), a process-wide `OnceLock` like [`verifier`](crate::auth::verifier)) from
 //! `ORGANIZATION_ABAC_POLICY` (inline JSON) or
 //! `ORGANIZATION_ABAC_POLICY_FILE` (path); unset or unparsable ⇒ the
 //! built-in default policy (`svc=true` ⇒ everything; `access=admin` ⇒
@@ -202,7 +202,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// A failed fetch **keeps the current key set** — a transient
 /// auth-service outage must not lock every caller out. Interval from
 /// `ORGANIZATION_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); `0` disables the loop. A no-op when
+/// `KEY_REFRESH_DEFAULT_SECS`); `0` disables the loop. A no-op when
 /// the URL is unset, since an env-supplied key set has nothing to
 /// re-fetch.
 pub fn spawn_key_refresh() {

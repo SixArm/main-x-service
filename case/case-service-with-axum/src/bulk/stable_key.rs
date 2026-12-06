@@ -15,15 +15,15 @@
 //!    and `agents/share/overview.md`'s "agency-scoped case number"
 //!    description), so the pair together is the key, never `case_number`
 //!    alone.
-//! 2. The record **`pid`** ([`BulkCaseRow::pid`]) as the fallback — this
+//! 2. The record **`pid`** ([`BulkCaseRow::pid`](crate::bulk::row::BulkCaseRow::pid)) as the fallback — this
 //!    is what makes re-importing an *export* (which always carries pids)
 //!    idempotent even when a case has no case number recorded.
 //!
 //! Unlike the person reference implementation, there is no third
 //! "always-present" fallback: `case_matcher::Case` has no `tax_id`-style
-//! convenience scalar, and — critically — [`BulkCaseRow::pid`] is a
-//! genuine `Option<Uuid>` with no fabricated default (see [`row`](super::row)'s
-//! module docs), so [`resolve_stable_key`] can simply return `None` for a
+//! convenience scalar, and — critically — [`BulkCaseRow::pid`](crate::bulk::row::BulkCaseRow::pid) is a
+//! genuine `Option<Uuid>` with no fabricated default (see `row`'s
+//! module docs), so [`resolve_stable_key`](crate::bulk::stable_key::resolve_stable_key) can simply return `None` for a
 //! row with neither. That `None` **is** the keyless signal; there is no
 //! separate `row_has_explicit_id` byte-sniff to reconcile it with.
 

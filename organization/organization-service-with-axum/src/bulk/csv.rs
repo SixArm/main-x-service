@@ -2,7 +2,7 @@
 //! (`agents/share/bulk-import-export.md` §5; crate spec §10.7).
 //!
 //! CSV is inherently flat, so the bulk row (an optional `pid` plus every
-//! `Organization` field) is flattened per the shared [`super::columns`]
+//! `Organization` field) is flattened per the shared `super::columns`
 //! declaration (scalars → columns; the single nested `address` → dotted
 //! columns; arrays / arrays-of-objects → a single JSON-encoded cell).
 //!

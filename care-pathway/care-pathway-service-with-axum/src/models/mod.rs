@@ -53,6 +53,8 @@ pub mod pathway_instances;
 /// The stored duplicate-review queue (§13 T-10), including keyless
 /// bulk-import duplicates (`agents/share/bulk-import-export.md` §6).
 pub mod review_queue;
+/// Reads over `care_pathway_search_changes`, for search catch-up (AUD-G9).
+pub mod search_changes;
 
 /// The schema migrations: the plain SQL files under `migrations/`, one
 /// `<version>_<name>.up.sql` / `.down.sql` pair each, embedded at build

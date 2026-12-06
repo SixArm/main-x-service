@@ -13,6 +13,7 @@
 //! [`delete_worker`](crate::search::SearchEngine::delete_worker).
 
 use std::path::Path;
+use tantivy::TantivyDocument;
 use tantivy::{
     collector::TopDocs,
     doc,
@@ -26,7 +27,43 @@ use crate::models::Worker;
 pub mod index;
 pub mod query;
 
+mod write_lock;
+
 pub use index::{IndexStats, WorkerIndex, WorkerIndexSchema};
+use write_lock::{WriteGuard, WriteLock};
+
+/// A replacement of the whole index, from [`SearchEngine::rebuild`].
+pub struct Rebuild<'a> {
+    engine: &'a SearchEngine,
+    writer: tantivy::IndexWriter,
+    /// Held while `writer` lives; declared after it, so dropped after it.
+    _lock: WriteGuard,
+}
+
+impl Rebuild<'_> {
+    /// Add one record to the replacement.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the document cannot be added.
+    pub fn add(&mut self, worker: &Worker) -> Result<()> {
+        self.writer
+            .add_document(self.engine.document(worker))
+            .map_err(|e| crate::Error::Search(format!("add document: {e}")))?;
+        Ok(())
+    }
+
+    /// Swap the replacement in.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if the commit or reload fails.
+    pub fn commit(mut self) -> Result<()> {
+        self.writer
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("commit: {e}")))?;
+        self.engine.index.reload()?;
+        Ok(())
+    }
+}
 
 /// Search engine for worker records.
 ///
@@ -36,6 +73,8 @@ pub use index::{IndexStats, WorkerIndex, WorkerIndexSchema};
 /// endpoint and the matching layer's candidate-blocking step both call into
 /// this type. Construct one per index directory via [`SearchEngine::new`].
 pub struct SearchEngine {
+    /// Held across each write: Tantivy allows one writer per directory.
+    write_lock: std::sync::Arc<WriteLock>,
     /// The underlying Tantivy index, schema, reader, and writer factory.
     index: WorkerIndex,
 }
@@ -50,27 +89,13 @@ impl SearchEngine {
     /// Returns [`crate::Error::Search`] if the index directory cannot be
     /// created, opened, or its reader built.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
-        let index = WorkerIndex::create_or_open(index_path)?;
-        Ok(Self { index })
+        let index = WorkerIndex::create_or_open(index_path.as_ref())?;
+        let write_lock = WriteLock::for_directory(index_path.as_ref());
+        Ok(Self { write_lock, index })
     }
 
-    /// Adds a single `worker` to the index and commits immediately so the
-    /// document is durable.
-    ///
-    /// The worker is flattened into the index schema: family name, joined
-    /// given names, full name, birth date (as a string), lower-cased gender,
-    /// the primary address's postal code / city / state, a space-joined
-    /// `type:value` list of identifiers, worker type, and active flag. For
-    /// bulk loads prefer [`index_workers`](Self::index_workers), which commits
-    /// once for the whole batch.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::Search`] if the writer cannot be created, the
-    /// document cannot be added, or the commit fails.
-    pub fn index_worker(&self, worker: &Worker) -> Result<()> {
-        // 50 MB writer heap; the writer is dropped at end of scope after commit.
-        let mut writer = self.index.writer(50)?;
+    /// The index document for one worker.
+    fn document(&self, worker: &Worker) -> TantivyDocument {
         let schema = self.index.schema();
 
         // Build full name ("Given Family") for the free-text name field.
@@ -105,7 +130,7 @@ impl SearchEngine {
         // lower-cased Debug name, and active as "true"/"false" — Tantivy holds
         // no native date/bool columns in this schema, so all filters are
         // exact-match string terms.
-        let doc = doc!(
+        doc!(
             schema.id => worker.id.to_string(),
             schema.family_name => worker.name.family.clone(),
             schema.given_names => given_names,
@@ -118,10 +143,89 @@ impl SearchEngine {
             schema.identifiers => identifiers_str,
             schema.worker_type => worker.worker_type.as_ref().map_or_default(std::string::ToString::to_string),
             schema.active => if worker.active { "true" } else { "false" },
-        );
+        )
+    }
 
+    /// Apply a batch of upserts and deletions in one writer commit, then
+    /// reload the reader.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Search`] if the writer cannot be created,
+    /// adding a document fails, or committing or reloading fails.
+    pub fn apply_changes(&self, upserts: &[Worker], deletes: &[String]) -> Result<()> {
+        if upserts.is_empty() && deletes.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock_writer();
+        let mut writer = self.index.writer(50)?;
+        for worker_id in deletes {
+            writer.delete_term(self.id_term(worker_id));
+        }
+        for worker in upserts {
+            writer.delete_term(self.id_term(&worker.id.to_string()));
+            writer
+                .add_document(self.document(worker))
+                .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
+        }
         writer
-            .add_document(doc)
+            .commit()
+            .map_err(|e| crate::Error::Search(format!("Failed to commit: {e}")))?;
+        self.index.reload()?;
+        Ok(())
+    }
+
+    /// Start replacing the whole index. Nothing changes for readers until
+    /// [`Rebuild::commit`]; dropping it instead leaves the index as it was.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Search`] if another process or write holds
+    /// the index.
+    pub fn rebuild(&self) -> Result<Rebuild<'_>> {
+        let lock = self.lock_writer();
+        let writer = self.index.writer(100)?;
+        writer
+            .delete_all_documents()
+            .map_err(|e| crate::Error::Search(format!("clear: {e}")))?;
+        Ok(Rebuild {
+            engine: self,
+            writer,
+            _lock: lock,
+        })
+    }
+
+    /// The term matching exactly one worker's document.
+    fn id_term(&self, id: &str) -> Term {
+        Term::from_field_text(self.index.schema().id, id)
+    }
+
+    /// Wait for the single writer.
+    fn lock_writer(&self) -> WriteGuard {
+        self.write_lock.acquire()
+    }
+
+    /// Adds a single `worker` to the index, replacing any document with the
+    /// same id, and commits immediately so the
+    /// document is durable.
+    ///
+    /// The worker is flattened into the index schema: family name, joined
+    /// given names, full name, birth date (as a string), lower-cased gender,
+    /// the primary address's postal code / city / state, a space-joined
+    /// `type:value` list of identifiers, worker type, and active flag. For
+    /// bulk loads prefer [`index_workers`](Self::index_workers), which commits
+    /// once for the whole batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Search`] if the writer cannot be created, the
+    /// document cannot be added, or the commit fails.
+    pub fn index_worker(&self, worker: &Worker) -> Result<()> {
+        // 50 MB writer heap; the writer is dropped at end of scope after commit.
+        let _guard = self.lock_writer();
+        let mut writer = self.index.writer(50)?;
+        writer.delete_term(self.id_term(&worker.id.to_string()));
+        writer
+            .add_document(self.document(worker))
             .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
 
         writer
@@ -147,46 +251,13 @@ impl SearchEngine {
     /// document cannot be added, or the final commit fails.
     pub fn index_workers(&self, workers: &[Worker]) -> Result<()> {
         // Larger 100 MB heap for batch throughput.
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(100)?;
-        let schema = self.index.schema();
 
         for worker in workers {
-            let full_name = worker.full_name();
-            let given_names = worker.name.given.join(" ");
-            let identifiers: Vec<String> = worker
-                .identifiers
-                .iter()
-                .map(|id| format!("{}:{}", id.identifier_type, id.value))
-                .collect();
-            let identifiers_str = identifiers.join(" ");
-
-            let (postal_code, city, state) = if let Some(addr) = worker.addresses.first() {
-                (
-                    addr.postal_code.clone().unwrap_or_default(),
-                    addr.city.clone().unwrap_or_default(),
-                    addr.state.clone().unwrap_or_default(),
-                )
-            } else {
-                (String::new(), String::new(), String::new())
-            };
-
-            let doc = doc!(
-                schema.id => worker.id.to_string(),
-                schema.family_name => worker.name.family.clone(),
-                schema.given_names => given_names,
-                schema.full_name => full_name,
-                schema.birth_date => worker.birth_date.map_or_default(|d| d.to_string()),
-                schema.gender => format!("{:?}", worker.gender).to_lowercase(),
-                schema.postal_code => postal_code,
-                schema.city => city,
-                schema.state => state,
-                schema.identifiers => identifiers_str,
-                schema.worker_type => worker.worker_type.as_ref().map_or_default(std::string::ToString::to_string),
-                schema.active => if worker.active { "true" } else { "false" },
-            );
-
+            writer.delete_term(self.id_term(&worker.id.to_string()));
             writer
-                .add_document(doc)
+                .add_document(self.document(worker))
                 .map_err(|e| crate::Error::Search(format!("Failed to add document: {e}")))?;
         }
 
@@ -408,6 +479,7 @@ impl SearchEngine {
     /// Returns [`crate::Error::Search`] if the writer cannot be created or the
     /// deletion commit fails.
     pub fn delete_worker(&self, worker_id: &str) -> Result<()> {
+        let _guard = self.lock_writer();
         let mut writer = self.index.writer(50)?;
         let schema = self.index.schema();
 
@@ -461,9 +533,156 @@ impl SearchEngine {
     }
 }
 
+/// [`SearchEngine::index_worker`] on the blocking pool. The write waits for
+/// the writer lock and commits to disk, which must not hold a runtime
+/// thread (AUD-M21).
+///
+/// # Errors
+///
+/// As [`SearchEngine::index_worker`], or when the blocking task fails.
+pub async fn index_off_runtime(
+    engine: &std::sync::Arc<SearchEngine>,
+    worker: &Worker,
+) -> Result<()> {
+    let (engine, worker) = (std::sync::Arc::clone(engine), worker.clone());
+    tokio::task::spawn_blocking(move || engine.index_worker(&worker))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
+/// [`SearchEngine::delete_worker`] on the blocking pool, as
+/// [`index_off_runtime`].
+///
+/// # Errors
+///
+/// As [`SearchEngine::delete_worker`], or when the blocking task fails.
+pub async fn delete_off_runtime(engine: &std::sync::Arc<SearchEngine>, id: &str) -> Result<()> {
+    let (engine, id) = (std::sync::Arc::clone(engine), id.to_string());
+    tokio::task::spawn_blocking(move || engine.delete_worker(&id))
+        .await
+        .map_err(|e| crate::Error::Search(format!("index task failed: {e}")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request-path write waiting for the writer lock must not hold the
+    /// runtime thread (AUD-M21): on this one-thread runtime the timer still
+    /// fires while the write waits.
+    #[tokio::test]
+    async fn a_waiting_index_write_does_not_hold_the_runtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let engine = std::sync::Arc::new(SearchEngine::new(dir.path()).expect("engine"));
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Arc::clone(&engine);
+        let holder = std::thread::spawn(move || {
+            let _guard = held.lock_writer();
+            locked.send(()).expect("signal");
+            // The timeout frees a write that blocked this test's only thread.
+            let _ = released.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        is_locked.recv().expect("locked");
+
+        let record = crate::models::Worker::new(
+            crate::models::HumanName {
+                use_type: None,
+                family: "Held".to_string(),
+                given: vec!["Ann".to_string()],
+                prefix: vec![],
+                suffix: vec![],
+            },
+            crate::models::Gender::Unknown,
+        );
+        for removing in [false, true] {
+            let write = async {
+                if removing {
+                    delete_off_runtime(&engine, "absent").await
+                } else {
+                    index_off_runtime(&engine, &record).await
+                }
+            };
+            tokio::select! {
+                _ = write => panic!("removing={removing}: the write held the runtime"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+        release.send(()).expect("release");
+        holder.join().expect("holder");
+    }
+
+    /// No request handler, bulk job or retention sweep writes the index on a
+    /// runtime thread (AUD-M21, AUD-M26): they go through the `_off_runtime`
+    /// functions. Test modules, which end their files, are not looked at.
+    #[test]
+    fn async_code_writes_the_index_off_the_runtime() {
+        fn scan(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for path in entries.map(|e| e.expect("entry").path()) {
+                if path.is_dir() {
+                    scan(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source");
+                    let code: String = text.split_whitespace().collect();
+                    let code = code.split("#[cfg(test)]mod").next().unwrap_or_default();
+                    if ["search_engine.", "search."].iter().any(|engine| {
+                        [
+                            "index_person(",
+                            "index_worker(",
+                            "delete_person(",
+                            "delete_worker(",
+                        ]
+                        .iter()
+                        .any(|write| code.contains(&format!("{engine}{write}")))
+                    }) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        scan(&src.join("api"), &mut found);
+        scan(&src.join("controllers"), &mut found);
+        scan(&src.join("bulk"), &mut found);
+        scan(&src.join("compliance"), &mut found);
+        assert!(found.is_empty(), "blocking index writes in {found:?}");
+    }
+
+    /// A rebuild keeps the write lock until it is committed or dropped, so
+    /// a write made meanwhile waits instead of failing (AUD-M13).
+    #[test]
+    fn a_write_during_a_rebuild_waits_for_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let rebuild = first.rebuild().expect("rebuild");
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the write did not wait");
+        rebuild.commit().expect("commit");
+        writing.join().expect("join").expect("write");
+    }
+
+    /// Tantivy allows one writer per directory, so a second engine on the same
+    /// directory has to wait for it rather than fail with `LockBusy`.
+    #[test]
+    fn a_second_engine_on_one_directory_waits_for_the_writer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = SearchEngine::new(dir.path()).expect("first engine");
+        let second = SearchEngine::new(dir.path()).expect("second engine");
+        let held = first.lock_writer();
+        let writing =
+            std::thread::spawn(move || second.apply_changes(&[], &["absent".to_string()]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the second engine did not wait");
+        drop(held);
+        writing.join().expect("join").expect("write");
+    }
     use crate::models::{Gender, HumanName};
     use chrono::{NaiveDate, Utc};
     use tempfile::TempDir;
@@ -501,6 +720,63 @@ mod tests {
             links: vec![],
             created_at: Utc::now(),
             updated_at: Utc::now(),
+        }
+    }
+
+    /// Indexing a worker again replaces their document: the old name stops
+    /// matching and the worker is listed once (`tasks.md` AUD-G9).
+    #[test]
+    fn indexing_a_worker_again_replaces_the_document() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let mut record = create_test_worker("Harbour", "Ann", None);
+        eng.index_worker(&record).unwrap();
+        record.name.family = "Quay".to_string();
+        eng.index_worker(&record).unwrap();
+        eng.index_workers(std::slice::from_ref(&record)).unwrap();
+        assert_eq!(eng.search("Harbour", 10).unwrap(), Vec::<String>::new());
+        assert_eq!(eng.search("Quay", 10).unwrap(), vec![record.id.to_string()]);
+    }
+
+    /// A rebuild that is abandoned, as when a record cannot be read, leaves
+    /// the old index in place.
+    #[test]
+    fn an_abandoned_rebuild_changes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let record = create_test_worker("Harbour", "Ann", None);
+        eng.index_worker(&record).unwrap();
+        drop(eng.rebuild().unwrap());
+        eng.index_worker(&create_test_worker("Quay", "Ann", None))
+            .unwrap();
+        assert_eq!(
+            eng.search("Harbour", 10).unwrap(),
+            vec![record.id.to_string()]
+        );
+    }
+
+    /// Writes arriving together must all land (AUD-M10): Tantivy allows
+    /// one writer per directory, and a refused write leaves a record that
+    /// duplicate detection cannot see.
+    #[test]
+    fn concurrent_writes_are_all_indexed() {
+        let dir = TempDir::new().unwrap();
+        let eng = SearchEngine::new(dir.path()).unwrap();
+        let records: Vec<Worker> = (0..8)
+            .map(|i| create_test_worker(&format!("Harbour{i}"), "Ann", None))
+            .collect();
+        std::thread::scope(|scope| {
+            let writes: Vec<_> = records
+                .iter()
+                .map(|r| scope.spawn(|| eng.index_worker(r)))
+                .collect();
+            for write in writes {
+                write.join().unwrap().expect("concurrent index write");
+            }
+        });
+        for record in &records {
+            let family = record.name.family.clone();
+            assert_eq!(eng.search(&family, 5).unwrap(), vec![record.id.to_string()]);
         }
     }
 

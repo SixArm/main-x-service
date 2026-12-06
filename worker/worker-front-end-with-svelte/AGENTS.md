@@ -65,6 +65,9 @@ Origin/Referer check (only rejects when one is present and disagrees).
 Sign-out clears both cookies. See
 `agents/share/authentication-sessions.md` §4 for the design this
 implements.
+The cookie holds the **session's** token from the authentication service,
+which the token exchange also requires (spec §9); `generateCsrfToken()`
+is only the fallback when none was issued.
 
 ## Page-visit guard (PRO-H10, 2026-08-29)
 

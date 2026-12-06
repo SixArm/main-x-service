@@ -8,7 +8,7 @@
 //! deletion of the **tail**: remove the last N rows and there is no
 //! successor left to break, so the shortened chain verifies perfectly.
 //! Delete every row and it verifies vacuously. The keyed MAC
-//! ([`super::mac`]) does not help either — it proves a row was not
+//! (`super::mac`) does not help either — it proves a row was not
 //! *forged*, and says nothing about a row that is simply gone.
 //!
 //! Truncation is invisible from inside the data. Detecting it requires
@@ -17,13 +17,13 @@
 //!
 //! ## The mechanism
 //!
-//! A [`Checkpoint`] states "at position *N* the chain head was *H*, and
+//! A [`Checkpoint`](crate::compliance::checkpoint::Checkpoint) states "at position *N* the chain head was *H*, and
 //! *C* rows stood at or before *N*", plus a MAC so the checkpoint itself
 //! cannot be rewritten by someone holding only the database. The operator
 //! takes one periodically and stores it **outside this database** — a log
 //! pipeline, an object store, a monitoring system, a printout in a safe.
 //!
-//! Later, [`Checkpoint::verify_against`] re-reads the chain and answers
+//! Later, [`Checkpoint::verify_against`](crate::compliance::checkpoint::Checkpoint::verify_against) re-reads the chain and answers
 //! one question: does it still honour what the checkpoint recorded?
 //!
 //! - the anchor row is gone ⇒ **rows were deleted**

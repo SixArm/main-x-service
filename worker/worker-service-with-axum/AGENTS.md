@@ -113,7 +113,7 @@ selects it over the default `LoggingSink`; an endpoint configured
 **without** the `fluvio` feature compiled in makes the relay refuse to
 start (logged, not a silent no-broker fallback). See spec §13 (Phase 3 /
 BUS-3) for the full contract, `compose.fluvio.yaml` +
-`Dockerfile.fluvio-cli` for a local broker, and `tests/fluvio_relay.rs`
+`ci/fluvio/` for a local broker, and `tests/fluvio_relay.rs`
 for the feature-gated, `#[ignore]`d live round-trip.
 
 ```bash

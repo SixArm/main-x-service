@@ -8,6 +8,152 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Changed — `axa` 0.20 to 0.24 (AXA-24)
+
+- Also `axa-test` 0.11 to 0.15. No source change was needed.
+- Production now refuses to boot with a setting `axa` renamed
+  (`DATABASE_URL`, `LOCO_ENV`, `BODY_LIMIT_BYTES`,
+  `HEADER_READ_TIMEOUT_SECONDS`, `HTTP_CSP`); before, it was ignored.
+
+### Changed (breaking) — a remote Fluvio broker needs TLS (BUS-4)
+
+- Fluvio connections can now use mutual TLS: `EVENT_FLUVIO_TLS_DOMAIN`,
+  `_TLS_CA_FILE`, `_TLS_CERT_FILE` and `_TLS_KEY_FILE`. A broker that is not
+  on loopback and has none is refused, and the relay does not start,
+  unless `EVENT_FLUVIO_ALLOW_INSECURE=true`. Before this, events always
+  crossed the network in clear.
+
+### Changed — search and the review queue page by signed cursor (CUR-1)
+
+- **Breaking:** `GET /api/events/search` no longer takes or returns
+  `offset`. Follow `Link: rel="next"`. `limit` goes up to 500 (it was
+  clamped to 100), and above that or zero is a `422`.
+- `GET /api/events/review-queue` now pages past its first 500 rows.
+
+### Changed — a proven pair is flagged whatever its score (AUD-M18)
+
+- A candidate whose evidence is `proven`, such as one sharing a unique
+  identifier, now appears in `check-duplicates`, refuses a create with
+  `409` and is queued `pending` by `deduplicate`, even when its score is
+  low. It is never merged on that account.
+
+### Fixed — record metrics never moved (AUD-M28)
+
+- The `event` created, updated, deleted and matched counters, the match-score
+  histogram and the search-duration histogram were exported and never
+  updated.
+
+### Fixed — requests were not counted (AUD-M27)
+
+- `http_requests_total` was declared and never incremented. So was `http_request_duration_seconds`. Both now update on every answer.
+
+### Fixed — a write during an index rebuild failed as busy (AUD-M13)
+
+- A rebuild holds the directory's write lock until it is committed or
+  dropped, so another engine in the process waits for it.
+
+### Added — batch deduplicate reaches the whole registry (AUD-M22)
+
+- `deduplicate` takes `limit` and `after` and answers `next_after`, so
+  successive calls take every active record as a probe; probes are also
+  compared with their blocked candidates.
+
+### Fixed — request-path index writes run off the runtime (AUD-M21)
+
+- A handler's search index write waited for the writer lock and committed on
+  a runtime thread. It now runs on the blocking pool, and the response still
+  waits for it.
+
+### Added — `deduplicate` says what it covered (AUD-M19)
+
+- The response has `all_records_scanned` and `all_pairs_compared`. A scan
+  reads only part of a large registry, and nothing said so before. The
+  coverage itself is unchanged.
+
+### Fixed — search catch-up blocked the async runtime
+
+- Catch-up wrote the index on an async worker thread. A slow write could hold
+  up other tasks, the one returning a database connection included, until
+  requests timed out waiting for one. The write now runs off the runtime.
+- Two search engines on one index directory in one process now share a write
+  lock, instead of the second failing with `LockBusy`.
+
+### Added — search catch-up (AUD-G9)
+
+- Each replica now catches its search index up with writes made elsewhere or
+  missed here. New migration, four `event_search_*` metrics,
+  `SEARCH_SYNC_INTERVAL_MS` and `SEARCH_SYNC_BATCH_SIZE`. The first start
+  after upgrading reads every event once.
+
+### Fixed — stale names in search (AUD-G9)
+
+- An update or merge added a second search document and kept the old one, so
+  an event was still found by a replaced name. Indexing now replaces the
+  document. Run `task search_reindex` once to clear old copies.
+
+### Fixed — default event topic (AUD-G13)
+
+- The default topic is now `mxi-event-events`; Fluvio refuses the dots used
+  before, so the real-broker relay could not publish with the default.
+
+### Fixed — duplicates missed by name-only candidate selection
+
+- An event with a stored one's identifier was compared only when name and day
+  also matched. It is now compared regardless; the matcher's score still
+  decides whether it is flagged (AUD-M17).
+- Migration `2026120500000003` indexes identifier values.
+
+### Fixed — duplicates missed among namesakes
+
+- When more events matched a name than the name search returns, a duplicate
+  could be left out and not flagged. Every event with exactly that name is now
+  compared too, up to 1,000 (AUD-M15). A match response still holds at most 100. New index migration
+  `2026120500000002`.
+
+### Added — `task search_reindex`
+
+- `event-service task search_reindex` rebuilds the search index from the
+  database in one commit. Stop the service first (AUD-M11).
+
+### Fixed — concurrent writes left records out of the search index
+
+- A write arriving while another was indexing failed with `LockBusy`: the
+  record was saved but not indexed, so search and duplicate detection could
+  not see it. Index writes now take turns (AUD-M10).
+- To recover records already missed, run `task search_reindex` (below).
+
+### Added — outbox metrics
+
+- `/metrics.prom` now reports the event outbox backlog, the age of the next
+  row to send, whether that read worked, and failed sends
+  (`event_outbox_*`, AUD-M6).
+
+### Added — a newest-first event listing
+
+- `GET /api/events`, latest `start_date` first, optionally filtered by one
+  `keyword`, paged by signed cursor. Search is ranked by relevance and could
+  not give a caller the newest events.
+
+### Changed — **breaking**
+
+- Production now refuses to start without `CURSOR_KEY` (at least 32 bytes,
+  the same on every replica).
+- Search refuses an `offset` above 10,000 (`422`); it was unbounded.
+
+### Fixed — soft-deleted records were never verified
+
+- `/api/records/verify` skipped every soft-deleted event, so an edit to one,
+  or a deletion made directly in the database, went unreported. Delete and
+  merge now re-stamp the digests, and verification reads deleted rows.
+- **Expect new mismatches:** a event deleted before this change keeps digests
+  taken before its deletion, and is now reported as mismatched. That report
+  does not show tampering, and does not rule it out.
+
+### Added — search says whether more hits follow
+
+- `GET /api/events/search` returns `has_more`. A page can be short because
+  filters or deleted rows removed hits, so its length never said this.
+
 ### Changed — outbound TLS prefers post-quantum key exchange
 
 - TLS now uses `rustls` on `aws-lc-rs` with `prefer-post-quantum`, so the

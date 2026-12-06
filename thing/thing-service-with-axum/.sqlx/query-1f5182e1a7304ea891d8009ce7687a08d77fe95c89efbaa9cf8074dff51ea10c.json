@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"pending_records!\",\n                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8\n                      AS oldest_pending_seconds\n           FROM thing_search_changes c\n           JOIN things p ON p.id = c.thing_id\n           WHERE (c.change_xid, c.thing_id) > ($1, $2)\n             AND NOT EXISTS (\n                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)\n                 WHERE a.id = c.thing_id AND a.xid = c.change_xid\n             )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pending_records!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "oldest_pending_seconds",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "UuidArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1f5182e1a7304ea891d8009ce7687a08d77fe95c89efbaa9cf8074dff51ea10c"
+}

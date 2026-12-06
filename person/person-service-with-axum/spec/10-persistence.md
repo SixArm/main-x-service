@@ -39,6 +39,23 @@ rules, from the family's `spec/tech-stack/index.md` §5.2:
   storage does not keep exactly (an address's `use` is not stored, a
   time of death is truncated to microseconds), so such a record failed
   `/api/records/verify`.
+- **Verification covers soft-deleted records** (AUD-C11).
+  `/api/records/verify` and `integrity_resign` read each row with
+  `read_for_verification`, not `get_by_id`, which hides a deleted one.
+- **An erased record MUST verify** (AUD-C14). Erasure marks the row
+  `erased_at` and stamps all three digests over the finished tombstone,
+  which holds no erased content, in the erasure's transaction. An edit to a
+  tombstone is a mismatch. Retention and soft-delete export know a tombstone
+  by `erased_at`, never by its digests. A tombstone written before
+  2026-12-05 is marked by the backfill and counts `unhashed` until it is
+  erased again.
+- **Both checks can be walked** (AUD-C13). `/api/records/verify?after=<uuid>`
+  reads in id order (the nil id starts) and `/api/audit/verify?after=<seq>`
+  forwards along the chain (`0` starts), checking each page's first link
+  against row `after`; a `seq` with no row is `422`. Both then report
+  `next_after`, `null` on the last page. Without `after` they read the most
+  recent rows, as before. A walk over a live database can miss rows written
+  while it runs.
 - **Timestamps** are `chrono` in the person rows, as in the domain
   model. The audit trail, bulk jobs, outbox and entity links hand
   `time` types to the code above `src/db/`, converted at its edge, so the audit chain's pre-image and every serialized row are
@@ -104,6 +121,11 @@ CREATE TABLE entity_links (
 This table holds **outbound** edges only; the inverse is the other
 endpoint's concern and the aggregator stores both directions. It is
 never read by the matcher (the partition rule, §5.1).
+
+A person merge moves the merged record's live edges to the survivor in the
+merge transaction ([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)).
+Each move or withdrawal is audited, and emits `linked` or `unlinked`
+under the `outbox` transport.
 
 ### 10.5 Bulk import / export — `bulk_jobs`
 

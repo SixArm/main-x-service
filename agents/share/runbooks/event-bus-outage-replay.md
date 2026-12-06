@@ -71,9 +71,21 @@ every `<ENTITY>_EVENT_RELAY_INTERVAL_SECS` (default `5`s).
 
 ### Checks — producer side
 
-There are **no Prometheus metrics for the bus at all** on the producer
-side — no outbox-depth gauge, no relay-lag metric, no publish or
-failure counter. The checks that exist:
+Each of the nine registries in this repository reports its outbox on
+`GET /metrics.prom`, read at scrape time whether or not a relay runs
+(`<entity>` is `person`, `care_pathway`, and so on):
+
+| Series | Alert on |
+|---|---|
+| `<entity>_outbox_oldest_pending_age_seconds` | older than a few relay intervals: nothing is draining |
+| `<entity>_outbox_pending` | steady growth (the count stops at 100000) |
+| `<entity>_outbox_send_failures_total` | any increase: the sink is refusing |
+| `<entity>_outbox_sample_ok` | `0`: the two gauges above are stale |
+
+The failure counter belongs to the process that runs the relay, and resets
+when it restarts. There is still no published counter and no relay-up
+gauge, so a relay draining to `LoggingSink` looks healthy here. patient-flow
+has an outbox with no relay and does not report these. The other checks:
 
 | Check | How | What it tells you |
 |---|---|---|
@@ -100,14 +112,19 @@ no circuit breaker. With ten topics, a broker outage produces roughly
 that volume and don't mistake it for something worse than "broker is
 down."
 
-A malformed envelope or a database error while applying one event is
-logged (`malformed envelope on topic; skipped` / `apply_event_idempotent
-failed; event skipped`) and the record is **skipped**, not retried — one
-bad record can't wedge a topic, but a persistent DB error during apply
-silently drops events while the Fluvio offset still advances (the
-consumer uses automatic offset management), so those specific events are
-not recoverable except by a reset this codebase doesn't provide (see
-below).
+A record that can never apply (unreadable, or refused by the database for
+its value) is stored in the `dead_letters` table, logged as `record cannot
+be applied; kept in dead_letters`, counted under
+`link_graph_events_malformed_total`, and then acknowledged. Inspect it with
+`SELECT id, topic, offset_val, reason, error, created_at FROM dead_letters`;
+nothing replays it for you. The payload can hold personal data.
+
+Any other failure leaves the offset uncommitted: the consumer logs
+`record not applied`, reconnects and retries the same record, so a
+persistent database fault holds that topic rather than dropping events.
+
+Topics are `mxi-<entity>-events`. They must exist on the cluster before
+the relay or consumer can use them.
 
 ### Dedup window
 
@@ -197,33 +214,30 @@ mode first.
 
 ## Testing this yourself against a real broker
 
-Neither the producer's nor the consumer's live-broker round-trip test
-has ever been run in this repository's CI — both are `#[ignore]`-tagged
-and verified only by compiling under the `fluvio` feature. If you want
-to actually exercise the path rather than trust the code reading:
+`PG_URL=<server> scripts/fluvio-release-gate.sh` runs every live test
+and a stop-and-restart of link-graph, and fails if any of it does.
+
+CI runs neither the producer's nor the consumer's live-broker test; both
+are `#[ignore]`d. To run them (last passed 2026-12-05):
 
 ```sh
-# from the relevant crate directory (case-service for the producer side,
-# link-graph-service for the consumer side)
-podman compose -f compose.fluvio.yaml up -d
+# from the repo root; fails if the topics cannot be made
+scripts/fluvio-test-broker.sh up case/case-service-with-axum
+# in the crate, with a migrated DB_URL
 CASE_FLUVIO_ENDPOINT=127.0.0.1:9103 \
   cargo test --features fluvio --test fluvio_relay -- --ignored
-# (also needs Postgres — scripts/test-db.sh up <crate> first)
-podman compose -f compose.fluvio.yaml down -v
+scripts/fluvio-test-broker.sh down case/case-service-with-axum
 ```
 
-The compose file stands up a real, if minimal, Fluvio cluster (an SC and
-one SPU) — but it has never been exercised here either, so treat getting
-it running cleanly as a real first step, not a formality. Neither test
-nor compose file creates the `mxi.<entity>.events` topic explicitly;
-whether Fluvio auto-creates it on first produce in this configuration is
-unverified.
+The broker's setup creates the crate's `mxi-<entity>-events` topic (and
+its `-test` twin); link-graph's creates every topic it consumes. A
+production cluster needs its topics created by whoever runs it.
 
 ## What this runbook cannot help you do
 
 - **Replay anything.** This is the headline gap — no tooling exists.
-- **See outbox depth or relay health as a metric.** Only a direct SQL
-  query gives you this on the producer side today.
+- **Tell from metrics which sink is draining.** A healthy backlog gauge
+  says rows are being marked published, not that a broker has them.
 - **Trust the consumer lag metric uniformly across entities.** At least
   one producer's envelope doesn't carry the timestamp the metric needs.
 - **Distinguish a "sent but not acknowledged" row from a genuinely

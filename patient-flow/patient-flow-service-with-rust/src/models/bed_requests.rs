@@ -180,6 +180,88 @@ impl Model {
         Ok(row)
     }
 
+    /// Lock the allocated request that reserves `bed_pid` for
+    /// `person_ref`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_reservation(
+        db: impl Into<Db<'_>>,
+        bed_pid: Uuid,
+        person_ref: &str,
+    ) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, person_ref, origin, target_ward_pid, specialty, priority,
+                      requirements, status, allocated_bed_pid,
+                      requested_at AS "requested_at: _", resolved_at AS "resolved_at: _",
+                      deleted_at AS "deleted_at: _"
+               FROM bed_requests
+               WHERE allocated_bed_pid = $1 AND person_ref = $2
+                 AND status = 'allocated' AND deleted_at IS NULL
+               ORDER BY id
+               LIMIT 1
+               FOR UPDATE"#,
+            bed_pid,
+            person_ref,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
+    /// Lock every allocated request naming `bed_pid`. Taken before the bed
+    /// lock, the order `allocate` and `cancel` use.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_allocated_to(db: impl Into<Db<'_>>, bed_pid: Uuid) -> ModelResult<()> {
+        let mut conn = db.into().acquire().await?;
+        sqlx::query_scalar!(
+            r#"SELECT id FROM bed_requests
+               WHERE allocated_bed_pid = $1 AND status = 'allocated' AND deleted_at IS NULL
+               ORDER BY id
+               FOR UPDATE"#,
+            bed_pid,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Return the requests allocated to `bed_pid` to `open`, with no bed:
+    /// the reservation is gone but the patient is still waiting. Returns
+    /// the rows changed.
+    ///
+    /// # Errors
+    ///
+    /// When the update fails.
+    pub async fn reopen_allocated_to(
+        db: impl Into<Db<'_>>,
+        bed_pid: Uuid,
+    ) -> ModelResult<Vec<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let rows = sqlx::query_as!(
+            Self,
+            r#"UPDATE bed_requests
+               SET updated_at = now(), status = 'open', allocated_bed_pid = NULL
+               WHERE allocated_bed_pid = $1 AND status = 'allocated' AND deleted_at IS NULL
+               RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
+                         id, pid, person_ref, origin, target_ward_pid, specialty, priority,
+                         requirements, status, allocated_bed_pid,
+                         requested_at AS "requested_at: _", resolved_at AS "resolved_at: _",
+                         deleted_at AS "deleted_at: _""#,
+            bed_pid,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(rows)
+    }
+
     /// Reserve `bed_pid` for an `open` request: status `allocated`,
     /// returning `Some(row)` when the transition applied or `None` if the
     /// row is no longer `open` (defense-in-depth alongside `FOR UPDATE`).

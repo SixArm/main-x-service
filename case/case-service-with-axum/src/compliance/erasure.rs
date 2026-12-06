@@ -13,7 +13,7 @@
 //!    dangling.
 //! 2. Every audit row about the case has its `snapshot` destroyed and
 //!    `redacted_at` stamped, while its `hash` and `prev_hash` are left
-//!    intact — so [`super::audit_chain::verify`] still checks linkage
+//!    intact — so `super::audit_chain::verify` still checks linkage
 //!    across it and the chain as a whole keeps verifying.
 //! 3. A final `erased` audit row is appended, chained normally, recording
 //!    who erased what and when.

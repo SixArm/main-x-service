@@ -1,7 +1,7 @@
 //! API plumbing shared by REST handlers.
 //!
-//! A REST success is bare JSON, built with [`ok`](crate::api::ok). An error is an
-//! RFC 9457 problem, built with [`ApiProblem`](crate::api::ApiProblem), the same shape axa
+//! A REST success is bare JSON, built with [`ok`]. An error is an
+//! RFC 9457 problem, built with [`ApiProblem`], the same shape axa
 //! answers its own errors with (`spec/restful` §1.3).
 
 pub mod rest;

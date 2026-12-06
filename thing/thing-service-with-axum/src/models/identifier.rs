@@ -1,4 +1,4 @@
-//! Typed identifiers for a [`Thing`](crate::models::thing::Thing).
+//! Typed identifiers for a `Thing`.
 //!
 //! A [`ThingIdentifier`](crate::models::identifier::ThingIdentifier) follows
 //! the schema.org [PropertyValue](https://schema.org/PropertyValue) shape: a
@@ -83,7 +83,7 @@ pub struct ThingIdentifier {
     /// Optional human-readable label — schema.org `name`.
     pub name: Option<String>,
     /// Optional authoritative URL for this identifier — schema.org `url`.
-    /// Cleared by [`mask_thing`](crate::privacy::mask_thing).
+    /// Cleared by `mask_thing`.
     pub url: Option<String>,
 }
 

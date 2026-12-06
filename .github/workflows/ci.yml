@@ -61,17 +61,21 @@ jobs:
         env:
           CI_CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
         run: |
-          echo "crates=$(scripts/ci-crates.sh --json)" >> "$GITHUB_OUTPUT"
+          # Assigned first: `echo "$(...)"` would succeed when discovery fails.
+          crates="$(scripts/ci-crates.sh --json)"
+          echo "crates=${crates}" >> "$GITHUB_OUTPUT"
           # Crates enrolled for database-backed suites (ci/db-suites.txt),
           # intersected with the same affected set.
-          echo "db-crates=$(scripts/ci-crates.sh --json --db)" >> "$GITHUB_OUTPUT"
+          db_crates="$(scripts/ci-crates.sh --json --db)"
+          echo "db-crates=${db_crates}" >> "$GITHUB_OUTPUT"
       - id: list-fe
         # Same change-aware convention as scripts/ci-crates.sh, over the
         # sixteen SvelteKit front-ends (tasks.md WEB-2).
         env:
           CI_CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
         run: |
-          echo "front-ends=$(scripts/ci-front-ends.sh --json)" >> "$GITHUB_OUTPUT"
+          front_ends="$(scripts/ci-front-ends.sh --json)"
+          echo "front-ends=${front_ends}" >> "$GITHUB_OUTPUT"
 
   # Formatting is cheap and needs no build, so it runs once over every
   # crate rather than paying matrix setup 55 times.
@@ -194,6 +198,8 @@ jobs:
           key: ${{ matrix.crate }}
       - name: clippy (pedantic, warnings are errors)
         run: scripts/ci-check.sh clippy '${{ matrix.crate }}'
+      - name: rustdoc (warnings are errors)
+        run: scripts/ci-check.sh rustdoc '${{ matrix.crate }}'
       - name: test
         run: scripts/ci-check.sh test '${{ matrix.crate }}'
       # Compile-only. Criterion numbers from a shared CI runner are not
@@ -314,6 +320,71 @@ jobs:
       - name: clean this crate's target/ (headroom for the cache-save step)
         if: always()
         run: rm -rf '${{ matrix.crate }}/target'
+
+  # A token the authentication service issues, checked by an enforcing peer
+  # (tasks.md AUD-M3). Not change-aware: it is the seam between two crates.
+  auth-smoke:
+    name: authentication smoke test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            authentication/authentication-service-with-axum
+            organization/organization-service-with-axum
+      - run: scripts/ci-check.sh auth-smoke
+
+  # case-folder's HTTP clients against live thing and event services
+  # (tasks.md AUD-G5); its stubs cannot show the contract has drifted.
+  upstream-contract:
+    name: case-folder upstream contract
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            thing/thing-service-with-axum
+            event/event-service-with-axum
+            case-folder/case-folder-service-with-rust
+      - run: scripts/ci-check.sh upstream-contract
 
   # IEC 62304 / FD&C §524B supply-chain evidence. The SOUP-annotation gate
   # and the requirement->test traceability check are ordinary tests, so

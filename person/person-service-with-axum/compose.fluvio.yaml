@@ -9,28 +9,26 @@
 # no-broker dev/CI path — see src/relay.rs). Bring this up only when you
 # want to exercise `FluvioSink` (the `fluvio` cargo feature) for real:
 #
-#   podman compose -f compose.fluvio.yaml up -d
+#   scripts/fluvio-test-broker.sh up person/person-service-with-axum     # from the repo root
 #   PERSON_FLUVIO_ENDPOINT=127.0.0.1:9203 \
-#     cargo test --features fluvio -- --ignored fluvio_relay
-#   podman compose -f compose.fluvio.yaml down -v
+#     cargo test --features fluvio -- --ignored fluvio_relay   # in the crate, migrated DB_URL
+#   scripts/fluvio-test-broker.sh down person/person-service-with-axum
 #
 # Podman, not Docker (agents/share/rust-axum-stack.md). Three services —
 # a Stream Controller (sc), a one-shot SPU-registration step (sc-setup),
 # and a Stream Processing Unit (spu) — mirroring Fluvio's own documented
 # Docker Compose layout (fluvio.io/docs/fluvio/installation/docker/),
 # translated to this repo's conventions (fully-qualified image refs,
-# `mxi-person-` container-name prefix). Unlike compose.test.yaml, this
-# file has **not** been exercised in this repo's CI — no Fluvio broker is
-# stood up by any automated run today, so the `#[ignore]`d test this
-# feeds is verified by compiling under `--features fluvio`, not by an
-# actual round-trip. See src/relay.rs's `fluvio_relay` test module docs.
+# `mxi-person-` container-name prefix).
+# Run by hand with the script below (last all nine relay tests and the
+# link-graph consumer test passed 2026-12-05). Not part of CI.
 #
 # Host ports are offset from case-service's (9103/9110/9111) by +100
 # (9203/9210/9211) so both crates' fluvio composes can run side by side
 # without a port clash.
 services:
   sc:
-    image: docker.io/infinyon/fluvio:stable
+    image: docker.io/infinyon/fluvio:0.18.1
     container_name: mxi-person-fluvio-sc
     hostname: sc
     ports:
@@ -44,25 +42,23 @@ services:
       - fluvio-metadata:/fluvio/metadata
 
   sc-setup:
+    image: localhost/mxi-fluvio-cli:0.18.1
     build:
-      context: .
-      dockerfile: Dockerfile.fluvio-cli
+      context: ../../ci/fluvio
     container_name: mxi-person-fluvio-sc-setup
     environment:
-      RUST_LOG: info
-    # One-shot: registers the spu service with the sc, then exits. Compose
-    # restarts this only if it fails; a clean exit 0 leaves it stopped.
-    entrypoint: >
-      /bin/sh -c "
-      fluvio profile add docker sc:9003 docker;
-      fluvio cluster spu register --id 5001 -p 0.0.0.0:9210 --private-server spu:9011;
-      exit 0;
-      "
+      RUST_LOG: warn
+      SPU_PUBLIC: "127.0.0.1:9210"
+      TOPICS: "mxi-person-events mxi-person-events-test"
+    volumes:
+      - ../../ci/fluvio/setup.sh:/setup.sh:ro,z
+    entrypoint: ["/bin/sh", "/setup.sh"]
     depends_on:
       - sc
+      - spu
 
   spu:
-    image: docker.io/infinyon/fluvio:stable
+    image: docker.io/infinyon/fluvio:0.18.1
     container_name: mxi-person-fluvio-spu
     hostname: spu
     volumes:

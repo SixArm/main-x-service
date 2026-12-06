@@ -3,7 +3,7 @@
 ### 2.1 In scope
 
 - **Bus consumption.** Subscribe to every entity topic
-  (`mxi.<entity>.events`,
+  (`mxi-<entity>-events`,
   [event-bus.md §7](../../../agents/share/event-bus.md#7-topics-partitioning-config))
   and process the `created`, `deleted`, `merged`, `linked`, and
   `unlinked` event kinds. Idempotent on the envelope `event_id`

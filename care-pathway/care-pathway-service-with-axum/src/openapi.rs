@@ -293,7 +293,7 @@ fn bulk_paths() -> Value {
                 "post": {
                     "tags": ["matching"],
                     "summary": "Batch-scan active pathways for duplicates into the review queue",
-                    "description": "Scores every unordered pair of up to 1,000 active pathways. A pair is queued `automerged` only when its score is at or above `auto_merge_threshold` AND its evidence strength is `proven`; `consistent` and `contradicted` pairs are queued `pending` at any score. Nothing is merged. A re-scan refreshes score and evidence but never a stored status.",
+                    "description": "Takes up to `limit` active pathways as probes and scores every pair of them; when more exist, also each against its blocked candidates, and `next_after` continues. A pair is queued `automerged` only when its score is at or above `auto_merge_threshold` AND its evidence strength is `proven`; `consistent` and `contradicted` pairs are queued `pending` at any score. Nothing is merged. A re-scan refreshes score and evidence but never a stored status.",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchDeduplicationRequest" } } } },
                     "responses": { "200": { "description": "Scan report", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchDeduplicationResponse" } } } } }
                 }
@@ -326,6 +326,7 @@ fn bulk_paths() -> Value {
 }
 
 /// The `components` object of the `OpenAPI` document.
+#[allow(clippy::too_many_lines)] // one literal schema document
 fn components() -> Value {
     json!({
             "securitySchemes": {
@@ -394,9 +395,14 @@ fn components() -> Value {
                     "threshold": { "type": "number", "format": "double", "nullable": true,
                         "description": "Score cutoff overriding the matcher's is_match" },
                     "auto_merge_threshold": { "type": "number", "format": "double", "default": 0.95,
-                        "description": "Score at or above which a proven pair is marked automerged" } } },
+                        "description": "Score at or above which a proven pair is marked automerged" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "nullable": true, "description": "Most records scanned as probes (default 1000)." },
+                    "after": { "type": "string", "format": "uuid", "nullable": true, "description": "The previous response's `next_after`." } } },
                 "BatchDeduplicationResponse": { "type": "object", "properties": {
                     "pathways_scanned": { "type": "integer" },
+                    "all_records_scanned": { "type": "boolean", "description": "Every active record was loaded as a scan probe." },
+                    "all_pairs_compared": { "type": "boolean", "description": "Every pair of active records was scored." },
+                    "next_after": { "type": "string", "format": "uuid", "description": "Pass as `after` to continue; absent when no record is left." },
                     "duplicates_found": { "type": "integer" },
                     "auto_merged": { "type": "integer" },
                     "queued_for_review": { "type": "integer" },

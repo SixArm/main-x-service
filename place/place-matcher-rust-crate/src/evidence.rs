@@ -562,7 +562,7 @@ pub(crate) fn assess(
     let weight_bits: f64 = components.iter().map(|c| c.bits).sum();
     let strength = if !ids.contradictions.is_empty() {
         MatchStrength::Contradicted
-    } else if weight_bits >= proof_bits {
+    } else if proof_bits.is_finite() && proof_bits > 0.0 && weight_bits >= proof_bits {
         MatchStrength::Proven
     } else if is_match {
         MatchStrength::Consistent

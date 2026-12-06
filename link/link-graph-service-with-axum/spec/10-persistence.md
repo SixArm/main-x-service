@@ -76,7 +76,7 @@ caching (§6 FR-11).
 
 ```sql
 CREATE TABLE consumer_offsets (
-    topic      TEXT PRIMARY KEY,         -- mxi.<entity>.events
+    topic      TEXT PRIMARY KEY,         -- mxi-<entity>-events
     offset_val BIGINT NOT NULL,          -- last committed bus offset
     last_occurred_at TIMESTAMPTZ NOT NULL -- freshness watermark source (§6 FR-16/17)
 );
@@ -96,7 +96,7 @@ holds per-topic position and the freshness watermark backing `as_of`.
 table.** The real consumer (`src/consumer.rs`) resumes each topic via
 Fluvio's own **named-consumer offset management**
 (`offset_consumer("link-graph-<topic>")` +
-`OffsetManagementStrategy::Auto`), which the SC persists and resumes
+`OffsetManagementStrategy::Manual`), which the SC persists and resumes
 server-side across restarts — the idiomatic mechanism for exactly what
 this row's "per-topic offset resume" originally asked for, rather than
 this crate reconstructing it against `offset_val`.
@@ -112,6 +112,24 @@ existing test call sites for no behavioural gain, since resume does not
 depend on it. Idempotency (`processed_events`) is a second, independent
 layer required regardless of which mechanism resumes a topic, since
 delivery is at-least-once either way.
+
+**A record that can never apply is kept, not dropped** (repo AUD-G4).
+`consumer::process_record` decides each record's fate before its offset is
+committed:
+
+| Record | Offset | Kept |
+|---|---|---|
+| applied, or already processed | committed | — |
+| unreadable envelope or payload | committed | `dead_letters` |
+| refused by the database for its value (SQLSTATE class 22, e.g. a NUL in a text field) | committed | `dead_letters` |
+| any other apply failure | **not** committed; redelivered | — |
+| `dead_letters` insert fails | **not** committed; redelivered | — |
+
+`dead_letters` holds the topic, partition, offset, reason, error and the
+record's bytes unchanged, once per record. It has no read API and no
+automatic purge or replay: an operator inspects it and deletes what is
+dealt with. A kept payload can hold personal data, so erasure and access
+requests must include this table.
 
 ### 10.4 Governance / audit (for `case ↔ person`)
 
@@ -190,3 +208,11 @@ visibility on top of this durable history. Distinct from `audit_log`
 (§10.4): `audit_log` records governed-edge **access** (who read/wrote
 a `subject_of`/`about` edge); `suggestion_runs` records **job
 run** counts, unrelated to `case ↔ person` governance.
+
+### 10.8 `merge_redirects` — records merged away (AUD-M25)
+
+`from_ref` (primary key) and `to_ref`, the newest survivor: a later merge
+of the survivor moves earlier rows along. A `merged` event writes it, and
+every edge written afterwards has both endpoints resolved through it. A
+merge writer holds an exclusive advisory lock and edge writers a shared one,
+so neither misses the other. It holds record references only.

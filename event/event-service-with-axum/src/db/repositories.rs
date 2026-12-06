@@ -5,6 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::Result;
@@ -33,6 +34,25 @@ pub trait EventRepository: Send + Sync {
     /// Returns an error if the transaction, any row insert, or the
     /// reload of child rows fails.
     async fn create(&self, event: &Event) -> Result<Event>;
+    /// Ids of events not deleted holding any of `values` (trimmed) as an
+    /// identifier value; `limit` at most.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    async fn ids_sharing_identifier(&self, values: &[String], limit: i64) -> Result<Vec<Uuid>>;
+    /// Ids of events not deleted named `name`, ignoring case, those
+    /// starting nearest `start` first; `limit` at most.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    async fn ids_with_name(
+        &self,
+        name: &str,
+        start: chrono::DateTime<chrono::Utc>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>>;
     /// Fetch one non-deleted event by id, if it exists.
     ///
     /// # Errors
@@ -73,6 +93,26 @@ pub trait EventRepository: Send + Sync {
     ///
     /// Returns an error if the id query or any per-id reload fails.
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Event>>;
+
+    /// Up to `limit` active events in id order, from after the id
+    /// `after`: the batch scan's walk. A position by id, unlike an offset,
+    /// holds when rows are deleted or merged (AUD-M22).
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Event>>;
+
+    /// Whether the row `id` exists, soft-deleted or not.
+    async fn row_exists(&self, id: &Uuid) -> Result<bool>;
+    /// The ids of active events, latest `start_date` first (then id), with
+    /// `keyword` only those carrying exactly that keyword.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    async fn list_newest_ids(
+        &self,
+        keyword: Option<&str>,
+        limit: u64,
+        offset: u64,
+    ) -> Result<Vec<Uuid>>;
     /// List up to `limit` active events' names, in id order, starting
     /// after `after` (keyset paging). The value-frequency scan reads this
     /// rather than whole records (`matching::frequencies`).
@@ -180,6 +220,20 @@ impl PgEventRepository {
     /// Publish a streaming event if a publisher is attached, logging
     /// (but swallowing) any publish error.
     fn publish_event(&self, event: crate::streaming::EventEvent) {
+        // Every committed write comes here once, whichever API made it. A
+        // merge announces its duplicate as `Deleted` too.
+        match &event {
+            crate::streaming::EventEvent::Created { .. } => {
+                crate::metrics::METRICS.event_created_total.inc();
+            }
+            crate::streaming::EventEvent::Updated { .. } => {
+                crate::metrics::METRICS.event_updated_total.inc();
+            }
+            crate::streaming::EventEvent::Deleted { .. } => {
+                crate::metrics::METRICS.event_deleted_total.inc();
+            }
+            _ => {}
+        }
         if let Some(ref publisher) = self.event_publisher
             && let Err(e) = publisher.publish(event)
         {
@@ -1183,13 +1237,15 @@ async fn apply_soft_delete_row(conn: &mut PgConnection, id: &Uuid) -> Result<()>
         id,
         Utc::now(),
     )
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
     // As under the ORM, an update that touches no row is an error.
     if done.rows_affected() == 0 {
         return Err(not_updated());
     }
-    Ok(())
+    // Digests over the deleted record, so verification can still check it
+    // (AUD-C12): the `updated_at` trigger has just changed the row.
+    PgEventRepository::stamp_digests(conn, id).await
 }
 
 /// The error an update or soft delete that matched no row returns,
@@ -1202,6 +1258,18 @@ fn not_updated() -> crate::Error {
 /// in `u64`.
 fn to_i64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// The event `id` as stored, soft-deleted or not, for integrity
+/// verification. `get_by_id` hides a soft-deleted row, so reading through
+/// it left deleted records unchecked (AUD-C12).
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if a query fails.
+pub async fn read_for_verification(db: &PgPool, id: Uuid) -> Result<Option<Event>> {
+    let mut conn = db.acquire().await?;
+    PgEventRepository::read_event_row(&mut conn, &id, true).await
 }
 
 /// The `events` rows `GET /api/records/verify` reassembles and
@@ -1251,8 +1319,18 @@ impl PgEventRepository {
     /// both read through this, so the record a digest covers is exactly
     /// the record `GET /api/records/verify` reassembles.
     async fn read_event(conn: &mut PgConnection, id: &Uuid) -> Result<Option<Event>> {
-        // Soft-delete aware: a non-null `deleted_at` hides the row, so a
-        // tombstoned event reads back as `None`.
+        Self::read_event_row(conn, id, false).await
+    }
+
+    /// The assembled event `id`; a soft-deleted one only when
+    /// `include_deleted`.
+    async fn read_event_row(
+        conn: &mut PgConnection,
+        id: &Uuid,
+        include_deleted: bool,
+    ) -> Result<Option<Event>> {
+        // Soft-delete aware: unless asked, a non-null `deleted_at` hides
+        // the row, so a tombstoned event reads back as `None`.
         let event_row = sqlx::query_as!(
             EventRow,
             "SELECT id, active, name, content_hash, content_hash_sha3, content_mac,
@@ -1264,8 +1342,9 @@ impl PgEventRepository {
                     remaining_attendee_capacity, super_event_id, created_at, updated_at,
                     created_by, updated_by, deleted_at, deleted_by
              FROM events
-             WHERE id = $1 AND deleted_at IS NULL",
+             WHERE id = $1 AND (deleted_at IS NULL OR $2)",
             id,
+            include_deleted,
         )
         .fetch_optional(&mut *conn)
         .await?;
@@ -1289,7 +1368,8 @@ impl PgEventRepository {
     /// # Errors
     /// When the record cannot be read back or the stamp fails.
     async fn stamp_digests(conn: &mut PgConnection, id: &Uuid) -> Result<()> {
-        let mut stored = Self::read_event(conn, id).await?.ok_or_else(|| {
+        let stored = Self::read_event_row(conn, id, true).await?;
+        let mut stored = stored.ok_or_else(|| {
             crate::Error::Validation("event not found while stamping digests".into())
         })?;
         // The stamp is itself an UPDATE, so the `update_events_updated_at`
@@ -1466,6 +1546,38 @@ impl EventRepository for PgEventRepository {
         Self::read_event(&mut conn, id).await
     }
 
+    async fn ids_sharing_identifier(&self, values: &[String], limit: i64) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT DISTINCT e.id AS "id!"
+             FROM event_identifiers i JOIN events e ON e.id = i.event_id
+             WHERE e.deleted_at IS NULL AND BTRIM(i.value) = ANY($1)
+             LIMIT $2"#,
+            values,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
+    async fn ids_with_name(
+        &self,
+        name: &str,
+        start: chrono::DateTime<chrono::Utc>,
+        limit: i64,
+    ) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT id FROM events
+             WHERE deleted_at IS NULL AND LOWER(name) = LOWER($1)
+             ORDER BY ABS(EXTRACT(EPOCH FROM (start_date - $2))), id
+             LIMIT $3",
+            name,
+            start,
+            limit,
+        )
+        .fetch_all(&self.db)
+        .await?)
+    }
+
     async fn update(&self, event: &Event) -> Result<Event> {
         // Snapshot the pre-update state first so the audit log can carry
         // an accurate `old_values` even though children are replaced. An
@@ -1613,26 +1725,19 @@ impl EventRepository for PgEventRepository {
             return Err(crate::Error::EventNotFound(id.to_string()));
         };
         let old = Some(existing);
-        // Soft delete: stamp `deleted_at`/`deleted_by` only, a partial
-        // UPDATE that leaves the rest of the row untouched and the child
-        // rows in place.
-        // Unlike create/update, the soft-delete is a single row update
-        // with no existing transaction. Under the outbox transport we
-        // open one here so the tombstone write and the `deleted` outbox
-        // row commit atomically; the memory transport keeps the plain,
-        // tx-free update.
-        if self.transport.is_outbox() {
-            let mut txn = self.db.begin().await?;
-            apply_soft_delete_row(&mut txn, id).await?;
-            if let Some(old) = old.as_ref() {
-                self.enqueue_outbox(&mut txn, old, EventKind::Deleted)
-                    .await?;
-            }
-            txn.commit().await?;
-        } else {
-            let mut conn = self.db.acquire().await?;
-            apply_soft_delete_row(&mut conn, id).await?;
+        // Soft delete: stamp `deleted_at`/`deleted_by`, leaving the rest of
+        // the record and the child rows in place.
+        // The tombstone, its digests (AUD-C12) and, under the outbox
+        // transport, the `deleted` outbox row commit atomically.
+        let mut txn = self.db.begin().await?;
+        apply_soft_delete_row(&mut txn, id).await?;
+        if self.transport.is_outbox()
+            && let Some(old) = old.as_ref()
+        {
+            self.enqueue_outbox(&mut txn, old, EventKind::Deleted)
+                .await?;
         }
+        txn.commit().await?;
         self.publish_event(crate::streaming::EventEvent::Deleted {
             event_id: *id,
             timestamp: chrono::Utc::now(),
@@ -1652,6 +1757,36 @@ impl EventRepository for PgEventRepository {
         Ok(())
     }
 
+    async fn list_active_after(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Event>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT id FROM events
+             WHERE deleted_at IS NULL AND active = true
+               AND ($1::uuid IS NULL OR id > $1)
+             ORDER BY id ASC
+             LIMIT $2",
+            after,
+            to_i64(limit),
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let mut events = Vec::new();
+        for id in ids {
+            if let Some(event) = self.get_by_id(&id).await? {
+                events.push(event);
+            }
+        }
+        Ok(events)
+    }
+
+    async fn row_exists(&self, id: &Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM events WHERE id = $1) AS "exists!""#,
+            id,
+        )
+        .fetch_one(&self.db)
+        .await?)
+    }
+
     async fn list_active(&self, limit: u64, offset: u64) -> Result<Vec<Event>> {
         let ids = sqlx::query_scalar!(
             "SELECT id FROM events
@@ -1669,6 +1804,45 @@ impl EventRepository for PgEventRepository {
             }
         }
         Ok(events)
+    }
+
+    async fn list_newest_ids(
+        &self,
+        keyword: Option<&str>,
+        limit: u64,
+        offset: u64,
+    ) -> Result<Vec<Uuid>> {
+        // Two statements, so the keyword one can start from its index.
+        let ids = match keyword {
+            Some(keyword) => {
+                sqlx::query_scalar!(
+                    "SELECT id FROM events
+                     WHERE deleted_at IS NULL AND active = true
+                       AND id IN (SELECT event_id FROM event_text_values
+                                  WHERE field = 'keyword' AND value = $1)
+                     ORDER BY start_date DESC, id DESC
+                     LIMIT $2 OFFSET $3",
+                    keyword,
+                    to_i64(limit),
+                    to_i64(offset),
+                )
+                .fetch_all(&self.db)
+                .await?
+            }
+            None => {
+                sqlx::query_scalar!(
+                    "SELECT id FROM events
+                     WHERE deleted_at IS NULL AND active = true
+                     ORDER BY start_date DESC, id DESC
+                     LIMIT $1 OFFSET $2",
+                    to_i64(limit),
+                    to_i64(offset),
+                )
+                .fetch_all(&self.db)
+                .await?
+            }
+        };
+        Ok(ids)
     }
 
     async fn list_active_names(&self, limit: u64, after: Option<Uuid>) -> Result<Vec<NameRecord>> {
@@ -1701,6 +1875,159 @@ impl EventRepository for PgEventRepository {
             })
             .collect())
     }
+}
+
+/// Ids of the events that belong in the search index (every one not
+/// deleted), in id order, `limit` of them after `after`.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn ids_to_index(
+    db: &sqlx::PgPool,
+    after: Option<uuid::Uuid>,
+    limit: i64,
+) -> crate::Result<Vec<uuid::Uuid>> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM events
+         WHERE deleted_at IS NULL AND ($1::uuid IS NULL OR id > $1)
+         ORDER BY id LIMIT $2",
+        after,
+        limit,
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Minimal projection of a `events` row used by [`search_changes_after`]
+/// to decide whether a replica should upsert or delete the document in
+/// its local Tantivy index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchChangeRow {
+    /// Event identifier.
+    pub id: Uuid,
+    /// Id of the transaction that last wrote the row.
+    pub change_xid: i64,
+    /// Soft-delete / Art. 17 erasure timestamp, if any.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// The transaction ids bounding one catch-up pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSnapshot {
+    /// Every transaction below this id has finished, so no row stamped with
+    /// one can appear later.
+    pub xmin: i64,
+    /// No row visible now is stamped with this id or above.
+    pub xmax: i64,
+}
+
+/// Read the current [`SearchSnapshot`]. Take it before reading changes.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_snapshot(db: &PgPool) -> Result<SearchSnapshot> {
+    let row = sqlx::query_as!(
+        SearchSnapshot,
+        r#"SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS "xmin!",
+                  pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS "xmax!""#,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
+}
+
+/// Re-stamp changes carrying a transaction id this database has not reached:
+/// a logical restore keeps the source cluster's ids, which would otherwise
+/// sort beyond every pass. A row a statement can see has an id below that
+/// statement's horizon unless it came from elsewhere. Returns how many.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the update fails.
+pub async fn restamp_foreign_search_changes(db: &PgPool) -> Result<u64> {
+    let done = sqlx::query!(
+        "UPDATE event_search_changes
+         SET change_xid = pg_current_xact_id()::text::bigint
+         WHERE change_xid >= pg_snapshot_xmax(pg_current_snapshot())::text::bigint"
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Return up to `limit` `events` rows after the `(change_xid, id)` pair `after` and below
+/// transaction id `before_xid`, in `(change_xid, id)` order.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_changes_after(
+    db: &PgPool,
+    after: (i64, Uuid),
+    before_xid: i64,
+    limit: u64,
+) -> Result<Vec<SearchChangeRow>> {
+    let rows = sqlx::query_as!(
+        SearchChangeRow,
+        "SELECT p.id, c.change_xid, p.deleted_at
+         FROM event_search_changes c
+         JOIN events p ON p.id = c.event_id
+         WHERE (c.change_xid, c.event_id) > ($1, $2) AND c.change_xid < $3
+         ORDER BY c.change_xid, c.event_id
+         LIMIT $4",
+        after.0,
+        after.1,
+        before_xid,
+        to_i64(limit),
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+/// Database search freshness relative to a replica's cursor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchLagSnapshot {
+    /// Rows after the cursor that the replica has not applied.
+    pub pending_records: i64,
+    /// Age of the oldest of them, in seconds.
+    pub oldest_pending_seconds: Option<f64>,
+}
+
+/// Count the rows after the `(change_xid, id)` pair `after`, leaving out those
+/// `applied` (id to `change_xid`) at their current version.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] if the query fails.
+pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
+    db: &PgPool,
+    after: (i64, Uuid),
+    applied: &HashMap<Uuid, i64, S>,
+) -> Result<SearchLagSnapshot> {
+    let (ids, versions): (Vec<Uuid>, Vec<i64>) = applied.iter().map(|(k, v)| (*k, *v)).unzip();
+    let row = sqlx::query_as!(
+        SearchLagSnapshot,
+        r#"SELECT COUNT(*) AS "pending_records!",
+                  EXTRACT(EPOCH FROM now() - MIN(p.updated_at))::float8
+                      AS oldest_pending_seconds
+           FROM event_search_changes c
+           JOIN events p ON p.id = c.event_id
+           WHERE (c.change_xid, c.event_id) > ($1, $2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM unnest($3::uuid[], $4::bigint[]) AS a(id, xid)
+                 WHERE a.id = c.event_id AND a.xid = c.change_xid
+             )"#,
+        after.0,
+        after.1,
+        &ids,
+        &versions,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(row)
 }
 
 /// DB-gated (`#[ignore]`) atomicity tests for the outbox write path.

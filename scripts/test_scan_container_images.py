@@ -29,11 +29,13 @@ SPEC.loader.exec_module(scanner)
 EXPECTED_SERVICE_CRATES = [
     "authentication/authentication-service-with-axum",
     "care-pathway/care-pathway-service-with-axum",
+    "case-folder/case-folder-service-with-rust",
     "case/case-service-with-axum",
     "course/course-service-with-axum",
     "event/event-service-with-axum",
     "link/link-graph-service-with-axum",
     "organization/organization-service-with-axum",
+    "patient-flow/patient-flow-service-with-rust",
     "person/person-service-with-axum",
     "place/place-service-with-axum",
     "thing/thing-service-with-axum",
@@ -42,7 +44,7 @@ EXPECTED_SERVICE_CRATES = [
 
 
 class ContainerScanTests(unittest.TestCase):
-    def test_ci_crates_docker_discovers_all_eleven_services(self) -> None:
+    def test_ci_crates_docker_discovers_every_service(self) -> None:
         env = dict(os.environ)
         env["CI_CHANGED_SINCE"] = ""
         res = subprocess.run(

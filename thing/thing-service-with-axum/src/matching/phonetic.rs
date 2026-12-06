@@ -4,7 +4,7 @@
 //! digits) that is stable across many spelling variants and typos, so that
 //! "Springfield" and "Springfeild" share a code. The matcher uses this as a
 //! small *bonus*, not a standalone component: when two names share a Soundex
-//! code and the base score is below 0.95, [`compute_match`](crate::matching::scoring::compute_match)
+//! code and the base score is below 0.95, [`compute_match`]
 //! adds +0.05.
 //!
 //! This is a simplified Soundex: it treats vowels and `H`/`W`/`Y` as

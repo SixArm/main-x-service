@@ -62,6 +62,13 @@ partial data instead: aggregate stats (zeros for the unavailable slice)
 and patient lookup (snapshot fallback). _Rationale:_ a dashboard partial
 render and an audit-survives-outage lookup beat a hard failure.
 
+A move is two upstream writes (event, then cabinet) with no transaction
+across them, and nothing reconciles them later. If either fails the move
+MUST answer `503`, never success. When the event was already recorded the
+response says so and asks the caller to repeat the request, which records
+another event and updates the cabinet. A volume move stops at the first
+failed write and says how many folders moved.
+
 ## D-9 — Magic-link auth with stateless signed tokens (FR-10..12, NFR-8, NFR-9)
 
 Authentication is passwordless: a short-lived signed **magic** JWT is

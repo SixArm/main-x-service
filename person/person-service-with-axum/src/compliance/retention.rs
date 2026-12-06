@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::compliance::disclosure::AccessContext;
 use crate::compliance::erasure;
 use crate::db::{audit as audit_repo, erasure as erasure_repo};
-use crate::search::SearchEngine;
+use crate::search::{SearchEngine, delete_off_runtime};
 
 /// Purge inactive (non-soft-deleted) persons whose `updated_at` is older than N days.
 pub const INACTIVE_DAYS_ENV: &str = "PERSON_RETENTION_INACTIVE_DAYS";
@@ -313,7 +313,7 @@ async fn still_qualifies(
 /// Returns [`crate::Error::Database`] if querying, erasing, or redacting fails.
 pub async fn sweep(
     db: &PgPool,
-    search: Option<&SearchEngine>,
+    search: Option<&Arc<SearchEngine>>,
     policy: &RetentionPolicy,
     dry_run: bool,
 ) -> crate::Result<RetentionSweepReport> {
@@ -358,7 +358,7 @@ pub async fn sweep(
         tx.commit().await?;
         report.records_purged += 1;
         if let Some(search) = search
-            && let Err(error) = search.delete_person(&id.to_string())
+            && let Err(error) = delete_off_runtime(search, &id.to_string()).await
         {
             report.search_removals_failed += 1;
             tracing::error!(%id, %error, "erased record is still in the search index");

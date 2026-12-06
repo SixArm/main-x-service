@@ -38,7 +38,7 @@
 //! case-insensitive), the [`enforce`] decision — wired as an Axum
 //! middleware layer in `src/app.rs` — requires a valid bearer token on
 //! every route except the public health/ping, OpenAPI/Swagger, and
-//! Prometheus metrics paths (see [`is_public_path`]). It is **off by
+//! Prometheus metrics paths (see `is_public_path`). It is **off by
 //! default**: unset/blank/junk
 //! ⇒ today's behaviour, where the extractor is opt-in per handler and
 //! `GET /api/care-pathways/whoami` proves end-to-end verification.
@@ -211,7 +211,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// A failed fetch **keeps the current key set** — a transient
 /// auth-service outage must not lock every caller out. Interval from
 /// `CARE_PATHWAY_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); `0` disables the loop. A no-op when
+/// `KEY_REFRESH_DEFAULT_SECS`); `0` disables the loop. A no-op when
 /// the URL is unset, since an env-supplied key set has nothing to
 /// re-fetch.
 pub fn spawn_key_refresh() {

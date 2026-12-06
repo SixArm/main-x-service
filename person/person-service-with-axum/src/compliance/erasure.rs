@@ -13,7 +13,7 @@
 //!    dangling.
 //! 2. Every audit row about the person has its value snapshots destroyed
 //!    and `redacted_at` stamped, while its `hash` and `prev_hash` are left
-//!    intact — so [`super::audit_chain::verify`] still checks linkage
+//!    intact — so `super::audit_chain::verify` still checks linkage
 //!    across it and the chain as a whole keeps verifying.
 //! 3. A final `erased` audit row is appended, chained normally, recording
 //!    who erased what and when.
@@ -174,6 +174,9 @@ pub async fn erase_with_basis(
     if found {
         crate::db::erasure::scrub_person(db, id, TOMBSTONE_GENDER, actor).await?;
         crate::db::erasure::insert_tombstone_name(db, id, TOMBSTONE_NAME).await?;
+        // AUD-C14: over the finished tombstone, which holds no erased
+        // content, so the record still verifies and an edit to it shows.
+        crate::db::repositories::stamp_digests(&mut *db, id).await?;
     }
 
     let links_withdrawn = crate::db::erasure::withdraw_links(db, id).await?;

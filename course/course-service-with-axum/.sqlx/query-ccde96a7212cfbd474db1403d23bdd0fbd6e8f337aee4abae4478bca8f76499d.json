@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM courses\n             WHERE deleted_at IS NULL AND LOWER(name) = LOWER($1)\n               AND ($2::uuid IS NULL OR provider_id = $2)\n             ORDER BY id\n             LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "courses",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ccde96a7212cfbd474db1403d23bdd0fbd6e8f337aee4abae4478bca8f76499d"
+}

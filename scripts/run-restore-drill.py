@@ -15,6 +15,17 @@ Supports two modes:
   --source-db-url /        Operator-supplied source (or `--dump-file`) and isolated
   --restore-db-url         restore database URLs.
 
+Integrity controls are PASS only if every restored row was checked: the verify
+endpoints are read page by page to the last one, and cannot check unhashed
+rows.
+
+A control is PASS, FAIL or UNVERIFIED. Nothing the restored service or database
+says about itself is evidence of what it should hold, so a drill from an
+archive needs --checkpoint-file (taken before the outage), --manifest (written
+with the backup: `dump_sha256` and `row_counts`), --mac-key-file and
+--verify-family; without one, the controls that depend on it are UNVERIFIED.
+Exit status: 0 PASS, 1 FAIL, 2 refused arguments, 3 UNVERIFIED.
+
 Never logs or writes secrets (`PERSON_INTEGRITY_MAC_KEY`, DB credentials) to
 stdout or output reports.
 """
@@ -23,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -36,9 +48,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PATIENT_FLOW_PRODUCTION_GATES: list[dict[str, str]] = [
     {
@@ -66,6 +79,165 @@ PATIENT_FLOW_PRODUCTION_GATES: list[dict[str, str]] = [
         "source": "patient-flow/spec/tasks.md",
     },
 ]
+
+
+MANIFEST_TABLES = ("persons", "audit_log", "event_outbox")
+
+CHECK_LABELS = {
+    "archive_digest": "Archive matches its manifest",
+    "row_parity": "Database restore row parity (`persons`, `audit_log`, `event_outbox`)",
+    "audit_chain": "Audit chain verify (`GET /api/audit/verify`)",
+    "records": "Record integrity verify (`GET /api/records/verify`)",
+    "checkpoint": "Pre-outage checkpoint verify (`POST /api/audit/checkpoint/verify`)",
+    "search_rebuild": "Cold search rebuild (`SEARCH-1`)",
+    "outbox": "Event outbox reconciliation",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class Evidence:
+    """What is known about the backup without asking the restored copy."""
+
+    expected_counts: dict[str, int] | None
+    archive_matches: bool | None
+    checkpoint: dict[str, Any] | None
+
+
+def file_sha256(path: Path) -> str:
+    """Hex SHA-256 of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _json_object(flag: str, path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise ValueError(f"{flag}: cannot read {path}: {err}") from err
+    if not isinstance(value, dict):
+        raise ValueError(f"{flag}: {path} is not a JSON object")
+    return value
+
+
+def load_evidence(args: argparse.Namespace) -> Evidence:
+    """Read --manifest and --checkpoint-file, raising ValueError if malformed."""
+    expected = matches = checkpoint = None
+    if args.manifest:
+        manifest = _json_object("--manifest", args.manifest)
+        counts = manifest.get("row_counts")
+        digest = manifest.get("dump_sha256")
+        if not isinstance(digest, str) or not isinstance(counts, dict) or not all(
+            type(counts.get(table)) is int for table in MANIFEST_TABLES
+        ):
+            raise ValueError(f"--manifest: needs dump_sha256 and row_counts for {', '.join(MANIFEST_TABLES)}")
+        expected = {table: counts[table] for table in MANIFEST_TABLES}
+        matches = digest.lower() == file_sha256(args.dump_file)
+    if args.checkpoint_file:
+        checkpoint = _json_object("--checkpoint-file", args.checkpoint_file)
+        if not {"anchor_id", "head", "mac"} <= checkpoint.keys():
+            raise ValueError("--checkpoint-file: needs anchor_id, head and mac")
+    return Evidence(expected, matches, checkpoint)
+
+
+# The largest pages the verify endpoints serve; they clamp anything above.
+AUDIT_VERIFY_LIMIT = 10_000
+RECORDS_VERIFY_LIMIT = 500
+
+
+def walk_verify(fetch: Callable[[str], dict[str, Any]], first: str) -> dict[str, Any]:
+    """Read a verify report page by page, following `next_after`, as one report.
+
+    Counts are added and findings joined. `complete` is true only if a page
+    said it was the last (`next_after` present and null): a service that
+    does not page, or a cursor that does not advance, has covered one page.
+    """
+    merged: dict[str, Any] = {"verified": True, "complete": False}
+    seen: set[str] = set()
+    after = first
+    while after not in seen:
+        seen.add(after)
+        page = fetch(after)
+        merged["verified"] = merged["verified"] and bool(page.get("verified"))
+        for key in ("rows", "records", "intact", "unchained", "unhashed"):
+            if key in page:
+                total = merged.get(key, 0)
+                known = type(total) is int and type(page[key]) is int
+                merged[key] = total + page[key] if known else None
+        for key in ("breaks", "mismatched"):
+            if key in page:
+                merged[key] = merged.get(key, []) + list(page[key])
+        if "next_after" not in page:
+            break
+        if page["next_after"] is None:
+            merged["complete"] = True
+            break
+        after = str(page["next_after"])
+    return merged
+
+
+def covers_all(report: dict[str, Any], read: str, unchecked: str, total: int | None) -> bool:
+    """Whether a walked verify report checked every one of `total` restored rows.
+
+    A walk that did not reach the last page may have left rows unread, and a
+    row counted as `unchecked` had nothing to be compared with. A report that
+    does not say is not taken to cover anything.
+    """
+    values = [report.get(read), report.get(unchecked), total]
+    if report.get("complete") is not True or not all(type(value) is int for value in values):
+        return False
+    rows, skipped, expected = values
+    return skipped == 0 and rows >= expected
+
+
+def evaluate_checks(
+    *,
+    expected_counts: dict[str, int] | None,
+    restored_counts: dict[str, int],
+    archive_matches: bool | None,
+    mac_key_supplied: bool,
+    audit: dict[str, Any],
+    records: dict[str, Any],
+    checkpoint: dict[str, Any] | None,
+    search_pending: float | None,
+    search_hit: bool | None,
+) -> dict[str, str]:
+    """Verdict per control. None means there is nothing to compare against."""
+
+    def judge(ok: bool, evidence: bool) -> str:
+        if not ok:
+            return "FAIL"
+        return "PASS" if evidence else "UNVERIFIED"
+
+    known = expected_counts is not None
+    checks = {} if archive_matches is None else {"archive_digest": judge(archive_matches, True)}
+    checks["row_parity"] = judge(not known or expected_counts == restored_counts, known)
+    # Without the deployment's own key a MAC result says nothing either way.
+    audit_ok = bool(audit.get("verified")) and not audit.get("breaks")
+    records_ok = bool(records.get("verified")) and not records.get("mismatched")
+    audit_all = covers_all(audit, "rows", "unchained", restored_counts.get("audit_log"))
+    records_all = covers_all(records, "records", "unhashed", restored_counts.get("persons"))
+    checks["audit_chain"] = judge(audit_ok, mac_key_supplied and audit_all)
+    checks["records"] = judge(records_ok, mac_key_supplied and records_all)
+    if checkpoint is None or not mac_key_supplied:
+        checks["checkpoint"] = "UNVERIFIED"
+    else:
+        checks["checkpoint"] = judge(bool(checkpoint.get("honoured")), True)
+    checks["search_rebuild"] = judge(search_pending == 0.0 and search_hit is not False, search_hit is not None)
+    checks["outbox"] = judge(
+        not known or restored_counts.get("event_outbox", -1) >= expected_counts["event_outbox"], known
+    )
+    return checks
+
+
+def overall_verdict(checks: dict[str, str]) -> str:
+    """FAIL beats UNVERIFIED beats PASS."""
+    for status in ("FAIL", "UNVERIFIED"):
+        if status in checks.values():
+            return status
+    return "PASS"
 
 
 def find_pg_bin(name: str) -> str:
@@ -283,14 +455,43 @@ class DrillReport:
     search_rebuild: dict[str, Any]
     outbox_reconciliation: dict[str, Any]
     patient_flow_production_gates: list[dict[str, str]]
+    checks: dict[str, str]
+    verdict: str
     passed: bool
+
+
+def _check_rows(report: DrillReport) -> list[str]:
+    """One table row per control, its result taken from `report.checks`."""
+    audit = report.integrity_checks["audit_chain"]
+    records = report.integrity_checks["records"]
+    search = report.search_rebuild
+    outbox = report.outbox_reconciliation
+    expected = report.row_counts_source or "not supplied"
+    evidence = {
+        "archive_digest": "SHA-256 compared with `--manifest`",
+        "row_parity": f"expected=`{expected}`, restored=`{report.row_counts_restored}`",
+        "audit_chain": (
+            f"rows=`{audit['rows']}` of `{report.row_counts_restored.get('audit_log')}`, "
+            f"unchained=`{audit.get('unchained')}`, intact=`{audit['intact']}`, breaks=`{len(audit['breaks'])}`"
+        ),
+        "records": (
+            f"records=`{records['records']}` of `{report.row_counts_restored.get('persons')}`, "
+            f"unhashed=`{records.get('unhashed')}`, intact=`{records['intact']}`, mismatched=`{records['mismatched']}`"
+        ),
+        "checkpoint": f"verdict=`{report.integrity_checks['checkpoint']['verdict']}`",
+        "search_rebuild": f"pending=`{search['final_pending_records']}`, lag=`{search['final_lag_seconds']}` s",
+        "outbox": f"total=`{outbox['total_rows']}`, unpublished=`{outbox['unpublished_rows']}`",
+    }
+    return [
+        f"| {CHECK_LABELS[name]} | `{status}` | {evidence[name]} |"
+        for name, status in report.checks.items()
+    ]
 
 
 def render_markdown_report(report: DrillReport) -> str:
     """Render a Markdown drill evidence record for audit / runbook logs."""
-    verdict = "PASS" if report.passed else "FAIL"
     lines = [
-        f"## Timed Restore Drill Record — `{report.drill_id}` ({verdict})",
+        f"## Timed Restore Drill Record — `{report.drill_id}` ({report.verdict})",
         "",
         f"- **Executed at (UTC):** `{report.executed_at_utc}`",
         f"- **Environment:** `{report.environment}` (`{report.mode}`)",
@@ -314,12 +515,7 @@ def render_markdown_report(report: DrillReport) -> str:
             "",
             "| Control | Result | Evidence |",
             "|---|---|---|",
-            f"| Database restore row parity (`persons`, `audit_log`, `event_outbox`) | `{'PASS' if report.row_counts_source == report.row_counts_restored else 'FAIL'}` | source=`{report.row_counts_source}`, restored=`{report.row_counts_restored}` |",
-            f"| Audit chain verify (`GET /api/audit/verify`) | `{'PASS' if report.integrity_checks['audit_chain']['verified'] else 'FAIL'}` | rows=`{report.integrity_checks['audit_chain']['rows']}`, intact=`{report.integrity_checks['audit_chain']['intact']}`, breaks=`{len(report.integrity_checks['audit_chain']['breaks'])}` |",
-            f"| Record integrity verify (`GET /api/records/verify`) | `{'PASS' if report.integrity_checks['records']['verified'] else 'FAIL'}` | records=`{report.integrity_checks['records']['records']}`, intact=`{report.integrity_checks['records']['intact']}`, mismatched=`{report.integrity_checks['records']['mismatched']}` |",
-            f"| Checkpoint verify with MAC key (`POST /api/audit/checkpoint/verify`) | `{'PASS' if report.integrity_checks['checkpoint']['honoured'] else 'FAIL'}` | verdict=`{report.integrity_checks['checkpoint']['verdict']}` |",
-            f"| Cold search rebuild (`SEARCH-1`) | `{'PASS' if report.search_rebuild['search_matched_updated'] else 'FAIL'}` | pending=`{report.search_rebuild['final_pending_records']}`, lag=`{report.search_rebuild['final_lag_seconds']}` s |",
-            f"| Event outbox reconciliation | `{'PASS' if report.outbox_reconciliation['events_present'] else 'FAIL'}` | total=`{report.outbox_reconciliation['total_rows']}`, unpublished=`{report.outbox_reconciliation['unpublished_rows']}` |",
+            *_check_rows(report),
             "",
             "### `patient-flow` production gates (deployment owner visibility)",
             "",
@@ -363,7 +559,7 @@ def _gather_db_summary(psql_bin: str, db_url: str) -> tuple[dict[str, int], dict
     return counts, outbox
 
 
-def run_drill(args: argparse.Namespace) -> DrillReport:
+def run_drill(args: argparse.Namespace, evidence: Evidence) -> DrillReport:
     repo_root = Path(__file__).resolve().parent.parent
     binary = (
         args.binary.resolve()
@@ -458,8 +654,9 @@ def run_drill(args: argparse.Namespace) -> DrillReport:
                 source_db_url = args.source_db_url or ""
                 restore_db_url = args.restore_db_url
 
-            # Phase 1: Seed source database (ephemeral) or take checkpoint on live source.
-            checkpoint_payload: dict[str, Any] | None = None
+            # Phase 1: Seed the source database (ephemeral only).
+            checkpoint_payload = evidence.checkpoint
+            mac_key_supplied = args.ephemeral or args.mac_key_file is not None
             updated_family = f"Restored{_unique_letters_token()}"
             person_id = ""
             if args.ephemeral:
@@ -549,22 +746,29 @@ def run_drill(args: argparse.Namespace) -> DrillReport:
 
             # Verify cryptographic integrity with the required MAC key.
             t0 = time.monotonic()
-            st_a, audit_rep = _http_json("GET", f"{dst_base}/api/audit/verify?limit=1000")
-            st_r, rec_rep = _http_json("GET", f"{dst_base}/api/records/verify?limit=100")
-            if st_a != 200 or not isinstance(audit_rep, dict):
-                raise RuntimeError(f"/api/audit/verify failed ({st_a}): {audit_rep}")
-            if st_r != 200 or not isinstance(rec_rep, dict):
-                raise RuntimeError(f"/api/records/verify failed ({st_r}): {rec_rep}")
-            if checkpoint_payload is None:
-                st_c, ckpt_new = _http_json("GET", f"{dst_base}/api/audit/checkpoint")
-                if st_c != 200 or not isinstance(ckpt_new, dict):
-                    raise RuntimeError(f"/api/audit/checkpoint failed ({st_c}): {ckpt_new}")
-                checkpoint_payload = ckpt_new
-            st_cv, ckpt_rep = _http_json(
-                "POST", f"{dst_base}/api/audit/checkpoint/verify", checkpoint_payload
+            def verify_page(path: str, limit: int, after: str) -> dict[str, Any]:
+                url = f"{dst_base}{path}?limit={limit}&after={urllib.parse.quote(after)}"
+                status, page = _http_json("GET", url, timeout=120.0)
+                if status != 200 or not isinstance(page, dict):
+                    raise RuntimeError(f"{path} failed ({status}): {page}")
+                return page
+
+            audit_rep = walk_verify(
+                lambda after: verify_page("/api/audit/verify", AUDIT_VERIFY_LIMIT, after), "0"
             )
-            if st_cv != 200 or not isinstance(ckpt_rep, dict):
-                raise RuntimeError(f"/api/audit/checkpoint/verify failed ({st_cv}): {ckpt_rep}")
+            rec_rep = walk_verify(
+                lambda after: verify_page("/api/records/verify", RECORDS_VERIFY_LIMIT, after),
+                str(uuid.UUID(int=0)),
+            )
+            # Never one taken from the restored service: it would only
+            # witness itself.
+            ckpt_rep: dict[str, Any] | None = None
+            if checkpoint_payload is not None:
+                st_cv, ckpt_rep = _http_json(
+                    "POST", f"{dst_base}/api/audit/checkpoint/verify", checkpoint_payload
+                )
+                if st_cv != 200 or not isinstance(ckpt_rep, dict):
+                    raise RuntimeError(f"/api/audit/checkpoint/verify failed ({st_cv}): {ckpt_rep}")
             timings["integrity_verification"] = time.monotonic() - t0
 
             # Wait for cold search rebuild via SEARCH-1 metrics + verify query hits updated family.
@@ -588,28 +792,27 @@ def run_drill(args: argparse.Namespace) -> DrillReport:
             if st_s != 200 or not isinstance(search_rep, dict):
                 raise RuntimeError(f"/api/persons/search failed ({st_s}): {search_rep}")
             returned_ids = [str(p.get("id")) for p in search_rep.get("persons", []) if isinstance(p, dict)]
-            search_ok = (
-                pending_val == 0.0
-                and bool(returned_ids)
-                and (not person_id or person_id in returned_ids)
-            )
+            # A generated family name is only in the data this run seeded.
+            search_hit = None
+            if args.ephemeral or args.verify_family:
+                search_hit = bool(returned_ids) and (not person_id or person_id in returned_ids)
             timings["search_cold_rebuild"] = time.monotonic() - t0
-
-            t0 = time.monotonic()
-            events_present = restored_outbox["total_rows"] >= (source_outbox.get("total_rows", 0))
-            timings["outbox_reconciliation"] = time.monotonic() - t0
 
             elapsed_rto = time.monotonic() - rto_start
 
-            integrity_ok = (
-                bool(audit_rep.get("verified"))
-                and not audit_rep.get("breaks")
-                and bool(rec_rep.get("verified"))
-                and not rec_rep.get("mismatched")
-                and bool(ckpt_rep.get("honoured"))
+            expected = evidence.expected_counts or (source_counts if source_db_url else None)
+            checks = evaluate_checks(
+                expected_counts=expected,
+                restored_counts=restored_counts,
+                archive_matches=evidence.archive_matches,
+                mac_key_supplied=mac_key_supplied,
+                audit=audit_rep,
+                records=rec_rep,
+                checkpoint=ckpt_rep,
+                search_pending=pending_val,
+                search_hit=search_hit,
             )
-            row_parity_ok = (not source_db_url) or (source_counts == restored_counts)
-            passed = row_parity_ok and integrity_ok and search_ok and events_present
+            verdict = overall_verdict(checks)
 
             return DrillReport(
                 drill_id=drill_id,
@@ -623,24 +826,26 @@ def run_drill(args: argparse.Namespace) -> DrillReport:
                 elapsed_recovery_seconds=elapsed_rto,
                 timings_seconds=timings,
                 dump_size_bytes=dump_size,
-                row_counts_source=source_counts,
+                row_counts_source=expected or {},
                 row_counts_restored=restored_counts,
                 integrity_checks={
                     "audit_chain": {
                         "verified": bool(audit_rep.get("verified")),
                         "rows": audit_rep.get("rows", 0),
+                        "unchained": audit_rep.get("unchained"),
                         "intact": audit_rep.get("intact", 0),
                         "breaks": audit_rep.get("breaks", []),
                     },
                     "records": {
                         "verified": bool(rec_rep.get("verified")),
                         "records": rec_rep.get("records", 0),
+                        "unhashed": rec_rep.get("unhashed"),
                         "intact": rec_rep.get("intact", 0),
                         "mismatched": rec_rep.get("mismatched", []),
                     },
                     "checkpoint": {
-                        "honoured": bool(ckpt_rep.get("honoured")),
-                        "verdict": ckpt_rep.get("verdict"),
+                        "honoured": bool(ckpt_rep and ckpt_rep.get("honoured")),
+                        "verdict": ckpt_rep.get("verdict") if ckpt_rep else "not supplied",
                     },
                 },
                 search_rebuild={
@@ -648,14 +853,16 @@ def run_drill(args: argparse.Namespace) -> DrillReport:
                     "final_lag_seconds": lag_val,
                     "query": query_term,
                     "matched_ids_count": len(returned_ids),
-                    "search_matched_updated": search_ok,
+                    "search_matched_updated": bool(search_hit),
                 },
                 outbox_reconciliation={
                     **restored_outbox,
-                    "events_present": events_present,
+                    "events_present": checks["outbox"] == "PASS",
                 },
                 patient_flow_production_gates=PATIENT_FLOW_PRODUCTION_GATES,
-                passed=passed,
+                checks=checks,
+                verdict=verdict,
+                passed=verdict == "PASS",
             )
         finally:
             _stop_service(dst_proc)
@@ -688,14 +895,23 @@ def unsafe_arguments(args: argparse.Namespace) -> str | None:
     """
     if args.ephemeral:
         for flag, value in (
+            ("--manifest", args.manifest),
+            ("--checkpoint-file", args.checkpoint_file),
             ("--dump-file", args.dump_file),
             ("--source-db-url", args.source_db_url),
             ("--restore-db-url", args.restore_db_url),
         ):
             if value:
                 return f"{flag} cannot be used with --ephemeral"
+    if args.manifest and not args.dump_file:
+        return "--manifest describes an archive, so it needs --dump-file"
     for out_flag, out_path in (("--output-json", args.output_json), ("--output-md", args.output_md)):
-        for in_flag, in_path in (("--dump-file", args.dump_file), ("--mac-key-file", args.mac_key_file)):
+        for in_flag, in_path in (
+            ("--dump-file", args.dump_file),
+            ("--mac-key-file", args.mac_key_file),
+            ("--manifest", args.manifest),
+            ("--checkpoint-file", args.checkpoint_file),
+        ):
             if out_path is not None and in_path is not None and _same_file(out_path, in_path):
                 return f"{out_flag} would overwrite {in_flag}"
     return None
@@ -709,6 +925,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--restore-db-url", default="", help="Isolated target PostgreSQL URL (non-ephemeral mode).")
     parser.add_argument("--dump-file", type=Path, default=None, help="Existing pg_dump custom-format archive.")
     parser.add_argument("--mac-key-file", type=Path, default=None, help="Integrity MAC root key file.")
+    parser.add_argument("--manifest", type=Path, default=None, help="JSON written with the backup: dump_sha256, row_counts.")
+    parser.add_argument("--checkpoint-file", type=Path, default=None, help="Audit checkpoint captured before the outage.")
     parser.add_argument("--verify-family", default="", help="Family name to verify in /api/persons/search.")
     parser.add_argument("--binary", type=Path, default=None, help="Path to person-service binary.")
     parser.add_argument("--build", action="store_true", help="Build person-service binary before running.")
@@ -737,7 +955,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.ephemeral and not args.restore_db_url:
         parser.error("specify --ephemeral or --restore-db-url")
 
-    report = run_drill(args)
+    try:
+        evidence = load_evidence(args)
+    except (OSError, ValueError) as err:
+        parser.error(str(err))
+
+    report = run_drill(args, evidence)
     md = render_markdown_report(report)
     payload = dataclasses.asdict(report)
 
@@ -747,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         args.output_md.write_text(md + "\n", encoding="utf-8")
 
     print(md)
-    return 0 if report.passed else 1
+    return {"PASS": 0, "FAIL": 1}.get(report.verdict, 3)
 
 
 if __name__ == "__main__":

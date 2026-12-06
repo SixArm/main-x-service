@@ -1,7 +1,7 @@
 //! Axum REST API: OpenAPI doc and route tables.
 //!
-//! [`ApiDoc`](crate::api::rest::ApiDoc) is the utoipa-generated OpenAPI 3 document.
-//! [`persons_routes`](crate::api::rest::persons_routes) maps every endpoint onto a handler in [`handlers`](crate::api::rest::handlers)
+//! `ApiDoc` is the utoipa-generated OpenAPI 3 document.
+//! `persons_routes` maps every endpoint onto a handler in [`handlers`](crate::api::rest::handlers)
 //! under `/api`, and [`metrics_routes`](crate::api::rest::metrics_routes) adds the Prometheus
 //! `/metrics.prom` scrape path. `App::routes` mounts both. [`AppState`](crate::api::rest::AppState) (re-exported
 //! from [`state`](crate::api::rest::state)) is the shared state injected into each handler.

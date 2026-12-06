@@ -10,11 +10,12 @@
 //! today. Run it against `compose.fluvio.yaml`:
 //!
 //! ```sh
-//! podman compose -f compose.fluvio.yaml up -d
+//! # from the repo root; the test below needs a migrated `DB_URL`
+//! scripts/fluvio-test-broker.sh up course/course-service-with-axum
 //! DB_URL=postgres://course:course@localhost:5434/course \
 //!   COURSE_FLUVIO_ENDPOINT=127.0.0.1:9103 \
 //!   cargo test --features fluvio --test fluvio_relay -- --ignored
-//! podman compose -f compose.fluvio.yaml down -v
+//! scripts/fluvio-test-broker.sh down course/course-service-with-axum
 //! ```
 //!
 //! This test exists because everything else about `FluvioSink` is
@@ -62,7 +63,7 @@ async fn fluvio_relay_publishes_an_outbox_row_to_a_real_topic() {
         .await
         .expect("create under outbox transport");
 
-    let sink = FluvioSink::connect(&endpoint, "mxi.course.events.test")
+    let sink = FluvioSink::connect(&endpoint, "mxi-course-events-test")
         .await
         .expect("connect FluvioSink to the live broker");
 

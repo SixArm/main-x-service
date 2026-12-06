@@ -2,7 +2,7 @@ name: Container image scan
 
 # Build and vulnerability-scan every service container image (NW-8 / NWS-A2).
 # Keeps the cargo-deny / rustsec surface covered by ci.yml separate from the
-# Debian runtime base-layer & image-assembly scan here: building all 11
+# Debian runtime base-layer & image-assembly scan here: building all 13
 # multi-stage Rust images takes longer than the normal PR check matrix, and a
 # daily schedule catches new Debian CVEs even when no commit lands.
 
@@ -33,7 +33,8 @@ jobs:
         env:
           CI_CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
         run: |
-          echo "docker-crates=$(scripts/ci-crates.sh --json --docker)" >> "$GITHUB_OUTPUT"
+          docker_crates="$(scripts/ci-crates.sh --json --docker)"
+          echo "docker-crates=${docker_crates}" >> "$GITHUB_OUTPUT"
 
   scan:
     name: image · ${{ matrix.crate }}
@@ -70,6 +71,10 @@ jobs:
           CONTAINER_SCAN_MODE: image
           CONTAINER_SCAN_REPORT_DIR: ${{ runner.temp }}/trivy
         run: scripts/ci-check.sh container-scan '${{ matrix.crate }}'
+      # Before the prune below, so the build reuses the layers just made
+      # (tasks.md AUD-G6). Woodpecker has no daemon and does not run this.
+      - name: boot the image and call a database route
+        run: scripts/ci-check.sh image-smoke '${{ matrix.crate }}'
       - name: upload Trivy report
         if: always()
         uses: actions/upload-artifact@v7

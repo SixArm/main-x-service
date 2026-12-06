@@ -1,4 +1,4 @@
-//! Name similarity for [`Thing`](crate::models::thing::Thing) matching.
+//! Name similarity for [`Thing`] matching.
 //!
 //! Names are the highest-weighted component of the match score (default
 //! weight 0.40). This module wraps [Jaro-Winkler](https://en.wikipedia.org/wiki/Jaro%E2%80%93Winkler_distance)

@@ -292,11 +292,8 @@ async fn resign_records(
     report: &mut ResignReport,
 ) -> Result<()> {
     use crate::compliance::record_integrity;
-    use crate::db::repositories::{
-        PersonRepository, PgPersonRepository, rows_with_content_mac, set_content_mac,
-    };
+    use crate::db::repositories::{read_for_verification, rows_with_content_mac, set_content_mac};
 
-    let repository = PgPersonRepository::new(ctx.db.clone());
     let rows = rows_with_content_mac(&ctx.db, limit)
         .await
         .map_err(task_error)?;
@@ -305,7 +302,12 @@ async fn resign_records(
         let deleted_micros = row.deleted_at.map(|d| d.timestamp_micros());
         // A row that vanished between the two queries is skipped rather
         // than reported: it is not a finding.
-        let Ok(Some(assembled)) = repository.get_by_id(&row.id).await else {
+        // A row that cannot be read stops the task: skipping it silently
+        // would leave it on the retiring key with nothing said.
+        let Some(assembled) = read_for_verification(&ctx.db, row.id)
+            .await
+            .map_err(task_error)?
+        else {
             continue;
         };
         let Ok(preimage) = record_integrity::preimage_for(&assembled, deleted_micros) else {

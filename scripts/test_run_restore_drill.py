@@ -22,6 +22,48 @@ mod = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = mod
 _SPEC.loader.exec_module(mod)
 
+_COUNTS = {"persons": 1, "audit_log": 2, "event_outbox": 2}
+_GOOD = {
+    "expected_counts": _COUNTS,
+    "restored_counts": _COUNTS,
+    "archive_matches": True,
+    "mac_key_supplied": True,
+    "audit": {"verified": True, "breaks": [], "complete": True, "rows": 2, "unchained": 0},
+    "records": {"verified": True, "mismatched": [], "complete": True, "records": 1, "unhashed": 0},
+    "checkpoint": {"honoured": True},
+    "search_pending": 0.0,
+    "search_hit": True,
+}
+
+
+def _report(checks: dict[str, str]):
+    return mod.DrillReport(
+        drill_id="ops1-test",
+        executed_at_utc="2026-12-04T00:00:00Z",
+        environment="test",
+        mode="external",
+        accepted_by="PENDING",
+        source_db="a.dump",
+        restore_db="postgres://localhost/r",
+        recovery_point_reached_utc=None,
+        elapsed_recovery_seconds=1.0,
+        timings_seconds={},
+        dump_size_bytes=1,
+        row_counts_source=_COUNTS,
+        row_counts_restored=_COUNTS,
+        integrity_checks={
+            "audit_chain": {"verified": True, "rows": 2, "intact": 2, "breaks": []},
+            "records": {"verified": True, "records": 1, "intact": 1, "mismatched": []},
+            "checkpoint": {"honoured": False, "verdict": "not supplied"},
+        },
+        search_rebuild={"final_pending_records": 0.0, "final_lag_seconds": 0.0},
+        outbox_reconciliation={"total_rows": 2, "unpublished_rows": 0},
+        patient_flow_production_gates=mod.PATIENT_FLOW_PRODUCTION_GATES,
+        checks=checks,
+        verdict=mod.overall_verdict(checks),
+        passed=mod.overall_verdict(checks) == "PASS",
+    )
+
 
 class RestoreDrillUnitTests(unittest.TestCase):
     def test_parse_metric_value_extracts_scalar_gauges(self) -> None:
@@ -88,6 +130,8 @@ class RestoreDrillUnitTests(unittest.TestCase):
                 "events_present": True,
             },
             patient_flow_production_gates=mod.PATIENT_FLOW_PRODUCTION_GATES,
+            checks=mod.evaluate_checks(**_GOOD),
+            verdict="PASS",
             passed=True,
         )
         md = mod.render_markdown_report(report)
@@ -139,6 +183,138 @@ class RestoreDrillUnitTests(unittest.TestCase):
                     drill.assert_not_called()
                     self.assertEqual(dump.read_bytes(), b"dump sentinel")
                     self.assertEqual(key.read_bytes(), b"key sentinel")
+
+    def test_missing_independent_evidence_is_unverified_not_passed(self) -> None:
+        """AUD-C5: nothing the restored service says about itself counts."""
+        good = dict(_GOOD)
+        self.assertEqual(set(mod.evaluate_checks(**good).values()), {"PASS"})
+        self.assertEqual(mod.overall_verdict(mod.evaluate_checks(**good)), "PASS")
+        absent = {
+            "expected_counts": ("row_parity", "outbox"),
+            "mac_key_supplied": ("audit_chain", "records", "checkpoint"),
+            "checkpoint": ("checkpoint",),
+            "search_hit": ("search_rebuild",),
+        }
+        for name, checks in absent.items():
+            with self.subTest(missing=name):
+                value = False if name == "mac_key_supplied" else None
+                result = mod.evaluate_checks(**{**good, name: value})
+                for check in checks:
+                    self.assertEqual(result[check], "UNVERIFIED", check)
+                self.assertEqual(mod.overall_verdict(result), "UNVERIFIED")
+
+    def test_integrity_over_part_of_the_data_is_unverified(self) -> None:
+        """AUD-C9: rows nothing read cannot be reported as intact."""
+        partial = {
+            "audit": (
+                {"rows": 1},  # a row was never read
+                {"unchained": 1},  # read, but nothing to check it against
+                {"complete": False},  # the walk did not reach the last page
+                {"rows": None},
+            ),
+            "records": ({"records": 0}, {"unhashed": 1}, {"complete": False}, {"complete": None}),
+        }
+        for name, cases in partial.items():
+            check = "audit_chain" if name == "audit" else name
+            for change in cases:
+                with self.subTest(report=name, change=change):
+                    result = mod.evaluate_checks(**{**_GOOD, name: {**_GOOD[name], **change}})
+                    self.assertEqual(result[check], "UNVERIFIED")
+        broken = {**_GOOD["audit"], "rows": 1, "breaks": [1]}
+        self.assertEqual(mod.evaluate_checks(**{**_GOOD, "audit": broken})["audit_chain"], "FAIL")
+
+    def test_the_integrity_check_is_walked_to_its_last_page(self) -> None:
+        """AUD-C13: every page is read, and a finding on any page counts."""
+        pages = {
+            "0": {"verified": True, "rows": 2, "intact": 2, "unchained": 0, "breaks": [], "next_after": 7},
+            "7": {"verified": False, "rows": 1, "intact": 0, "unchained": 1, "breaks": [9], "next_after": None},
+        }
+        asked: list[str] = []
+
+        def fetch(after: str) -> dict:
+            asked.append(after)
+            return pages[after]
+
+        merged = mod.walk_verify(fetch, "0")
+        self.assertEqual(asked, ["0", "7"])
+        self.assertEqual((merged["rows"], merged["intact"], merged["unchained"]), (3, 2, 1))
+        self.assertEqual(merged["breaks"], [9])
+        self.assertFalse(merged["verified"])
+        self.assertTrue(merged["complete"])
+
+        # A service that does not page says nothing about the rest.
+        one = {"verified": True, "records": 500, "intact": 500, "unhashed": 0, "mismatched": []}
+        self.assertFalse(mod.walk_verify(lambda _: one, "0")["complete"])
+        # Nor does a cursor that does not move end the walk.
+        stuck = {**one, "next_after": "a"}
+        self.assertFalse(mod.walk_verify(lambda _: stuck, "0")["complete"])
+
+    def test_a_failed_control_outranks_an_unverified_one(self) -> None:
+        wrong = {
+            "restored_counts": {"persons": 0, "audit_log": 2, "event_outbox": 2},
+            "audit": {"verified": True, "breaks": [1]},
+            "records": {"verified": True, "mismatched": ["x"]},
+            "checkpoint": {"honoured": False},
+            "search_pending": 3.0,
+            "archive_matches": False,
+        }
+        for name, value in wrong.items():
+            with self.subTest(wrong=name):
+                result = mod.evaluate_checks(**{**_GOOD, name: value, "search_hit": None})
+                self.assertIn("FAIL", result.values())
+                self.assertEqual(mod.overall_verdict(result), "FAIL")
+
+    def test_markdown_shows_the_same_verdicts_as_the_report(self) -> None:
+        checks = mod.evaluate_checks(**{**_GOOD, "checkpoint": None})
+        report = _report(checks)
+        md = mod.render_markdown_report(report)
+        self.assertFalse(report.passed)
+        self.assertIn("(UNVERIFIED)", md.splitlines()[0])
+        for name, status in checks.items():
+            row = next(line for line in md.splitlines() if line.startswith(f"| {mod.CHECK_LABELS[name]} |"))
+            self.assertIn(f"| `{status}` |", row)
+
+    def test_evidence_files_are_read_and_bad_ones_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            dump = tmp / "a.dump"
+            dump.write_bytes(b"archive")
+            counts = {"persons": 1, "audit_log": 2, "event_outbox": 2}
+            manifest = tmp / "manifest.json"
+            manifest.write_text(json.dumps({"dump_sha256": mod.file_sha256(dump), "row_counts": counts}))
+            ckpt = tmp / "checkpoint.json"
+            ckpt.write_text(json.dumps({"anchor_id": 1, "head": "ab", "mac": "k1:cd"}))
+            base = ["--restore-db-url", "postgres://localhost/r", "--dump-file", str(dump)]
+            parse = mod.build_parser().parse_args
+            evidence = mod.load_evidence(parse([*base, "--manifest", str(manifest), "--checkpoint-file", str(ckpt)]))
+            self.assertEqual(evidence.expected_counts, counts)
+            self.assertTrue(evidence.archive_matches)
+            self.assertEqual(evidence.checkpoint["anchor_id"], 1)
+            self.assertEqual(mod.load_evidence(parse(base)), mod.Evidence(None, None, None))
+
+            dump.write_bytes(b"another archive")
+            self.assertFalse(mod.load_evidence(parse([*base, "--manifest", str(manifest)])).archive_matches)
+
+            bad = tmp / "bad.json"
+            for flag, text in (
+                ("--manifest", "not json"),
+                ("--manifest", json.dumps({"row_counts": counts})),
+                ("--manifest", json.dumps({"dump_sha256": "ab", "row_counts": {"persons": 1}})),
+                ("--checkpoint-file", json.dumps({"anchor_id": 1})),
+            ):
+                bad.write_text(text)
+                with self.subTest(flag=flag, text=text):
+                    with self.assertRaises(ValueError):
+                        mod.load_evidence(parse([*base, flag, str(bad)]))
+            for argv in (
+                ["--ephemeral", "--manifest", str(manifest)],
+                ["--ephemeral", "--checkpoint-file", str(ckpt)],
+                ["--restore-db-url", "postgres://localhost/r", "--manifest", str(manifest)],
+                [*base, "--checkpoint-file", str(ckpt), "--output-json", str(ckpt)],
+                [*base, "--manifest", str(manifest), "--output-md", str(manifest)],
+            ):
+                with self.subTest(argv=argv):
+                    self.assertIsNotNone(mod.unsafe_arguments(parse(argv)))
 
     def test_safe_arguments_are_accepted(self) -> None:
         for argv in (

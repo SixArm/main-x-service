@@ -2,7 +2,7 @@
 //!
 //! Each submodule registers one external-service HTTP client as an Axum
 //! `Extension` so controllers can pull it out of the request. In offline
-//! / e2e mode the [`bootstrap_stubs`] initializer swaps every client for
+//! / e2e mode the [`bootstrap_stubs`](crate::initializers::bootstrap_stubs) initializer swaps every client for
 //! an in-process stub, and [`auth`] installs the session guard
 //! middleware over `/api/*`.
 

@@ -2,15 +2,15 @@
 //!
 //! Lets FHIR-aware clients (EHRs, integration engines) talk to the service in
 //! their native format. This module owns the bidirectional mapping between the
-//! internal [`Worker`] model and the wire-format [`FhirWorker`] resource
-//! ([`to_fhir_worker`] / [`from_fhir_worker`]); the resource structs live in
-//! [`resources`], `Bundle` handling in [`bundle`], search parameters in
-//! [`search_parameters`], and the Axum handlers in [`handlers`].
+//! internal [`Worker`](crate::models::worker::Worker) model and the wire-format [`FhirWorker`](crate::api::fhir::resources::FhirWorker) resource
+//! ([`to_fhir_worker`](crate::api::fhir::to_fhir_worker) / [`from_fhir_worker`](crate::api::fhir::from_fhir_worker)); the resource structs live in
+//! [`resources`](crate::api::fhir::resources), `Bundle` handling in [`bundle`](crate::api::fhir::bundle), search parameters in
+//! [`search_parameters`](crate::api::fhir::search_parameters), and the Axum handlers in `handlers`.
 //!
 //! The conversions are field-by-field and lossy in both directions — several
 //! internal fields have no FHIR slot here and several FHIR fields are not yet
 //! parsed back (marked `TODO` inline). No doctests: constructing a meaningful
-//! [`Worker`]/[`FhirWorker`] pair is verbose and the mapping is covered by the
+//! [`Worker`](crate::models::worker::Worker)/[`FhirWorker`](crate::api::fhir::resources::FhirWorker) pair is verbose and the mapping is covered by the
 //! crate's tests.
 
 use crate::Result;

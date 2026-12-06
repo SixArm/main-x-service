@@ -2,7 +2,7 @@
 //! (`agents/share/event-bus.md` §4) plus the transport selector (§7).
 //!
 //! This sits alongside — and does **not** replace — the legacy
-//! [`CourseEvent`](super::CourseEvent) / [`EventPublisher`](super::EventPublisher)
+//! `CourseEvent` / `EventPublisher`
 //! in-memory publisher. The envelope is the shape that is persisted to
 //! `course_outbox` (Phase 2) and later relayed to Fluvio (Phase 3); the
 //! in-memory publisher stays exactly as before for the `memory` transport,
@@ -16,7 +16,7 @@
 //!
 //! Note: this module's [`EventKind`] (the lowercase `created` /
 //! `updated` / `deleted` / `merged` wire tokens the outbox stores) is
-//! distinct from the legacy PascalCase [`super::EventKind`] used by the
+//! distinct from the legacy PascalCase `super::EventKind` used by the
 //! in-memory [`CourseEvent`]; it is intentionally **not** re-exported at
 //! the `streaming` root, so refer to it as
 //! `crate::streaming::envelope::EventKind`.

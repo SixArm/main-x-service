@@ -365,6 +365,10 @@ pub struct PlaceHistory {
     /// Presence intervals across every cabinet this place covers,
     /// newest first.
     pub presences: Vec<Presence>,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_truncated: bool,
 }
 
 /// `GET /api/places/{id}/history` — presence history for a place.
@@ -438,8 +442,8 @@ pub async fn history(
         labels.insert(*cid, label);
     }
 
-    let all_events = events.list_all().await.unwrap_or_default();
-    let presences = build_presences(&all_events, &covered_set, &labels);
+    let log = events.list_all().await.unwrap_or_default();
+    let presences = build_presences(&log.moves, &covered_set, &labels);
 
     let container = label_path(mps.as_ref(), place.contained_in_place.unwrap_or(place.id))
         .await
@@ -448,6 +452,7 @@ pub async fn history(
     Json(PlaceHistory {
         place: responses::place(&place, container),
         presences,
+        history_truncated: log.truncated,
     })
     .into_response()
 }

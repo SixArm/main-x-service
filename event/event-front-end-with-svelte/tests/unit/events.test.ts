@@ -187,6 +187,32 @@ describe("EventRepository", () => {
     expect(result.total).toBe(1);
   });
 
+  // Cursor paging: the next page is the `Link` target, followed as it is.
+  it("follows the Link header from search to the next page", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        urls.push(String(input));
+        const response = jsonResponse({ events: [sampleEvent], total: 1 });
+        if (urls.length === 1) {
+          response.headers.set(
+            "link",
+            '</api/events/search?q=a&cursor=c1>; rel="next"',
+          );
+        }
+        return response;
+      }),
+    });
+    const repo = new EventRepository(client);
+    const first = await repo.search({ q: "a" });
+    expect(first.next).toBe("/api/events/search?q=a&cursor=c1");
+    const second = await repo.nextPage(first.next!);
+    expect(urls[1]).toBe("http://test/api/events/search?q=a&cursor=c1");
+    expect(second.items).toHaveLength(1);
+    expect(second.next).toBeNull();
+  });
+
   // Pins T-19: masked() GETs the dedicated /masked endpoint rather than
   // requesting the plain record and redacting client-side.
   it("GETs /api/events/{id}/masked on masked()", async () => {

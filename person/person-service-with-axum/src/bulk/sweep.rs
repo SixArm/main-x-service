@@ -3,11 +3,11 @@
 //! `bulk::handlers`'s `artifact_expired` gate already stops an expired
 //! job's artifact *reference* from being handed out — the status
 //! endpoint `404`s once `bulk_jobs.expires_at` has passed. It does not
-//! delete the underlying bytes; the [`ArtifactStore`] keeps them
+//! delete the underlying bytes; the [`ArtifactStore`](crate::bulk::store::ArtifactStore) keeps them
 //! indefinitely. This module is the other half: [`sweep`] finds every
 //! job past its retention deadline that has not yet been physically
 //! swept, deletes its artifacts (`input_url` / `result_url` /
-//! `error_report_url`) via [`ArtifactStore::delete`], and stamps
+//! `error_report_url`) via [`ArtifactStore::delete`](crate::bulk::store::ArtifactStore::delete), and stamps
 //! `bulk_jobs.artifact_deleted_at` so the same row is never processed
 //! twice.
 //!

@@ -191,6 +191,16 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
   `pnpm test` pins full 13-locale key-parity coverage
   (`tests/unit/i18n.test.ts`).
 
+### Security headers
+
+Every server response MUST carry a content security policy,
+`x-frame-options: DENY`, `x-content-type-options: nosniff` and
+`referrer-policy: same-origin`. The policy allows scripts only from this
+origin (SvelteKit's inline script by nonce), forbids framing, plugins and a
+foreign `<base>`, and lets the browser connect only to this origin.
+Styles may be inline, and pictures may come from any `https:` address.
+Both live in `src/lib/security-headers.ts`.
+
 ## 8. Architecture
 
 **BFF layering.** The SvelteKit **server** is the auth boundary:

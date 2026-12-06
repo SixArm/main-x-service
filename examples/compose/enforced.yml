@@ -139,14 +139,6 @@ services:
     volumes:
       - ./policies/default.json:/policies/default.json:ro
 
-  portfolio-service:
-    environment:
-      PORTFOLIO_REQUIRE_AUTH: "true"
-      PORTFOLIO_ABAC_POLICY_FILE: /policies/default.json
-      PORTFOLIO_PASETO_KEYS_URL: http://authentication-service:5150/.well-known/paseto-keys
-    volumes:
-      - ./policies/default.json:/policies/default.json:ro
-
   link-graph-service:
     environment:
       LINK_GRAPH_REQUIRE_AUTH: "true"

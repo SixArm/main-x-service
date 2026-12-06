@@ -34,7 +34,7 @@ async fn metrics_prom(State(ctx): State<AppContext>) -> Result<Response> {
     let now = jiff::Timestamp::now();
     for (topic, last) in consumer_offsets::Model::freshness(&ctx.db).await? {
         m.consumer_lag_seconds
-            .with_label_values(&[entity_from_topic(&topic)])
+            .with_label_values(&[entity_from_topic(&topic).as_str()])
             .set(now.as_second() - last.as_second());
     }
 

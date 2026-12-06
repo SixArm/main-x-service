@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — an unusable evidence bar could prove any pair (AUD-G3)
+
+- A zero or negative `proof_bits` reported `Proven` for a pair with little or
+  no evidence. Deserializing such a `MatchConfig` now fails, and one built in
+  code never yields `Proven` (`agents/share/match-evidence.md`).
+
 ### Fixed — a test that only ever took one branch
 
 - `phonetic_bonus_lifts_score_only_when_gate_clears` branched on the

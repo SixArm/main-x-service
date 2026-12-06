@@ -8,31 +8,31 @@
 //! Scope for this rollout step is deliberately bounded (see the crate
 //! spec §10.7 for the full rationale): **JSONL + CSV only** (no
 //! Parquet — that was a later, person-specific extra built after CSV
-//! landed) and a **local-filesystem-only** [`store::ArtifactStore`] (no
+//! landed) and a **local-filesystem-only** [`store::ArtifactStore`](crate::bulk::store::ArtifactStore) (no
 //! S3 backend — a future rollout can add one behind a cargo feature
 //! without a breaking trait change, since the trait is already async).
 //!
 //! Module map:
-//! - [`store`] — the [`ArtifactStore`](store::ArtifactStore) abstraction
+//! - [`store`](crate::bulk::store) — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction
 //!   (local-filesystem implementation only, this rollout step).
-//! - [`columns`] — the shared row-flattening declaration: the wire "bulk
+//! - [`columns`](crate::bulk::columns) — the shared row-flattening declaration: the wire "bulk
 //!   row" shape (an optional `pid` plus every `Organization` field), and
 //!   the CSV column set built from it (§10.7).
-//! - [`jsonl`] — the streaming JSONL codec (one bulk row per line).
+//! - [`jsonl`](crate::bulk::jsonl) — the streaming JSONL codec (one bulk row per line).
 //! - [`csv`] — the CSV codec (§10.7 flattening convention).
-//! - [`stable_key`] — organization's declared upsert key (§10.7: LEI →
+//! - [`stable_key`](crate::bulk::stable_key) — organization's declared upsert key (§10.7: LEI →
 //!   DUNS → `pid`).
-//! - [`error_report`] — the per-row error report (§7).
-//! - [`pipeline`] — the pure-ish
-//!   [`process_import_job`](pipeline::process_import_job) /
-//!   [`process_export_job`](pipeline::process_export_job) core (the
+//! - [`error_report`](crate::bulk::error_report) — the per-row error report (§7).
+//! - `pipeline` — the pure-ish
+//!   [`process_import_job`](crate::bulk::pipeline::process_import_job) /
+//!   [`process_export_job`](crate::bulk::pipeline::process_export_job) core (the
 //!   testable heart of the worker). Reuses
 //!   [`crate::streaming::create_and_emit`] /
 //!   [`crate::streaming::update_and_emit`] for every written row, so a
 //!   bulk-imported organization gets exactly the same event + audit +
 //!   search-index side effects as one created interactively.
-//! - [`worker`] — the axa `BackgroundWorker` that drains `bulk_jobs`.
-//! - [`handlers`] — the REST surface (§4): `POST`/`GET
+//! - [`worker`](crate::bulk::worker) — the axa `BackgroundWorker` that drains `bulk_jobs`.
+//! - [`handlers`](crate::bulk::handlers) — the REST surface (§4): `POST`/`GET
 //!   /api/organizations/import[/{id}]`, `POST`/`GET
 //!   /api/organizations/export[/{id}]`, `GET
 //!   /api/organizations/bulk-jobs`.
@@ -43,18 +43,18 @@
 //! DTO carries **no id of its own** — the service assigns `pid` on
 //! create (see `src/models/organizations.rs`). A bulk row is therefore
 //! the organization's own fields (unchanged) plus a top-level, optional
-//! `pid` — see [`columns::to_row_value`] / [`columns::from_row_value`].
+//! `pid` — see [`columns::to_row_value`](crate::bulk::columns::to_row_value) / [`columns::from_row_value`](crate::bulk::columns::from_row_value).
 //! Because `pid` is a real `Option<Uuid>` (not a field with a
 //! `serde(default = "Uuid::new_v4")` fallback), there is no ambiguity
 //! between "no pid given" and "a pid happened to be generated" the way
 //! person's `Person::id` has — so this crate does not need person's
 //! raw-line "did the row carry an explicit id" sniff
-//! ([`stable_key::row_has_explicit_pid`] docs explain the "why simpler
+//! (`stable_key::row_has_explicit_pid` docs explain the "why simpler
 //! here" reasoning).
 //!
 //! Export masking + `include_soft_deleted` gating are implemented: an
 //! export defaults to the **masked** view
-//! ([`MaskingProfile::Masked`], reusing [`crate::privacy::mask_organization`])
+//! ([`MaskingProfile::Masked`](crate::bulk::MaskingProfile::Masked), reusing [`crate::privacy::mask_organization`])
 //! and only an elevated caller may request the **full** (unmasked)
 //! profile; every export is audited, and the audit write **gates
 //! delivery** (SEC-B8) — a failed audit write fails the job rather than

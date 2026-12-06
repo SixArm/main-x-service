@@ -1,8 +1,8 @@
 //! Configuration management for the Person Service.
 //!
-//! [`Config`](crate::config::Config) is the single, fully-populated settings tree consumed at
-//! startup (`main`). Each subsection ([`ServerConfig`](crate::config::ServerConfig),
-//! [`DatabaseConfig`](crate::config::DatabaseConfig), …) groups related knobs. [`Config::default`](crate::config::Config::default)
+//! [`Config`] is the single, fully-populated settings tree consumed at
+//! startup (`main`). Each subsection ([`ServerConfig`],
+//! [`DatabaseConfig`], …) groups related knobs. [`Config::default`]
 //! supplies sensible local-dev values, and [`Config::from_env`](crate::config::Config::from_env) layers
 //! environment variables / a `.env` file on top of those defaults.
 //! Typed env vars are parsed via the `parse_setting` helper, which

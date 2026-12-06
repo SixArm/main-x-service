@@ -112,6 +112,11 @@ pub struct Envelope {
     /// keeps older stored outbox payloads deserializable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
+    /// On `merged`, the pid of the record merged into `pid`. The link-graph
+    /// aggregator refuses a `merged` event without it, and uses it to move
+    /// that record's edges. Omitted from every other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_from: Option<String>,
 }
 
 /// Operator-facing projection of an [`Envelope`] (design §4).
@@ -232,6 +237,16 @@ fn envelope(kind: EventKind, pid: &str, name: &str, actor: Option<&str>) -> Enve
         actor: actor.map(ToString::to_string),
         name: name.to_string(),
         data: None,
+        merged_from: None,
+    }
+}
+
+/// The `merged` envelope for the surviving `pid`, naming the record merged
+/// into it.
+fn merge_envelope(pid: &str, name: &str, actor: Option<&str>, merged_from: Uuid) -> Envelope {
+    Envelope {
+        merged_from: Some(merged_from.to_string()),
+        ..envelope(EventKind::Merged, pid, name, actor)
     }
 }
 
@@ -381,6 +396,18 @@ async fn audit_best_effort(
     }
 }
 
+/// Run a blocking index write on the blocking pool. The write waits for the
+/// writer lock and commits to disk, which must not hold a runtime thread
+/// (AUD-M21).
+async fn off_runtime(
+    write: impl FnOnce() -> crate::search::Result<()> + Send + 'static,
+) -> Result<(), String> {
+    match tokio::task::spawn_blocking(write).await {
+        Ok(result) => result.map_err(|err| err.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 /// Add (or replace) a record in the full-text index, best-effort.
 ///
 /// Deliberately **after** the database write and never fatal: the row is
@@ -390,24 +417,31 @@ async fn audit_best_effort(
 /// the duplicate detector that blocks on the index — is silent until
 /// someone notices a missing hit. The repair is
 /// `cargo run -- task search_reindex`.
-fn index_best_effort(pid: Uuid, pathway: &CarePathway) {
+async fn index_best_effort(pid: Uuid, pathway: &CarePathway) {
     let Some(engine) = crate::search::engine() else {
         return;
     };
-    if let Err(err) = engine.index_pathway(pid, pathway) {
+    let pathway = pathway.clone();
+    if let Err(err) = off_runtime(move || engine.index_pathway(pid, &pathway)).await {
+        crate::metrics::Metrics::global()
+            .care_pathway_search_index_failures_total
+            .inc();
         tracing::error!(%pid, error = %err, "failed to index care pathway; search will miss it until reindex");
     }
 }
 
 /// Remove a record from the full-text index, best-effort (same posture
-/// as [`index_best_effort`]). Called on soft-delete and on the duplicate
+/// as `index_best_effort`). Called on soft-delete and on the duplicate
 /// side of a merge, so a retired pathway stops being a search hit, and
 /// after a GDPR erasure commits, so the erased content leaves the index.
-pub fn deindex_best_effort(pid: Uuid) {
+pub async fn deindex_best_effort(pid: Uuid) {
     let Some(engine) = crate::search::engine() else {
         return;
     };
-    if let Err(err) = engine.delete_pathway(pid) {
+    if let Err(err) = off_runtime(move || engine.delete_pathway(pid)).await {
+        crate::metrics::Metrics::global()
+            .care_pathway_search_index_failures_total
+            .inc();
         tracing::error!(%pid, error = %err, "failed to remove care pathway from index");
     }
 }
@@ -448,7 +482,7 @@ impl AfterCommit {
             publish_with_actor(self.kind, &self.pid.to_string(), &self.name, actor);
             audit_best_effort(db, self.pid, self.action, actor, Some(self.snapshot)).await;
         }
-        index_best_effort(self.pid, &self.pathway);
+        index_best_effort(self.pid, &self.pathway).await;
     }
 }
 
@@ -618,7 +652,7 @@ pub async fn delete_and_emit(
     }
     // A soft-deleted row is invisible to lookups, so it must stop being
     // a search hit too.
-    deindex_best_effort(pid);
+    deindex_best_effort(pid).await;
     Ok((pid, name))
 }
 
@@ -797,12 +831,7 @@ pub async fn merge_and_emit(
     let merged = main.update_data(&mut *txn, merged_pathway).await?;
     duplicate.soft_delete(&mut *txn).await?;
     if outbox {
-        let merged_env = envelope(
-            EventKind::Merged,
-            &merged.pid.to_string(),
-            &merged.name,
-            actor,
-        );
+        let merged_env = merge_envelope(&merged.pid.to_string(), &merged.name, actor, dup_pid);
         OutboxPublisher.publish(&mut *txn, &merged_env).await?;
         let deleted_env = envelope(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
         OutboxPublisher.publish(&mut *txn, &deleted_env).await?;
@@ -819,12 +848,12 @@ pub async fn merge_and_emit(
     }
     txn.commit().await?;
     if !outbox {
-        publish_with_actor(
-            EventKind::Merged,
+        publisher().publish(merge_envelope(
             &merged.pid.to_string(),
             &merged.name,
             actor,
-        );
+            dup_pid,
+        ));
         publish_with_actor(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
         audit_best_effort(db, merged.pid, "merged", actor, Some(merged.data.clone())).await;
         audit_best_effort(db, dup_pid, "merged_into", actor, None).await;
@@ -833,8 +862,8 @@ pub async fn merge_and_emit(
     // is re-indexed with the merged payload; the duplicate is
     // soft-deleted and leaves the index. Doing only one of the two would
     // let a merged pair keep matching as two records.
-    index_best_effort(merged.pid, merged_pathway);
-    deindex_best_effort(dup_pid);
+    index_best_effort(merged.pid, merged_pathway).await;
+    deindex_best_effort(dup_pid).await;
     Ok((merged, dup_pid, dup_name))
 }
 
@@ -844,6 +873,99 @@ pub async fn merge_and_emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A request-path index write waiting for the writer lock must not
+    /// hold the runtime thread (AUD-M21): on this one-thread runtime the
+    /// timer still fires while the write waits.
+    #[tokio::test]
+    async fn a_waiting_index_write_does_not_hold_the_runtime() {
+        let engine = crate::search::engine().expect("search engine");
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = engine.hold_writer();
+            locked.send(()).expect("signal");
+            // The timeout frees a write that blocked this test's only thread.
+            let _ = released.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        is_locked.recv().expect("locked");
+
+        let record = CarePathway::new("Held");
+        for removing in [false, true] {
+            let write = async {
+                if removing {
+                    deindex_best_effort(Uuid::new_v4()).await;
+                } else {
+                    index_best_effort(Uuid::new_v4(), &record).await;
+                }
+            };
+            tokio::select! {
+                () = write => panic!("removing={removing}: the write held the runtime"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            }
+        }
+        release.send(()).expect("release");
+        holder.join().expect("holder");
+    }
+
+    /// Compare `envelope` with the fixture link-graph's
+    /// `tests/producer_contract.rs` parses, with the volatile fields fixed.
+    /// `MXI_BLESS_FIXTURES=1` rewrites the fixture.
+    fn assert_fixture(name: &str, envelope: &impl serde::Serialize) {
+        let mut value = serde_json::to_value(envelope).expect("serialize");
+        value["event_id"] = serde_json::json!("00000000-0000-4000-8000-0000000000ee");
+        value["seq"] = serde_json::json!(1);
+        let path = format!(
+            "{}/../../link/link-graph-service-with-axum/tests/fixtures/producers/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if std::env::var_os("MXI_BLESS_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&value).expect("pretty");
+            std::fs::write(&path, format!("{text}\n")).expect("write fixture");
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let stored: serde_json::Value = serde_json::from_str(&stored).expect("fixture JSON");
+        assert_eq!(
+            value, stored,
+            "{name}: the event differs from link-graph's fixture"
+        );
+    }
+
+    /// The wire shapes the link-graph aggregator consumes (AUD-G11).
+    #[test]
+    fn link_graph_contract_fixtures() {
+        let at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").expect("time");
+        let link = EntityLinkModel {
+            created_at: at,
+            updated_at: at,
+            id: Uuid::from_u128(0x3333_3333_3333_4333_8333_3333_3333_3333),
+            from_pid: Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111),
+            kind: "continues_as".to_string(),
+            to_ref: "patient_flow_stay:22222222-2222-4222-8222-222222222222".to_string(),
+            role: None,
+            confidence: Some(1.0),
+            provenance: "operator".to_string(),
+            valid_from: chrono::NaiveDate::from_ymd_opt(2026, 1, 1),
+            valid_to: None,
+            deleted_at: None,
+        };
+        let pid = link.from_pid.to_string();
+        let linked = envelope_with_data(EventKind::Linked, &pid, "Example", None, edge_data(&link));
+        assert_fixture("care-pathway-linked", &linked);
+        let unlinked = envelope_with_data(
+            EventKind::Unlinked,
+            &pid,
+            "Example",
+            None,
+            unlink_data(&link),
+        );
+        assert_fixture("care-pathway-unlinked", &unlinked);
+        let dup = Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_4444);
+        assert_fixture(
+            "care-pathway-merged",
+            &merge_envelope(&pid, "Example", None, dup),
+        );
+    }
 
     /// The `InMemoryPublisher` round-trips a published envelope to its
     /// projection (retargets the previous `publish_and_read_back`).

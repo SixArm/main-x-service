@@ -36,6 +36,8 @@ pub mod merge_records;
 /// The stored duplicate-review queue, including keyless bulk-import
 /// duplicates (BLK-5; `agents/share/bulk-import-export.md` §6).
 pub mod review_queue;
+/// Reads over `case_search_changes`, for search catch-up (AUD-G9).
+pub mod search_changes;
 
 /// The schema migrations: the plain SQL files under `migrations/`, one
 /// `<version>_<name>.up.sql` / `.down.sql` pair each, embedded at build

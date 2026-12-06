@@ -510,6 +510,7 @@ components:
             rooms: { type: integer }
             cabinets: { type: integer }
         moves_24h: { type: integer }
+        history_truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     Folder:
       type: object
       properties:
@@ -553,6 +554,7 @@ components:
         history: { type: array, items: { $ref: '#/components/schemas/Move' } }
         nhs_number: { type: string }
         patient_service_match: { type: boolean }
+        history_truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     Place:
       type: object
       properties:
@@ -601,7 +603,9 @@ components:
       allOf:
         - { $ref: '#/components/schemas/Place' }
         - type: object
-          properties: { presences: { type: array, items: { $ref: '#/components/schemas/Presence' } } }
+          properties:
+            presences: { type: array, items: { $ref: '#/components/schemas/Presence' } }
+            history_truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     Worker:
       type: object
       properties:
@@ -615,6 +619,7 @@ components:
         moved_folders: { type: array, items: { $ref: '#/components/schemas/Folder' } }
         patient_folders: { type: array, items: { $ref: '#/components/schemas/Folder' } }
         moves: { type: array, items: { $ref: '#/components/schemas/Move' } }
+        history_truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     Move:
       type: object
       properties:
@@ -661,6 +666,7 @@ components:
           properties:
             folders: { type: array, items: { $ref: '#/components/schemas/Folder' } }
             history: { type: array, items: { $ref: '#/components/schemas/Move' } }
+            history_truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     Alert:
       type: object
       properties:
@@ -696,6 +702,7 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Move' } }
         query: { type: string }
+        truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }
     VolumeList:
       type: object
       properties:
@@ -705,3 +712,4 @@ components:
       type: object
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+        truncated: { type: boolean, description: "Set when the move history was cut off; omitted otherwise." }

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT e.id AS \"id!\"\n             FROM event_identifiers i JOIN events e ON e.id = i.event_id\n             WHERE e.deleted_at IS NULL AND BTRIM(i.value) = ANY($1)\n             LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0bf7d303241ec64adb009aee285e3e9d48386dd964a95258b3dcd58314979ae1"
+}

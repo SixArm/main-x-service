@@ -241,7 +241,7 @@ fn identifier_problem(i: usize, id: &PathwayIdentifier) -> Option<String> {
 }
 
 /// Return a problem string for one condition code, without an array
-/// index — the index-free form of [`condition_code_problem`].
+/// index — the index-free form of `condition_code_problem`.
 ///
 /// Exposed for the FHIR terminology-binding check
 /// ([`crate::fhir::profile::validate_terminology`]), which reports against

@@ -3,7 +3,7 @@
 //!
 //! The worker is a thin adapter: it loads the job row, marks it
 //! `running`, reads the input artifact, delegates to the pure-ish
-//! [`pipeline`](crate::bulk::pipeline) functions, writes the output /
+//! [`pipeline`] functions, writes the output /
 //! error-report artifacts, and records the outcome back on the job row.
 //! All the per-row logic lives in the pipeline so it can be exercised
 //! directly (e.g. by request-level tests) without a live queue drain.

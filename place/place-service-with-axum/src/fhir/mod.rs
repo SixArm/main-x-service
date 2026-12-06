@@ -6,13 +6,13 @@
 //! service's own domain [`Place`](crate::models::place::Place) DTO (this
 //! crate stores a rich normalized `Place`, not a matcher type as JSONB).
 //! It provides the bidirectional mapping between the stored `Place` and the
-//! wire-level [`resources::FhirLocation`]: [`to_fhir_location`] for outbound
-//! responses and [`from_fhir_location`] for inbound requests. Resource
-//! shapes live in [`resources`], search-parameter parsing in [`search`], and
+//! wire-level `resources::FhirLocation`: [`to_fhir_location`](crate::fhir::to_fhir_location) for outbound
+//! responses and [`from_fhir_location`](crate::fhir::from_fhir_location) for inbound requests. Resource
+//! shapes live in [`resources`](crate::fhir::resources), search-parameter parsing in [`search`], and
 //! the mounted Axum endpoints in [`crate::controllers::fhir`].
 //!
 //! Conversions are **lossy where the DTO has no FHIR home** — documented
-//! inline and gathered in [`from_fhir_location`]'s doc — never silent.
+//! inline and gathered in [`from_fhir_location`](crate::fhir::from_fhir_location)'s doc — never silent.
 
 /// FHIR resource + envelope wire types (`Location`, `OperationOutcome`,
 /// `Bundle`).

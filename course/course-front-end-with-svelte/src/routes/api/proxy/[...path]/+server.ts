@@ -76,7 +76,11 @@ const proxy: RequestHandler = async ({
 
   // Inject the server-exchanged PASETO when a session is present.
   if (locals.sessionId) {
-    const token = await exchangeToken(fetch, locals.sessionId);
+    const token = await exchangeToken(
+      fetch,
+      locals.sessionId,
+      cookies.get(CSRF_COOKIE),
+    );
     if (token) headers.set("authorization", `Bearer ${token}`);
   }
 
@@ -89,6 +93,9 @@ const proxy: RequestHandler = async ({
 
   // Relay status + body; copy a safe subset of response headers.
   const responseHeaders = new Headers();
+  // Cursor paging: the next page is named only in `Link`.
+  const link = upstream.headers.get("link");
+  if (link) responseHeaders.set("link", link);
   const contentType = upstream.headers.get("content-type");
   if (contentType) responseHeaders.set("content-type", contentType);
   return new Response(upstream.body, {

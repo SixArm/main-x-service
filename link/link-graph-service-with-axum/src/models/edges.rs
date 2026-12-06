@@ -5,7 +5,7 @@
 use axa::postgres_sqlx::Db;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
 use entity_ref::{EdgeKind, EntityRef, EntityType};
@@ -13,7 +13,7 @@ use entity_ref::{EdgeKind, EntityRef, EntityType};
 use super::{ModelError, ModelResult};
 use crate::events::LinkedEvent;
 use crate::graph::{self, EdgeStatus, EdgeView};
-use crate::models::entity_presence;
+use crate::models::{entity_presence, merge_redirects};
 
 /// A persisted graph edge (spec §10.1). Refs are stored as their
 /// `EntityRef` URN strings; a symmetric edge is stored once with the
@@ -135,6 +135,9 @@ impl Model {
 
     /// The edge with `edge_id`, if present.
     ///
+    /// An endpoint that was merged away is stored as its survivor; `None`
+    /// means that would have linked a record to itself, and nothing is kept.
+    ///
     /// # Errors
     ///
     /// When the query fails.
@@ -166,9 +169,21 @@ impl Model {
         ev: &LinkedEvent,
         source_event_id: Uuid,
         observed_at: DateTime<FixedOffset>,
-    ) -> ModelResult<Model> {
+    ) -> ModelResult<Option<Model>> {
         let mut conn = db.into().acquire().await?;
-        let (from, to, directed) = graph::canonical(ev.from_ref, ev.to_ref, ev.edge_kind);
+        let mut txn = conn.begin().await?;
+        // An endpoint merged away stands for its survivor (AUD-M25).
+        merge_redirects::lock_for_edge(&mut txn).await?;
+        let from = merge_redirects::resolve(&mut txn, ev.from_ref).await?;
+        let to = merge_redirects::resolve(&mut txn, ev.to_ref).await?;
+        if from == to {
+            // A record is never linked to itself.
+            delete_by_id(&mut txn, ev.edge_id).await?;
+            txn.commit().await?;
+            return Ok(None);
+        }
+        let (from, to, directed) = graph::canonical(from, to, ev.edge_kind);
+        let conn = &mut *txn;
         let from_alive = entity_presence::Model::alive(&mut *conn, &from).await?;
         let to_alive = entity_presence::Model::alive(&mut *conn, &to).await?;
         let status = graph::edge_status(from_alive, to_alive);
@@ -208,9 +223,11 @@ impl Model {
         .execute(&mut *conn)
         .await?;
 
-        Self::find(&mut *conn, ev.edge_id)
+        let stored = Self::find(&mut *conn, ev.edge_id)
             .await?
-            .ok_or(ModelError::EntityNotFound)
+            .ok_or(ModelError::EntityNotFound)?;
+        txn.commit().await?;
+        Ok(Some(stored))
     }
 
     /// Apply an `unlinked` event: remove the edge identified by `edge_id`
@@ -463,8 +480,8 @@ impl Model {
     /// so the person-asserted edge canonicalises to `person:…`), scoping by
     /// the canonical `from_ref` entity correctly selects exactly the source
     /// service's edges for the two live sources (`case` `subject_of`,
-    /// `person` `same_identity`). v1 scans the table like [`all_edge_ids`],
-    /// and filters in Rust ([`from_ref_is_entity`]) rather than with SQL
+    /// `person` `same_identity`). v1 scans the table like `all_edge_ids`,
+    /// and filters in Rust (`from_ref_is_entity`) rather than with SQL
     /// `LIKE`, whose `_` would be a wildcard in `care_pathway`.
     ///
     /// # Errors

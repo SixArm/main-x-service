@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id AS \"id!\"\n             FROM workers p JOIN worker_names n ON n.worker_id = p.id\n             WHERE p.deleted_at IS NULL AND LOWER(n.family) = LOWER($1)\n               AND (p.birth_date = $2 OR LOWER(n.given[1]) = LOWER($3))\n             GROUP BY p.id, p.birth_date\n             ORDER BY (p.birth_date = $2) IS TRUE DESC, p.id\n             LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Date",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a3c7c023b8c31d51b721ba8ff77d90eaf79efafbd7ff43a19a599462fce12470"
+}

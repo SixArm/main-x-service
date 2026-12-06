@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM events\n                     WHERE deleted_at IS NULL AND active = true\n                       AND id IN (SELECT event_id FROM event_text_values\n                                  WHERE field = 'keyword' AND value = $1)\n                     ORDER BY start_date DESC, id DESC\n                     LIMIT $2 OFFSET $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bc7be9ad2e773e7744f1b5b7d1c20ddd198f3aead3dc667185a4ff9240e40dd0"
+}

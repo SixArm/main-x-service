@@ -6,7 +6,7 @@
 //! The surface is a sub-resource of a worker, so every request first
 //! loads the worker (`404` when unknown) and authorises at the
 //! **worker** level via the record-level ABAC guard
-//! ([`authorize_record`]) — reading a worker's psychometric profile is
+//! ([`authorize_record`](crate::api::rest::auth::authorize_record)) — reading a worker's psychometric profile is
 //! gated exactly like reading the worker, and recording one like
 //! writing the worker. All of it is a no-op when `WORKER_REQUIRE_AUTH`
 //! is off (the family's default-off posture,
@@ -16,7 +16,7 @@
 //! person's cognition and behaviour, so:
 //!
 //! - reads honour the ABAC **`mask` obligation** — a masked caller gets
-//!   [`Assessment::masked`] (bands survive; raw scores, percentiles,
+//!   [`Assessment::masked`](crate::models::assessment::Assessment::masked) (bands survive; raw scores, percentiles,
 //!   narratives, and operator notes do not), on **every** read path:
 //!   the single fetch, the list, and the derived profile (security
 //!   invariant 5 — a bulk read never reveals more than a single one);
@@ -26,7 +26,7 @@
 //! Mutations are validated with
 //! [`validate_assessment`](crate::validation::validate_assessment)
 //! (`422` on failure) and status changes go through the lifecycle
-//! machine ([`AssessmentStatus::can_transition_to`]), so an assessment
+//! machine ([`AssessmentStatus::can_transition_to`](crate::models::assessment::AssessmentStatus::can_transition_to)), so an assessment
 //! cannot be walked backwards or resurrected from a terminal state.
 
 use crate::api::ApiProblem;
@@ -40,6 +40,7 @@ use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use authentication_verifier::Action;
@@ -49,6 +50,7 @@ use super::state::AppState;
 use crate::db::AuditContext;
 use crate::db::assessments::{self, AssessmentUpdate};
 use crate::db::audit::AuditActor;
+use crate::db::models::worker_assessments as row;
 use crate::models::Worker;
 use crate::models::assessment::{
     Assessment, AssessmentCategory, AssessmentResult, AssessmentScale, AssessmentStatus, ScoreBand,
@@ -707,6 +709,23 @@ pub async fn get_assessment(
     (StatusCode::OK, Json(project(&assessment, masked))).into_response()
 }
 
+/// One live assessment, locked from this read until the returned transaction
+/// commits, so an edit or withdrawal applies to what is stored now
+/// (`tasks.md` AUD-C3).
+#[allow(clippy::result_large_err)] // the `Err` arm is a ready-made HTTP response
+async fn locked_assessment(
+    state: &AppState,
+    worker_id: Uuid,
+    assessment_id: Uuid,
+) -> Result<(Transaction<'static, Postgres>, row::Model), Response> {
+    let mut tx = state.db.begin().await.map_err(|e| db_error(&e.into()))?;
+    match assessments::find_for_update(&mut tx, worker_id, assessment_id).await {
+        Ok(Some(stored)) => Ok((tx, stored)),
+        Ok(None) => Err(assessment_not_found(assessment_id)),
+        Err(e) => Err(db_error(&e)),
+    }
+}
+
 /// Update an assessment (status move, scoring, corrections).
 /// `PUT /api/workers/{id}/assessments/{assessment_id}`.
 ///
@@ -744,10 +763,10 @@ pub async fn update_assessment(
             Ok(pair) => pair,
             Err(response) => return response,
         };
-    let stored = match assessments::find(&state.db, worker.id, assessment_id).await {
-        Ok(Some(row)) => row,
-        Ok(None) => return assessment_not_found(assessment_id),
-        Err(e) => return db_error(&e),
+    // An early return drops the transaction, which rolls it back.
+    let (mut tx, stored) = match locked_assessment(&state, worker.id, assessment_id).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
     };
     let current = match assessments::to_domain(&stored) {
         Ok(a) => a,
@@ -814,10 +833,13 @@ pub async fn update_assessment(
         return validation_failed(&problems);
     }
 
-    let updated_row = match assessments::update(&state.db, stored, &change).await {
+    let updated_row = match assessments::update(&mut *tx, stored, &change).await {
         Ok(row) => row,
         Err(e) => return db_error(&e),
     };
+    if let Err(e) = tx.commit().await {
+        return db_error(&e.into());
+    }
     let updated = match assessments::to_domain(&updated_row) {
         Ok(a) => a,
         Err(e) => return db_error(&e),
@@ -876,16 +898,20 @@ pub async fn delete_assessment(
             Ok(pair) => pair,
             Err(response) => return response,
         };
-    let stored = match assessments::find(&state.db, worker.id, assessment_id).await {
-        Ok(Some(row)) => row,
-        Ok(None) => return assessment_not_found(assessment_id),
-        Err(e) => return db_error(&e),
+    // An early return drops the transaction, which rolls it back.
+    let (mut tx, stored) = match locked_assessment(&state, worker.id, assessment_id).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
     };
     let old_values = assessments::to_domain(&stored)
         .ok()
         .map(|a| audit_snapshot(&a, crate::compliance::data_encryption::is_enabled()));
 
-    match assessments::soft_delete(&state.db, stored).await {
+    let withdrawn = match assessments::soft_delete(&mut *tx, stored).await {
+        Ok(row) => tx.commit().await.map(|()| row).map_err(crate::Error::from),
+        Err(e) => Err(e),
+    };
+    match withdrawn {
         Ok(deleted) => {
             let ctx = audit_context_of(&caller, client);
             if let Some(old_values) = old_values

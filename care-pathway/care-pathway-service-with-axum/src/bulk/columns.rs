@@ -1,6 +1,6 @@
 //! The bulk "row" shape + the flattening declaration
 //! (`agents/share/bulk-import-export.md` §5; crate spec §9.4) — shared
-//! by every flat / line format ([`super::csv`], [`super::jsonl`]). One
+//! by every flat / line format (`super::csv`, `super::jsonl`). One
 //! column list, one classification per column; each format renders it in
 //! its own way (CSV as text cells, JSONL as one JSON object per line),
 //! but neither redeclares it, so the two formats' column sets cannot
@@ -11,14 +11,14 @@
 //!
 //! `care_pathway_matcher::CarePathway` carries **no id and no active
 //! flag of its own** — both are properties of the stored row, not the
-//! matcher DTO. [`to_row_value`] / [`from_row_value`] are the one place
+//! matcher DTO. [`to_row_value`](crate::bulk::columns::to_row_value) / [`from_row_value`](crate::bulk::columns::from_row_value) are the one place
 //! that merges an `Option<Uuid>` pid, an `Option<bool>` active flag, and
 //! the pathway's own fields into a single wire object (JSONL: the object
 //! *is* the line; CSV: the object's paths are the column cells), so every
 //! codec encodes/decodes the identical shape.
 //!
 //! - the **`pid`** — a single top-level scalar column;
-//! - the **`active`** column — export-only (see [`from_row_value`]'s
+//! - the **`active`** column — export-only (see [`from_row_value`](crate::bulk::columns::from_row_value)'s
 //!   module-level "known limitation" note below);
 //! - **scalar** fields → one column each (`name`, `pathway_code`,
 //!   `provider_id`, `provider_name`, `care_setting`);

@@ -10,8 +10,10 @@ import { error } from '@sveltejs/kit';
 export async function load({ fetch }) {
     try {
         // `page.data.title` convention (see `../+layout.svelte`).
+        const { items, truncated } = await api.alerts.list({ fetch });
         return {
-            alerts: await api.alerts.list({ fetch }),
+            alerts: items,
+            historyTruncated: truncated,
             title: 'Alerts · Case Tracking',
         };
     } catch (e) {

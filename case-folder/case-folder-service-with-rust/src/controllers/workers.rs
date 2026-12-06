@@ -72,6 +72,10 @@ pub struct WorkerShow {
     pub patient_folders: Vec<responses::Folder>,
     /// This worker's move log.
     pub moves: Vec<responses::Move>,
+    /// Set when the move history behind this view was cut off; omitted
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_truncated: bool,
 }
 
 /// `GET /api/workers/{id}` — derived worker detail view.
@@ -103,7 +107,8 @@ pub async fn show(
         }
     };
 
-    let all_events = events.list_all().await.unwrap_or_default();
+    let log = events.list_all().await.unwrap_or_default();
+    let all_events = log.moves;
     let worker_moves: Vec<&crate::main_event_service::MoveEvent> = all_events
         .iter()
         .filter(|m| m.worker_id == Some(id))
@@ -145,6 +150,7 @@ pub async fn show(
         moved_folders,
         patient_folders,
         moves,
+        history_truncated: log.truncated,
     })
     .into_response()
 }

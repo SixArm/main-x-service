@@ -1,6 +1,6 @@
 //! Email delivery for magic links.
 //!
-//! The repo ships [`LogMailer`], which writes the link to the tracing
+//! The repo ships [`LogMailer`](crate::auth::mailer::LogMailer), which writes the link to the tracing
 //! log so the sign-in flow works end-to-end with no SMTP server —
 //! mirroring the in-process upstream stubs. A real `SmtpMailer` is a
 //! production task (see `spec/auth.md`).

@@ -18,8 +18,10 @@ use std::fmt;
 
 pub mod audit_log;
 pub mod consumer_offsets;
+pub mod dead_letters;
 pub mod edges;
 pub mod entity_presence;
+pub mod merge_redirects;
 pub mod processed_events;
 pub mod suggestion_runs;
 
@@ -115,6 +117,10 @@ pub async fn delete_all_rows(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
         .execute(db)
         .await?;
     sqlx::query!("DELETE FROM processed_events")
+        .execute(db)
+        .await?;
+    sqlx::query!("DELETE FROM dead_letters").execute(db).await?;
+    sqlx::query!("DELETE FROM merge_redirects")
         .execute(db)
         .await?;
     Ok(())

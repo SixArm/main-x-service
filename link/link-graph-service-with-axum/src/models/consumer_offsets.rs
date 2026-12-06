@@ -11,7 +11,7 @@ use super::ModelResult;
 /// A persisted per-topic offset + freshness watermark row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
-    /// The bus topic (`mxi.<entity>.events`).
+    /// The bus topic (`mxi-<entity>-events`).
     pub topic: String,
     /// The last committed bus offset for this topic.
     pub offset_val: i64,

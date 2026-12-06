@@ -142,6 +142,8 @@ const STRINGS = {
         'common.name': 'الاسم',
         'common.role': 'الدور',
         'common.reason': 'السبب',
+        'common.historyTruncated':
+            'بعض عمليات النقل الأقدم غير معروضة. قد تكون الأعداد والجداول الزمنية والتنبيهات في هذه الصفحة غير مكتملة.',
         'common.movedBy': 'نُقل بواسطة',
         'common.lastMoved': 'آخر نقل',
         'common.nhsNumber': 'رقم NHS',
@@ -746,6 +748,8 @@ const STRINGS = {
         'common.name': 'Enw',
         'common.role': 'Rôl',
         'common.reason': 'Rheswm',
+        'common.historyTruncated':
+            'Nid yw rhai symudiadau hŷn yn cael eu dangos. Gall y cyfrifon, y llinellau amser a\'r rhybuddion ar y dudalen hon fod yn anghyflawn.',
         'common.movedBy': 'Symudwyd gan',
         'common.lastMoved': 'Symudwyd ddiwethaf',
         'common.nhsNumber': 'Rhif GIG',
@@ -1377,6 +1381,8 @@ const STRINGS = {
         'common.name': 'Name',
         'common.role': 'Rolle',
         'common.reason': 'Grund',
+        'common.historyTruncated':
+            'Einige ältere Bewegungen werden nicht angezeigt. Zählungen, Verläufe und Warnungen auf dieser Seite können unvollständig sein.',
         'common.movedBy': 'Verschoben von',
         'common.lastMoved': 'Zuletzt verschoben',
         'common.nhsNumber': 'NHS-Nummer',
@@ -2017,6 +2023,8 @@ const STRINGS = {
         'common.name': 'Name',
         'common.role': 'Role',
         'common.reason': 'Reason',
+        'common.historyTruncated':
+            'Some older moves are not shown. Counts, timelines and alerts on this page may be incomplete.',
         'common.movedBy': 'Moved by',
         'common.lastMoved': 'Last moved',
         'common.nhsNumber': 'NHS Number',
@@ -2671,6 +2679,8 @@ const STRINGS = {
         'common.name': 'Nombre',
         'common.role': 'Función',
         'common.reason': 'Motivo',
+        'common.historyTruncated':
+            'No se muestran algunos movimientos antiguos. Los recuentos, las cronologías y las alertas de esta página pueden estar incompletos.',
         'common.movedBy': 'Movido por',
         'common.lastMoved': 'Último movimiento',
         'common.nhsNumber': 'Número del NHS',
@@ -3315,6 +3325,8 @@ const STRINGS = {
         'common.name': 'Nom',
         'common.role': 'Rôle',
         'common.reason': 'Motif',
+        'common.historyTruncated':
+            'Certains déplacements anciens ne sont pas affichés. Les totaux, les chronologies et les alertes de cette page peuvent être incomplets.',
         'common.movedBy': 'Déplacé par',
         'common.lastMoved': 'Dernier déplacement',
         'common.nhsNumber': 'Numéro NHS',
@@ -3955,6 +3967,8 @@ const STRINGS = {
         'common.name': 'नाम',
         'common.role': 'भूमिका',
         'common.reason': 'कारण',
+        'common.historyTruncated':
+            'कुछ पुराने स्थानांतरण नहीं दिखाए गए हैं। इस पृष्ठ की गिनती, समयरेखा और अलर्ट अधूरे हो सकते हैं।',
         'common.movedBy': 'द्वारा स्थानांतरित',
         'common.lastMoved': 'अंतिम स्थानांतरण',
         'common.nhsNumber': 'NHS नंबर',
@@ -4577,6 +4591,8 @@ const STRINGS = {
         'common.name': '姓名',
         'common.role': '角色',
         'common.reason': '原因',
+        'common.historyTruncated':
+            '部分较早的移动未显示。本页的计数、时间线和警报可能不完整。',
         'common.movedBy': '移动者',
         'common.lastMoved': '最近移动',
         'common.nhsNumber': 'NHS 号码',

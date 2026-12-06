@@ -1,8 +1,8 @@
 //! CSV codec — the operator / spreadsheet format
 //! (`agents/share/bulk-import-export.md` §5).
 //!
-//! CSV is inherently flat, so [`row::BulkCaseRow`](super::row::BulkCaseRow)
-//! is flattened per the shared [`super::columns`] declaration (scalars →
+//! CSV is inherently flat, so `row::BulkCaseRow`
+//! is flattened per the shared `super::columns` declaration (scalars →
 //! columns; arrays and the enum fields → a single JSON-encoded cell).
 //!
 //! The codec round-trips **losslessly** against the JSONL reference: it
@@ -17,7 +17,7 @@
 //! is defined *for this bulk format* with `pid: Option<Uuid>` carrying no
 //! fabricated default, so a parsed row's own `pid.is_none()` already
 //! answers "did this row name an existing record" — see
-//! [`row`](super::row)'s module docs.
+//! `row`'s module docs.
 
 use serde_json::Value;
 

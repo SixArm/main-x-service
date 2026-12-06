@@ -43,7 +43,7 @@ const PHONETIC_CEILING: f64 = 0.95;
 /// engage in practice.
 ///
 /// This is a **scoring-cost** bound, not input validation: an oversized
-/// array is silently truncated (see [`capped`]) rather than rejected,
+/// array is silently truncated (see `capped`) rather than rejected,
 /// since a pure library must never error or panic on merely-large input
 /// (§24). A service-layer caller should still validate and reject an
 /// oversized array before it reaches this crate, exactly as

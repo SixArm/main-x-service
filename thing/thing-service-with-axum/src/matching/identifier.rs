@@ -1,4 +1,4 @@
-//! Identifier matching for [`Thing`](crate::models::thing::Thing) records.
+//! Identifier matching for `Thing` records.
 //!
 //! Identifiers are the second-highest-weighted component (default 0.30) and
 //! the source of the matcher's most powerful rule: a shared *deterministic*

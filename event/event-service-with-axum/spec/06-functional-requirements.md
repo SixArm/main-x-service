@@ -153,7 +153,10 @@ Tantivy across `name`, `alternate_names`, `description`, `keywords`,
 fields for `event_status`, `event_attendance_mode`, `event_type`,
 `in_language`, location city / country / URL, and `start_date`
 (yyyy-mm-dd for range queries). Full-text + fuzzy + boolean.
-Pagination (`offset` + `limit`). Optional masking for events with
+Pages by signed cursor (`limit` default 10, at most 500;
+`Link: rel="next"` while hits follow; a bad `limit` or cursor is a
+`422`). The response MUST say whether the index holds hits after the page
+(`has_more`), since filters and deleted rows shorten pages. Results are ranked by relevance, not by time. Optional masking for events with
 sensitive identifiers or party emails.
 
 ### 6.4 Duplicate detection and merging
@@ -164,6 +167,15 @@ sensitive identifiers or party emails.
   its evidence. Since T-16 identical events with no shared identifier
   are caught too.
 - Explicit `POST /api/events/check-duplicates`.
+- **A proven pair is always flagged (AUD-M18).** A candidate whose
+  evidence is `proven` is returned by `check-duplicates`, refuses a create
+  with `409`, and is queued `pending` by the batch scan **whatever its
+  score**: below the matcher's `threshold_score`, the check's bar, or the
+  request's `threshold`. Its `is_match` and `score` are unchanged. Where a
+  list is capped, proven candidates come first. A pair below the request's
+  `threshold` is never merged or marked `AutoMerged`, whatever
+  `auto_merge_threshold` is. `match` returns it when its score meets the
+  caller's own `threshold`. Test: `tests/identifier_duplicates.rs`.
 - Batch `POST /api/events/deduplicate`.
 - Review queue (`Pending` / `Confirmed` / `Rejected` / `AutoMerged`),
   **persisted** since T-15 (2026-11-10) in the `review_queue` table
@@ -175,8 +187,8 @@ sensitive identifiers or party emails.
   its status, so a person's decision stands. The response returns the
   stored rows, whose ids are stable. `GET /api/events/review-queue`
   lists them newest first (`?status=`, `?limit=` default 100, at most
-  500; a `limit` of `0` or above 500 is a `422`, not clamped; cursor
-  paging comes with repo `tasks.md` CUR-1), and
+  500; a `limit` of `0` or above 500 is a `422`, not clamped; paged by
+  signed cursor, `Link: rel="next"`), and
   `POST /api/events/review-queue/{id}/decision` with `{"status":
   "confirmed" | "rejected"}` decides a `pending` item, first writer
   wins in SQL (`404` unknown id, `422` already decided). A decision
@@ -239,3 +251,23 @@ search returns a `searchset` Bundle. The schema.org/Event →
 `/fhir/*` sits behind the same blanket auth + ABAC guard as `/api/*`
 when `EVENT_REQUIRE_AUTH` is on; `GET /fhir/metadata` is public.
 
+### Duplicate candidates by identifier
+
+Every event not deleted that holds one of the probe's identifier values MUST
+be scored whatever its name or date (up to 1,000). Being compared does not
+itself flag a pair: the matcher's score decides.
+
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` active records (1 to 1,000, default 1,000) as
+scan probes, in id order, and compares each with the next `max_candidates` of
+them. Unless that compares every pair of active records, each probe MUST also
+be compared with its blocked candidates anywhere in the registry (as
+`check-duplicates`). The response MUST carry `next_after` while records are
+left, which the request's `after` continues from (AUD-M22), so calling until
+it is absent takes every record active throughout as a probe. A `limit` out of
+range or an unknown `after` is a `422`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).

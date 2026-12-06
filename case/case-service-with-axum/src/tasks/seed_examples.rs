@@ -8,7 +8,7 @@
 //!
 //! ## Why this bypasses `POST /api/cases`
 //!
-//! This task calls the **model-layer create** ([`cases::Model::create`])
+//! This task calls the **model-layer create** (`cases::Model::create`)
 //! directly rather than the HTTP create handler. That insert has no
 //! duplicate check, and — because it is called with the pooled
 //! connection rather than through `streaming::create_and_emit` — writes

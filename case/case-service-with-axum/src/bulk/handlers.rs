@@ -10,12 +10,12 @@
 //! ```
 //!
 //! Submits are async: a handler stores the input (import), inserts a
-//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`], and returns
+//! `queued` `bulk_jobs` row, enqueues the [`BulkJobWorker`](crate::bulk::worker::BulkJobWorker), and returns
 //! `202 Accepted` with the job id. `POST /import` is a declared
 //! destructive named POST ([`crate::auth::DESTRUCTIVE_POST_SUFFIXES`]
 //! already lists `/import`, anticipating exactly this rollout); the
 //! privileged export paths (unmasked `full` / `include_soft_deleted`)
-//! are gated explicitly in [`export_case`] (see [`crate::bulk`]'s module
+//! are gated explicitly in `export_case` (see [`crate::bulk`]'s module
 //! docs, "Export governance").
 
 use authentication_verifier::Action;

@@ -118,7 +118,8 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    the merged payload as its `new` value) and a `merged_into` action
    against the duplicate pid (recording that it was folded away); it
    publishes a `Merged` event for the survivor and a `Deleted` event for
-   the duplicate.
+   the duplicate. The `Merged` envelope carries `merged_from`, the
+   duplicate's pid.
 9. `GET /api/cases/audit/recent` + `/{pid}/audit` — audit-log query;
    `GET /api/cases/events/recent` — in-memory event stream. Each
    create/update/delete writes one `audit_logs` row and publishes a
@@ -208,6 +209,20 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
     `pending`). `GET /api/cases/review-queue` returns each item's
     `evidence` (`null` for a row queued before evidence was recorded).
 
+### Batch deduplication coverage (`tasks.md` AUD-M19)
+
+A request takes up to `limit` records (1 to 1,000, default 1,000) as scan
+probes, newest first, and compares each with its search candidates anywhere
+in the registry, so `all_pairs_compared` is always `false`. While records
+are left the response MUST carry `next_after`, which `after` continues from
+(AUD-M22). Calling until `next_after` is absent takes every
+record active throughout as a probe. A `limit` out of range or an unknown
+`after` is a `422`. An unavailable search index is a `503`. A `deduplicate` response MUST say how much was
+covered: `all_records_scanned` (every active record was loaded as a scan
+probe) and `all_pairs_compared` (every pair of active records was scored). A
+run with either `false` does not show that the registry has no other
+duplicates. No total is returned (`agents/share/restful.md`).
+
 ## 7. Non-functional requirements
 
 controller-style; Postgres persistence; deterministic matching via the
@@ -249,6 +264,59 @@ relay poll interval. `CASE_EVENT_RETENTION_DAYS` (default `7`) — outbox
 row TTL, **enforced by the relay**: it periodically deletes rows with
 `published_at < now() - INTERVAL '<n>'` (§3). Plus axa's own
 `DB_URL` etc.
+
+### Search catch-up (`tasks.md` AUD-G9)
+
+The index write runs on a blocking thread (`spawn_blocking`), never on the
+async runtime, so a slow write cannot hold up a request waiting for a
+database connection.
+A request's own index write (create, update, delete, merge, erasure) does
+the same, and the response waits for it (AUD-M21).
+
+Each replica keeps its own index. A write the replica missed, or one made by
+another replica or in SQL, MUST reach it without a rebuild, normally within
+5 seconds: undeleted cases are indexed again and deleted ones removed.
+A change that commits late MUST still be read, and a failed index write MUST
+NOT move the replica's cursor past it. A payload that cannot be read is
+removed from the index, logged and counted, and MUST NOT hold the cursor back.
+
+A trigger records in `case_search_changes` the writing transaction's
+id and time on every `cases` write. The time is kept there because no
+statement advances `cases.updated_at`. `search_sync::spawn` reads
+changes in `(change_xid, pid)` order and saves its cursor in
+`.search_sync_watermark.json` inside `CASE_SEARCH_INDEX_PATH`, never
+past the oldest transaction running when the pass began. A cursor ahead of the
+database (a restore or a new cluster) is discarded, and ids carried over by a
+logical restore are re-stamped. A replica with no cursor reads every
+case. `GET /metrics.prom` reports
+`case_search_index_lag_seconds`,
+`case_search_index_pending_records`,
+`case_search_index_failures_total` and
+`case_search_sync_batches_total`.
+
+`CASE_SEARCH_SYNC_INTERVAL_MS` (default `1000`; `0` turns catch-up
+off) and `CASE_SEARCH_SYNC_BATCH_SIZE` (default `200`, at least 1) set
+the pace. An invalid value stops the boot. Erasure reaches other replicas the
+same way, since it writes the row.
+
+Case data is personal, and a payload parse error can quote it, so catch-up
+logs an unreadable record by `pid` only.
+
+### Request metrics
+
+Every answer MUST be counted in `http_requests_total` on
+`GET /metrics.prom`, labelled `method`, `path`, `status`, where `path` is the matched route
+template, or `unmatched`: never a raw path. Refusals, rate limits,
+timeouts and caught panics count too.
+
+### Outbox metrics
+
+`GET /metrics.prom` MUST report the event outbox, whether or not a relay
+runs: `case_outbox_pending` (unpublished rows, counted up to 100000),
+`case_outbox_oldest_pending_age_seconds`, `case_outbox_sample_ok` (0 when
+the backlog could not be read within two seconds) and
+`case_outbox_send_failures_total` (failed sends by this process's relay).
+A failed read MUST NOT fail the scrape.
 
 ## 8. Architecture
 
@@ -299,6 +367,11 @@ The write path is **optimistic**:
 validate edge kind + `to_ref` → upsert into `entity_links` → publish
 `linked` event → audit → Response. No cross-service call, so latency and
 availability are unaffected by the target service's state.
+
+**Merge:** a case merge moves the merged case's live edges to the
+survivor in the merge transaction
+([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)),
+auditing each and emitting `linked` or `unlinked`.
 
 **Unlink:** HTTP DELETE `/api/cases/{pid}/links/{id}` → authorise →
 soft-delete the row (`deleted_at`) → publish `unlinked` event → audit →
@@ -1506,7 +1579,7 @@ the other v1 edge kinds even though it shares the same edge shape.
   `topic_producer`, held for the sink's lifetime), partitioned by record
   `pid` per §7. Config: `CASE_FLUVIO_ENDPOINT` (the broker's SC address;
   unset ⇒ `LoggingSink`, unchanged default behaviour) and
-  `CASE_EVENT_TOPIC` (default `mxi.case.events`). **No silent fallback**:
+  `CASE_EVENT_TOPIC` (default `mxi-case-events`). **No silent fallback**:
   an endpoint configured **without** the `fluvio` feature refuses to
   start the relay at all (logged at `error`), rather than a
   `LoggingSink` masquerade that would mark outbox rows `published_at`
@@ -1514,7 +1587,7 @@ the other v1 edge kinds even though it shares the same edge shape.
   shape as the family's artifact-store "no fallback on an explicit
   backend choice" rule (`agents/share/bulk-import-export.md` §12). The
   initial connection retries indefinitely rather than falling back, for
-  the same reason. `compose.fluvio.yaml` + `Dockerfile.fluvio-cli`
+  the same reason. `compose.fluvio.yaml` + `ci/fluvio/`
   provision a local SC+SPU broker (Fluvio's own documented Docker
   Compose layout, translated to this repo's Podman conventions) for
   opt-in manual runs; **not** wired into any automated CI stage. Tests:
@@ -1881,3 +1954,10 @@ checkpoints, keyed MAC, SBOM (§12.0/§12.0.1, 2026-07-25..27), FHIR R5
 ## 18. Change control
 
 Update this spec with any behavioural change; bump `CHANGELOG.md`.
+
+### Duplicate candidates among namesakes
+
+Duplicate detection scores up to 200 search candidates. When there are 200 it
+MUST also score every case not deleted with exactly the probe's title,
+ignoring case, up to 1,000, with a warning at that limit. A duplicate check
+returns at most 200 results.

@@ -10,6 +10,8 @@
 // `token` override, if ever passed. See
 // `agents/share/authentication-sessions.md`.
 
+import { csrfHeader } from "#lib/csrf.js";
+
 /** Construction options for {@link ApiClient}. */
 export interface ClientOptions {
   /** Service origin, e.g. `http://localhost:5150`; trailing slashes are trimmed. */
@@ -174,6 +176,7 @@ export class ApiClient {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       accept: "application/json",
+      ...csrfHeader(method),
       ...opts.headers,
     };
     // The BFF proxy injects the bearer server-side; this client sends a

@@ -22,6 +22,7 @@ export async function load({ fetch }) {
             cabinets: places.cabinets,
             folders: folders.items,
             moves: moves.items,
+            historyTruncated: stats.historyTruncated || moves.truncated,
             volumes: volumes.items,
             title: 'Reports · Case Tracking',
         };

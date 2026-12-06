@@ -1,6 +1,6 @@
 //! Pairwise place matching: per-component similarity plus weighted scoring.
 //!
-//! This module turns two [`Place`](crate::models::place::Place) records into
+//! This module turns two [`Place`] records into
 //! a confidence score in `[0.0, 1.0]`. The component submodules each score
 //! one facet; [`scoring`] combines them with configurable weights and a
 //! confidence classification, applying a deterministic GLN short-circuit and
@@ -11,12 +11,12 @@
 //! - [`geo`] — Haversine-distance geo similarity (with decay and radius helpers).
 //! - [`identifier`] — exact identifier match, with GLN special-casing.
 //! - [`phonetic`] — Soundex codes for sounds-alike name matching.
-//! - [`scoring`] — the [`compute_match`](scoring::compute_match) entry point.
+//! - [`scoring`] — the [`compute_match`] entry point.
 //! - [`adapter`] — projection to the canonical `place-matcher` crate.
 //! - [`frequency`] — value frequencies for the match evidence.
 //!
 //! **Score and evidence.** The service ranks and thresholds on its own
-//! [`compute_match`](scoring::compute_match) score. Beside it,
+//! [`compute_match`] score. Beside it,
 //! [`PlaceMatcher::evaluate`] carries the matcher crate's
 //! [`Evidence`] (`agents/share/match-evidence.md`): how much the data
 //! *proves*, and whether a hard fact contradicts the pair. Only a
@@ -72,7 +72,7 @@ impl ScoredPair {
 /// Service-tier matcher facade carried by the REST
 /// [`AppState`](crate::api::rest::AppState).
 ///
-/// Wraps the native weighted [`compute_match`](scoring::compute_match)
+/// Wraps the native weighted [`compute_match`]
 /// scorer with a configurable `is_match` threshold so handlers have one
 /// entry point for scoring and classification.
 pub struct PlaceMatcher {
@@ -117,7 +117,7 @@ impl PlaceMatcher {
         ScoredPair { result, evidence }
     }
 
-    /// Score two places, returning the full [`MatchResult`](scoring::MatchResult).
+    /// Score two places, returning the full [`MatchResult`].
     #[must_use]
     pub fn score(&self, a: &Place, b: &Place) -> MatchResult {
         compute_match(a, b, &self.weights)

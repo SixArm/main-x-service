@@ -138,7 +138,10 @@ async fn create(State(state): State<AppState>, body: axum::body::Bytes) -> Respo
     }
     match state.event_repository.create(&event).await {
         Ok(stored) => {
-            if let Err(e) = state.search_engine.index_event(&stored) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+                crate::metrics::METRICS
+                    .event_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to index event (fhir): {}", e);
             }
             let pid = stored.id.to_string();
@@ -209,7 +212,10 @@ async fn update(
     event.id = uuid;
     match state.event_repository.update(&event).await {
         Ok(stored) => {
-            if let Err(e) = state.search_engine.index_event(&stored) {
+            if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+                crate::metrics::METRICS
+                    .event_search_index_failures_total
+                    .inc();
                 tracing::warn!("Failed to update event in search index (fhir): {}", e);
             }
             fhir_json(StatusCode::OK, &to_fhir_appointment(&stored))
@@ -246,7 +252,11 @@ async fn remove(Path(id): Path<String>, State(state): State<AppState>) -> Respon
             e.to_string(),
         );
     }
-    if let Err(e) = state.search_engine.delete_event(&uuid.to_string()) {
+    if let Err(e) = crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await
+    {
+        crate::metrics::METRICS
+            .event_search_index_failures_total
+            .inc();
         tracing::warn!("Failed to delete event from search index (fhir): {}", e);
     }
     fhir_response(StatusCode::NO_CONTENT, Vec::new(), None)

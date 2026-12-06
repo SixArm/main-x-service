@@ -5,11 +5,11 @@
 //! `query_as!` / `query_scalar!` literal so the compiler checks it against
 //! the schema.
 //!
-//! [`create_connection`] builds a pooled [`PgPool`] from
-//! [`DatabaseConfig`]. The submodules cover the row structs ([`models`]),
-//! the repository trait and its implementation ([`repositories`]:
-//! [`PersonRepository`] / [`PgPersonRepository`]), and the HIPAA-style
-//! [`AuditLogRepository`] ([`audit`]). The key traits and types are
+//! [`create_connection`](crate::db::create_connection) builds a pooled `PgPool` from
+//! [`DatabaseConfig`](crate::config::DatabaseConfig). The submodules cover the row structs ([`models`]),
+//! the repository trait and its implementation (`repositories`:
+//! [`PersonRepository`](crate::db::repositories::PersonRepository) / [`PgPersonRepository`](crate::db::repositories::PgPersonRepository)), and the HIPAA-style
+//! [`AuditLogRepository`](crate::db::audit::AuditLogRepository) ([`audit`](crate::db::audit)). The key traits and types are
 //! re-exported here for convenience.
 
 use sqlx::PgPool;
@@ -52,7 +52,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 /// Applies the configured min/max pool sizes. Connection errors are
 /// mapped to [`crate::Error::Pool`]. The returned [`PgPool`] is cheap to
 /// clone and is shared across handlers via
-/// [`AppState`](crate::api::rest::state::AppState).
+/// `AppState`.
 ///
 /// # Errors
 ///

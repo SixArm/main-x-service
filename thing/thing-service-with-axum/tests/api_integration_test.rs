@@ -349,3 +349,65 @@ async fn a_written_record_verifies() {
         "a row edited in SQL must be flagged: {report}"
     );
 }
+
+/// AUD-C11: a soft-deleted thing is still verified. It used to be skipped,
+/// so an edit to it, or a deletion made in SQL, went unseen.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL database"]
+async fn a_deleted_record_is_still_verified() {
+    let app = test_router().await;
+    let name = format!("Deleted {}", uuid::Uuid::new_v4().simple());
+    let (status, created) = post_things(&app, &json!({ "name": name })).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["data"]["id"]
+        .as_str()
+        .or_else(|| created["id"].as_str())
+        .expect("an id")
+        .to_owned();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/things/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{:?}", response.status());
+
+    let mismatched = |report: &Value| {
+        report["mismatched"]
+            .as_array()
+            .expect("a mismatched list")
+            .iter()
+            .any(|m| m["id"] == id.as_str())
+    };
+    let (_, _, report) = get_things(&app, "/api/records/verify?limit=1000").await;
+    assert!(
+        !mismatched(&report),
+        "a deletion the service made must verify: {report}"
+    );
+
+    let pool = sqlx::PgPool::connect(&std::env::var("DB_URL").expect("DB_URL"))
+        .await
+        .expect("connect for the tamper step");
+    let uuid = uuid::Uuid::parse_str(&id).unwrap();
+    sqlx::query("UPDATE things SET name = name || ' (edited in SQL)' WHERE id = $1")
+        .bind(uuid)
+        .execute(&pool)
+        .await
+        .expect("tamper with the row");
+    let (_, _, report) = get_things(&app, "/api/records/verify?limit=1000").await;
+    let flagged = mismatched(&report);
+    sqlx::query("DELETE FROM things WHERE id = $1")
+        .bind(uuid)
+        .execute(&pool)
+        .await
+        .expect("purge");
+    assert!(
+        flagged,
+        "an edit to a deleted record must be flagged: {report}"
+    );
+}

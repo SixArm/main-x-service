@@ -33,7 +33,7 @@
 //! Erasure and an immutable trail collide. The resolution
 //! (`agents/share/compliance-for-healthcare.md` §2.2) is **redaction**: a
 //! row's content is destroyed and `redacted_at` is stamped, while its
-//! stored `hash` and `prev_hash` survive. [`verify`] then skips the
+//! stored `hash` and `prev_hash` survive. `verify` then skips the
 //! content check for that row but still checks its **linkage**, so the
 //! chain remains verifiable end to end and still proves the event
 //! occurred — without retaining the erased data.
@@ -63,7 +63,7 @@ const SEP: char = '\u{1f}';
 /// The fields one audit row binds into its chain hash.
 #[derive(Debug, Clone, Copy)]
 pub struct ChainInput<'a> {
-    /// The preceding row's [`ChainInput::hash`], or `None` for the genesis row.
+    /// The preceding row's `ChainInput::hash`, or `None` for the genesis row.
     pub prev_hash: Option<&'a str>,
     /// The care-pathway `pid` the entry concerns.
     pub entity_pid: Uuid,

@@ -276,6 +276,23 @@ referencing `merged_from` to `pid`, centrally, in one handler. (With
 decentralised links this fix-up would have to fan out to every service
 holding such an edge — a strong reason the graph is aggregated.)
 
+**The originating service moves its own edges too.** In the merge
+transaction, person, worker and case give each live outbound edge of the
+merged record to the survivor, keeping its id, and emit `linked` for it
+after `merged`. Where the survivor already holds the same
+`(kind, to_ref, valid_from)`, live or withdrawn, the survivor's row
+stands: the other edge is withdrawn and emits `unlinked`. So a
+withdrawal on the survivor is never undone by a merge.
+
+An edge another service holds that **points at** the merged record keeps
+its `to_ref` there. The aggregator therefore **remembers each merge**
+(`merge_redirects`) and stores every edge that arrives later, from a
+topic or from a reconciliation pull, against the survivor. So the order in
+which topics are read does not matter, and edges rebuilt from the services
+name the survivor. A database rebuilt from nothing learns the merges only
+from the `merged` events, so rebuild it by replaying the topics, or keep
+`merge_redirects` when clearing the other tables.
+
 ## 6. Eventual consistency & freshness
 
 The read-model trails the writes by the bus delivery lag. The spec makes

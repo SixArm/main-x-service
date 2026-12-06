@@ -1,9 +1,9 @@
 //! HL7 FHIR R5 interop for the `Device` resource.
 //!
 //! Maps the stored [`crate::models::thing::Thing`] DTO to the wire-level
-//! [`resources::FhirDevice`] and back: [`to_fhir_device`] for outbound
-//! responses and [`from_fhir_device`] for inbound requests. Resource
-//! shapes live in [`resources`], search-parameter parsing in [`search`],
+//! [`resources::FhirDevice`](crate::fhir::resources::FhirDevice) and back: [`to_fhir_device`](crate::fhir::to_fhir_device) for outbound
+//! responses and [`from_fhir_device`](crate::fhir::from_fhir_device) for inbound requests. Resource
+//! shapes live in [`resources`](crate::fhir::resources), search-parameter parsing in [`search`],
 //! and the mounted Axum endpoints in [`crate::controllers::fhir`]. This
 //! follows the family FHIR contract
 //! ([`agents/share/fhir.md`](../../../../agents/share/fhir.md), `medium`
@@ -11,7 +11,7 @@
 //! only partly populated).
 //!
 //! Conversions are **lossy where the DTO has no FHIR home** — documented
-//! inline and gathered in [`from_fhir_device`]'s doc — never silent.
+//! inline and gathered in [`from_fhir_device`](crate::fhir::from_fhir_device)'s doc — never silent.
 //! `Substance`/`Medication` (the other FHIR device-adjacent resources)
 //! are out of v1 scope.
 

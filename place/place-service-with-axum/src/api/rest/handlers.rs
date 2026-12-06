@@ -134,7 +134,7 @@ pub async fn metrics_prom() -> impl IntoResponse {
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::METRICS.render(),
+        crate::metrics::METRICS.render() + &crate::outbox_metrics::scrape().await,
     )
 }
 
@@ -191,7 +191,14 @@ pub async fn create_place(
 
     match state.place_repository.create(&place).await {
         Ok(stored) => {
-            let _ = state.search_engine.index_place(&stored);
+            if let Err(error) =
+                crate::search::index_off_runtime(&state.search_engine, &stored).await
+            {
+                crate::metrics::METRICS
+                    .place_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index index_place failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(PlaceEvent::new(
@@ -246,8 +253,22 @@ pub async fn update_place(
     let old = state.place_repository.get_by_id(&id).await.ok().flatten();
     match state.place_repository.update(&place).await {
         Ok(stored) => {
-            let _ = state.search_engine.delete_place(&id.to_string());
-            let _ = state.search_engine.index_place(&stored);
+            if let Err(error) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .place_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index delete_place failed");
+            }
+            if let Err(error) =
+                crate::search::index_off_runtime(&state.search_engine, &stored).await
+            {
+                crate::metrics::METRICS
+                    .place_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index index_place failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(PlaceEvent::new(
@@ -281,7 +302,14 @@ pub async fn delete_place(
     let old = state.place_repository.get_by_id(&id).await.ok().flatten();
     match state.place_repository.soft_delete(&id).await {
         Ok(()) => {
-            let _ = state.search_engine.delete_place(&id.to_string());
+            if let Err(error) =
+                crate::search::delete_off_runtime(&state.search_engine, &id.to_string()).await
+            {
+                crate::metrics::METRICS
+                    .place_search_index_failures_total
+                    .inc();
+                tracing::warn!(%error, "search index delete_place failed");
+            }
             let _ = state
                 .event_publisher
                 .publish(PlaceEvent::new(
@@ -358,6 +386,10 @@ pub async fn search_places(
     OriginalUri(uri): OriginalUri,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
+    // Observed when it drops, on every way out.
+    let _timer = crate::metrics::METRICS
+        .place_search_duration_seconds
+        .start_timer();
     let page = match page_of(
         &uri,
         limits(SEARCH_DEFAULT_LIMIT as u64, SEARCH_MAX_LIMIT as u64),
@@ -713,7 +745,7 @@ pub async fn places_in_bbox_geojson(
 
 // ─── Match evidence (OpenAPI shapes) ────────────────────────────────────────
 
-/// `OpenAPI` shape of the matcher's [`MatchStrength`]
+/// `OpenAPI` shape of the matcher's `MatchStrength`
 /// (`agents/share/match-evidence.md` §4). Only `proven` permits an
 /// automatic merge.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -782,6 +814,68 @@ pub struct ScoredCandidate {
     pub evidence: Evidence,
 }
 
+/// Name-search hits scored per probe, and the most candidates returned.
+const NAME_BLOCK: usize = 50;
+
+/// Most records sharing the probe's exact name that are also scored.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against a probe: those chosen by its name, and every
+/// record sharing a GLN with it.
+async fn candidate_ids(state: &AppState, place: &Place) -> Vec<Uuid> {
+    let mut ids = name_candidate_ids(state, &place.name).await;
+    // A shared GLN is decisive whatever the record is called.
+    let glns: Vec<String> = crate::matching::identifier::glns(
+        place.global_location_number.as_deref(),
+        &place.identifiers,
+    )
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    if glns.is_empty() {
+        return ids;
+    }
+    match crate::db::ids_with_gln(&state.db, &glns, SAME_NAME_MAX).await {
+        Ok(shared) => {
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(shared.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "GLN lookup failed"),
+    }
+    ids
+}
+
+/// The candidates chosen by name: the name-search hits and, when that block
+/// is full and so may have left some out, every record with exactly that name.
+async fn name_candidate_ids(state: &AppState, name: &str) -> Vec<Uuid> {
+    let hits = state
+        .search_engine
+        .search_by_name(name, NAME_BLOCK)
+        .unwrap_or_default();
+    let full = hits.len() >= NAME_BLOCK;
+    let mut ids: Vec<Uuid> = hits
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    if !full {
+        return ids;
+    }
+    match crate::db::ids_with_name(&state.db, name, SAME_NAME_MAX).await {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more records share this name than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+            ids.extend(same.into_iter().filter(|id| !seen.contains(id)));
+        }
+        Err(error) => tracing::warn!(%error, "same-name lookup failed"),
+    }
+    ids
+}
+
 /// Score a request place against existing records, returning candidates
 /// sorted by descending score.
 ///
@@ -798,17 +892,11 @@ async fn find_candidates(
     place: &Place,
     mask_sensitive: bool,
 ) -> Vec<ScoredCandidate> {
-    let ids = state
-        .search_engine
-        .search_by_name(&place.name, 50)
-        .unwrap_or_default();
+    let ids = candidate_ids(state, place).await;
     // Cached shares; never waits on a rebuild (`matching::frequency`).
     let frequencies = state.frequencies.get(&state.db);
     let mut out = Vec::new();
-    for id in ids {
-        let Ok(uuid) = Uuid::parse_str(&id) else {
-            continue;
-        };
+    for uuid in ids {
         if uuid == place.id {
             continue;
         }
@@ -833,6 +921,7 @@ async fn find_candidates(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    out.truncate(NAME_BLOCK);
     out
 }
 
@@ -850,6 +939,7 @@ pub async fn match_place(
     Json(place): Json<Place>,
 ) -> impl IntoResponse {
     let candidates = find_candidates(&state, &place, false).await;
+    crate::metrics::METRICS.record_match(candidates.iter().map(|c| c.score));
     ok(StatusCode::OK, candidates)
 }
 
@@ -964,10 +1054,27 @@ pub async fn merge_places(
     // Soft-delete the duplicate and, under the outbox transport, atomically
     // enqueue the `Merged` (survivor, carrying the duplicate's pid) and
     // `Deleted` (duplicate) outbox rows in one transaction.
-    if let Err(e) = state.place_repository.merge(&main, &dup.id).await {
-        return fail(&e);
+    let stored = match state.place_repository.merge(&main, &dup.id).await {
+        Ok(stored) => stored,
+        Err(e) => {
+            return fail(&e);
+        }
+    };
+    if let Err(error) =
+        crate::search::delete_off_runtime(&state.search_engine, &dup.id.to_string()).await
+    {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index delete_place failed");
     }
-    let _ = state.search_engine.delete_place(&dup.id.to_string());
+    // The survivor gained the duplicate's names, identifiers and keywords.
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+        crate::metrics::METRICS
+            .place_search_index_failures_total
+            .inc();
+        tracing::warn!(%error, "search index of merge survivor failed");
+    }
 
     let record = MergeRecord {
         id: Uuid::new_v4(),
@@ -1018,6 +1125,9 @@ pub struct BatchDeduplicationRequest {
     /// or `contradicted` pair stays `pending` at any score.
     #[serde(default)]
     pub auto_merge_threshold: Option<f64>,
+    /// Continue after this record: the previous response's `next_after`.
+    #[serde(default)]
+    pub after: Option<Uuid>,
 }
 
 /// Default [`BatchDeduplicationRequest::auto_merge_threshold`], the
@@ -1062,12 +1172,12 @@ pub struct ReviewQueueItem {
     pub place_id_b: Uuid,
     /// Overall match score for the pair, in `[0.0, 1.0]`.
     pub match_score: f64,
-    /// Confidence band label (lowercased [`MatchConfidence`] variant).
+    /// Confidence band label (lowercased `MatchConfidence` variant).
     pub match_quality: String,
     /// How the pair was detected (always `batch_deduplication` here).
     pub detection_method: String,
     /// Per-component score breakdown explaining [`match_score`](Self::match_score)
-    /// (spec §13 T-14) — the matcher's own [`MatchBreakdown`](crate::matching::scoring::MatchBreakdown),
+    /// (spec §13 T-14) — the matcher's own `MatchBreakdown`,
     /// serialized verbatim. `None` only for a row scanned before this field
     /// existed.
     pub score_breakdown: Option<serde_json::Value>,
@@ -1093,6 +1203,15 @@ pub struct ReviewQueueItem {
 pub struct BatchDeduplicationResponse {
     /// Number of places scanned.
     pub places_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    pub all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    pub all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<Uuid>,
     /// Number of duplicate pairs found.
     pub duplicates_found: usize,
     /// Number of pairs marked `automerged`: score at or above the
@@ -1106,6 +1225,7 @@ pub struct BatchDeduplicationResponse {
 }
 
 /// Batch deduplication scan over all active places.
+#[allow(clippy::too_many_lines)] // linear scan, persist, report
 #[utoipa::path(post, path = "/api/places/deduplicate", tag = "matching",
     request_body = BatchDeduplicationRequest,
     responses((status = 200, body = BatchDeduplicationResponse)))]
@@ -1125,45 +1245,103 @@ pub async fn deduplicate(
     let auto_merge_threshold = req
         .auto_merge_threshold
         .unwrap_or(DEFAULT_AUTO_MERGE_THRESHOLD);
-    let places = match state.place_repository.list(limit, 0).await {
+    if limit == 0 {
+        return ApiProblem::new("validation", "max_candidates must be at least 1")
+            .respond(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if let Some(after) = req.after {
+        match state.place_repository.row_exists(&after).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return ApiProblem::new("validation", "after names no place")
+                    .respond(StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            Err(e) => return fail(&e),
+        }
+    }
+    // One more than the scan takes, to tell whether any are left.
+    let mut places = match state
+        .place_repository
+        .list_before(req.after, limit + 1)
+        .await
+    {
         Ok(rows) => rows,
         Err(e) => return fail(&e),
     };
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    let more = places.len() > take;
+    places.truncate(take);
+    let next_after = if more {
+        places.last().map(|record| record.id)
+    } else {
+        None
+    };
+    let all_records_scanned = req.after.is_none() && !more;
+    let scanned = places.len();
+    // With records outside this page, find each probe's likely duplicates
+    // among them, as `check-duplicates` does.
+    let mut outside: Vec<(usize, usize)> = Vec::new();
+    if !all_records_scanned {
+        let page: std::collections::HashSet<Uuid> = places.iter().map(|r| r.id).collect();
+        // Where each record outside the page was loaded to.
+        let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
+        for i in 0..scanned {
+            for id in candidate_ids(&state, &places[i]).await {
+                if page.contains(&id) {
+                    continue;
+                }
+                let j = if let Some(j) = at.get(&id) {
+                    *j
+                } else {
+                    let record = match state.place_repository.get_by_id(&id).await {
+                        Ok(Some(record)) => record,
+                        // Deleted, or the index lags the table.
+                        Ok(None) => continue,
+                        Err(e) => return fail(&e),
+                    };
+                    at.insert(id, places.len());
+                    places.push(record);
+                    places.len() - 1
+                };
+                outside.push((i, j));
+            }
+            tokio::task::yield_now().await;
+        }
+    }
     // Value frequencies from the records this scan loaded; below
     // MIN_FREQUENCY_POPULATION this is NoFrequencies.
     let frequencies = crate::matching::frequency::Frequencies::from_places(&places);
     let mut review_items = Vec::new();
-    // Upper-triangular pair iteration: j starts at i+1 so each pair is
-    // scored once and no record is compared with itself. Every pair at
-    // or above the threshold becomes a review item; it is marked
-    // `automerged` only when the score clears the auto-merge threshold
-    // AND the evidence is `proven` (match-evidence.md §4). Everything
-    // else, `consistent` and `contradicted` included, stays `pending`.
-    for i in 0..places.len() {
-        for j in (i + 1)..places.len() {
-            let pair = state.matcher.evaluate(&places[i], &places[j], &frequencies);
-            let result = &pair.result;
-            if result.score >= threshold {
-                let status = if pair.may_auto_merge(auto_merge_threshold) {
-                    ReviewStatus::AutoMerged
-                } else {
-                    ReviewStatus::Pending
-                };
-                review_items.push(ReviewQueueItem {
-                    id: Uuid::new_v4(),
-                    place_id_a: places[i].id,
-                    place_id_b: places[j].id,
-                    match_score: result.score,
-                    match_quality: confidence_label(&result.confidence).to_string(),
-                    detection_method: "batch_deduplication".to_string(),
-                    score_breakdown: serde_json::to_value(&result.breakdown).ok(),
-                    evidence: Some(pair.evidence.clone()),
-                    status,
-                    reviewed_by: None,
-                    created_at: chrono::Utc::now(),
-                    reviewed_at: None,
-                });
-            }
+    // Upper-triangular over the page, so each pair is scored once and no
+    // record is compared with itself; then the pairs reaching out. Every
+    // pair at or above the threshold becomes a review item; it is marked
+    // `automerged` only when the score clears the auto-merge threshold AND
+    // the evidence is `proven` (match-evidence.md §4). Everything else,
+    // `consistent` and `contradicted` included, stays `pending`.
+    let within = (0..scanned).flat_map(|i| (i + 1..scanned).map(move |j| (i, j)));
+    for (i, j) in within.chain(outside) {
+        let pair = state.matcher.evaluate(&places[i], &places[j], &frequencies);
+        let result = &pair.result;
+        if result.score >= threshold {
+            let status = if pair.may_auto_merge(auto_merge_threshold) {
+                ReviewStatus::AutoMerged
+            } else {
+                ReviewStatus::Pending
+            };
+            review_items.push(ReviewQueueItem {
+                id: Uuid::new_v4(),
+                place_id_a: places[i].id,
+                place_id_b: places[j].id,
+                match_score: result.score,
+                match_quality: confidence_label(&result.confidence).to_string(),
+                detection_method: "batch_deduplication".to_string(),
+                score_breakdown: serde_json::to_value(&result.breakdown).ok(),
+                evidence: Some(pair.evidence.clone()),
+                status,
+                reviewed_by: None,
+                created_at: chrono::Utc::now(),
+                reviewed_at: None,
+            });
         }
     }
     // Persist the scan into the stored review queue: normalized-pair
@@ -1210,7 +1388,11 @@ pub async fn deduplicate(
     ok(
         StatusCode::OK,
         BatchDeduplicationResponse {
-            places_scanned: places.len(),
+            places_scanned: scanned,
+            all_records_scanned,
+            // Every pair is scored only when one page held every record.
+            all_pairs_compared: all_records_scanned,
+            next_after,
             duplicates_found,
             auto_merged,
             queued_for_review,
@@ -1553,7 +1735,7 @@ pub async fn verify_record_integrity(
     // which is the whole point, since an identifier edit lives there.
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
-        match state.place_repository.get_by_id(&row.id).await {
+        match crate::db::read_for_verification(&state.db, row.id).await {
             Ok(Some(place)) => records.push(crate::compliance::record_integrity::StoredRecord {
                 place,
                 sha256: row.content_hash,
@@ -1561,9 +1743,8 @@ pub async fn verify_record_integrity(
                 mac: row.content_mac,
                 is_deleted: row.is_deleted,
             }),
-            // A row that vanished between the two queries, or is
-            // soft-deleted (the getter hides those), is skipped rather
-            // than reported: neither is a finding.
+            // A row that vanished between the two queries is skipped
+            // rather than reported: it is not a finding.
             Ok(None) => {}
             Err(e) => {
                 return ApiProblem::new(

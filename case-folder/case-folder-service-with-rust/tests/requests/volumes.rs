@@ -437,3 +437,70 @@ async fn list_volumes_filters_by_nhs_number_and_term() {
     })
     .await;
 }
+
+/// Pins: a volume move stops, with a `503`, at a folder whose cabinet
+/// cannot be updated; the volume is not repointed (AUD-G5).
+#[tokio::test]
+#[serial]
+async fn move_volume_stops_when_a_folder_cannot_be_updated() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, folders, from, to) = two_folder_volume(&request, "VU").await;
+        let body = serde_json::json!({ "to_cabinet_id": to.id.to_string() });
+
+        super::main_thing_service().set_cabinet_update_fails(true);
+        let failed = request
+            .post(&format!("/api/volumes/{id}/move"))
+            .json(&body)
+            .await;
+        super::main_thing_service().set_cabinet_update_fails(false);
+
+        assert_eq!(failed.status_code(), 503);
+        let message = failed.json::<serde_json::Value>()["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("0 of 2"), "{message}");
+        assert_eq!(volume_cabinet(&id).await, Some(from.id));
+
+        let retried = request
+            .post(&format!("/api/volumes/{id}/move"))
+            .json(&body)
+            .await;
+        assert_eq!(retried.status_code(), 200);
+        let stored = super::main_thing_service().snapshot();
+        for fid in folders {
+            let f = stored.iter().find(|f| f.id == fid).unwrap();
+            assert_eq!(f.cabinet_id, Some(to.id));
+        }
+    })
+    .await;
+}
+
+/// Pins: the volume's own pointer failing is a `503` too, not a `200`
+/// showing the volume where it was.
+#[tokio::test]
+#[serial]
+async fn move_volume_is_not_reported_done_when_the_volume_cannot_be_updated() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, _folders, _from, to) = two_folder_volume(&request, "VP").await;
+        let body = serde_json::json!({ "to_cabinet_id": to.id.to_string() });
+
+        super::main_thing_service().set_volume_update_fails(true);
+        let failed = request
+            .post(&format!("/api/volumes/{id}/move"))
+            .json(&body)
+            .await;
+        super::main_thing_service().set_volume_update_fails(false);
+
+        assert_eq!(failed.status_code(), 503);
+        let retried = request
+            .post(&format!("/api/volumes/{id}/move"))
+            .json(&body)
+            .await;
+        assert_eq!(retried.status_code(), 200);
+        assert_eq!(volume_cabinet(&id).await, Some(to.id));
+    })
+    .await;
+}

@@ -1,18 +1,18 @@
 //! gRPC API (Tonic) — a real server (PRO-H11), not a stub.
 //!
 //! Follows person-service's reference implementation for this repo's
-//! gRPC rollout. [`serve`] binds a [`tonic::transport::Server`] on
+//! gRPC rollout. [`serve`](crate::api::grpc::serve) binds a [`tonic::transport::Server`] on
 //! [`ServerConfig::grpc_port`](crate::config::ServerConfig::grpc_port)
-//! and serves [`service::WorkerGrpcService`], generated from
-//! `proto/worker.proto` by `build.rs` into [`proto`]. The RPC handlers
+//! and serves [`service::WorkerGrpcService`](crate::api::grpc::service::WorkerGrpcService), generated from
+//! `proto/worker.proto` by `build.rs` into [`proto`](crate::api::grpc::proto). The RPC handlers
 //! delegate to the **same** [`crate::api::rest::AppState`] — the same
 //! `WorkerRepository`, the same `crate::validation::validate_worker`,
 //! the same duplicate-detection core, the same offline-PASETO/ABAC
 //! machinery — the REST handlers already call
-//! ([`service`] module docs), so there is one set of business rules
+//! ([`service`](crate::api::grpc::service) module docs), so there is one set of business rules
 //! behind two wire protocols, not two.
 //!
-//! `App::after_routes` (`src/app.rs`) spawns [`serve`] as a background
+//! `App::after_routes` (`src/app.rs`) spawns [`serve`](crate::api::grpc::serve) as a background
 //! task alongside the REST router at boot; a bind failure is logged,
 //! not fatal — the REST surface still comes up even if the gRPC port is
 //! unavailable (e.g. already in use), matching this crate's existing

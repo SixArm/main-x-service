@@ -1,5 +1,5 @@
 //! Data-quality validation and normalization for
-//! [`Thing`](crate::models::thing::Thing) records.
+//! `Thing` records.
 //!
 //! Two entry points cover the create/update boundary:
 //!

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM merge_redirects",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d30793d2cae7a4da0ad37ea130c9551df5fa2ccd7a7587cd85bc86920ba7b4f4"
+}

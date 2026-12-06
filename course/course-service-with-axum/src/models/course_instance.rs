@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// A specific scheduled offering of a [`Course`](crate::models::course::Course).
+/// A specific scheduled offering of a `Course`.
 ///
 /// Persisted in the `course_instances` table and surfaced under the
 /// `/api/courses/{id}/instances` sub-resource. Constructed from raw

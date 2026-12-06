@@ -35,6 +35,7 @@ pub use state::AppState;
         handlers::health_check,
         handlers::metrics_prom,
         handlers::create_event,
+        handlers::list_events,
         handlers::get_event,
         handlers::update_event,
         handlers::delete_event,
@@ -97,6 +98,7 @@ pub use state::AppState;
             handlers::HealthResponse,
             handlers::CreateEventRequest,
             handlers::SearchQuery,
+            handlers::ListQuery,
             handlers::SearchResponse,
             handlers::MatchRequest,
             handlers::MatchResponse,
@@ -129,7 +131,10 @@ pub fn events_routes() -> axa::routes::Routes {
         .prefix("/api")
         .add("/health", get(handlers::health_check))
         .add("/whoami", get(auth::whoami))
-        .add("/events", post(handlers::create_event))
+        .add(
+            "/events",
+            get(handlers::list_events).post(handlers::create_event),
+        )
         .add(
             "/events/{id}",
             get(handlers::get_event)

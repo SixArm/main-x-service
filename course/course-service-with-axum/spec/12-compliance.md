@@ -19,6 +19,7 @@
   person / worker / care-pathway / case), so deletion of a whole row
   is not detected — only content tampering on a surviving row. With no
   `COURSE_INTEGRITY_MAC_KEY[_FILE]` configured, no MAC is written and
-  rows report `mac_absent` rather than as mismatches; a soft-deleted
-  course clears its digests and reports `unhashed`, not tampered.
+  rows report `mac_absent` rather than as mismatches. A soft-deleted
+  course is verified too: delete and merge re-stamp its digests in the
+  same transaction, and verification reads deleted rows (AUD-C12).
 

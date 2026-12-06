@@ -106,14 +106,35 @@ receiving replica's local Tantivy index synchronously (serialized via
 Tantivy's single-writer lock, and deleting any prior `id` term before
 adding so updates are idempotent). Each replica also runs
 `search_sync::spawn` (`SEARCH_SYNC_INTERVAL_MS`, default `1000` ms;
-`SEARCH_SYNC_BATCH_SIZE`, default `200`; 5-second lookback overlap;
-5-second documented convergence SLA), tailing `persons` in `(updated_at, id)`
-order against a persisted per-replica cursor
-(`.search_sync_watermark.json` inside `SEARCH_INDEX_PATH`) and publishing
-`person_search_index_lag_seconds`, `person_search_index_pending_records`,
-`person_search_index_failures_total`, and `person_search_sync_batches_total`
-on `GET /metrics.prom`. A failed index write leaves the watermark
-unadvanced so the replica converges cleanly on retry or restart.
+`SEARCH_SYNC_BATCH_SIZE`, rows per page, default `200`; 5-second documented
+convergence SLA), tailing `persons` in `(change_xid, id)` order against a
+persisted per-replica cursor (`.search_sync_watermark.json` inside
+`SEARCH_INDEX_PATH`) and publishing `person_search_index_lag_seconds`,
+`person_search_index_pending_records`, `person_search_index_failures_total`,
+and `person_search_sync_batches_total` on `GET /metrics.prom`.
+
+The index write runs on a blocking thread (`spawn_blocking`), never on the
+async runtime, so a slow write cannot hold up a request waiting for a
+database connection. Every engine a process opens
+on one index directory shares one write lock, so they wait for each other
+rather than fail with `LockBusy`; a rebuild holds it until it commits.
+A request's own index write (REST, FHIR and gRPC handlers) does the same,
+through `search::index_off_runtime` / `delete_off_runtime`, and the response
+waits for it (AUD-M21).
+So do the bulk import and the retention sweep (AUD-M26).
+
+Catch-up MUST NOT lose a change to timing. A trigger records `change_xid`,
+the writing transaction's id, in `person_search_changes` on every `persons`
+write. A logical restore keeps the source cluster's ids; each pass first
+re-stamps any the database has not reached, without touching `persons`. The cursor never
+passes the oldest transaction still running when a pass began, so a change
+that commits late is still read; rows above that point are re-read and
+skipped if already applied. A pass saves the cursor after each page, and a
+page is not bounded by time. A cursor ahead of the database (a restore or
+new cluster) is discarded and the index re-read. A failed index write leaves
+the cursor unadvanced. A long-running transaction anywhere in the cluster
+holds the cursor back: it costs re-reading, never a lost change. A change to a
+child table that does not also write its `persons` row is not seen.
 
 ### 8.6 Cross-service entity links (write side)
 

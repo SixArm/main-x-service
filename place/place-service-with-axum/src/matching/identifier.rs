@@ -3,7 +3,8 @@
 //! Identifiers are the highest-trust matching signal because they reference
 //! authoritative external registries. This module provides a binary
 //! similarity ([`identifier_similarity`]) and a GLN-specific predicate
-//! ([`has_gln_match`]) that the scorer uses to short-circuit to a certain
+//! ([`has_gln_match`]); the scorer, which also reads the
+//! `global_location_number` field ([`glns`]), short-circuits to a certain
 //! match.
 //!
 //! # Examples
@@ -59,6 +60,23 @@ pub fn identifier_similarity(a: &[PlaceIdentifier], b: &[PlaceIdentifier]) -> f6
     }
 
     0.0
+}
+
+/// Every GLN a place carries: its `global_location_number` field and its
+/// GLN-typed identifiers, trimmed, blank ones left out (SEC-M2).
+#[must_use]
+pub fn glns<'a>(field: Option<&'a str>, identifiers: &'a [PlaceIdentifier]) -> Vec<&'a str> {
+    field
+        .into_iter()
+        .chain(
+            identifiers
+                .iter()
+                .filter(|id| id.identifier_type == IdentifierType::GlobalLocationNumber)
+                .map(|id| id.value.as_str()),
+        )
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect()
 }
 
 /// Returns whether the two lists share a Global Location Number.

@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, c.change_xid, p.deleted_at\n         FROM worker_search_changes c\n         JOIN workers p ON p.id = c.worker_id\n         WHERE (c.change_xid, c.worker_id) > ($1, $2) AND c.change_xid < $3\n         ORDER BY c.change_xid, c.worker_id\n         LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "change_xid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "worker_search_changes",
+            "name": "change_xid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "deleted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f3ea34460be957fee4daac5d5b412007b25e03730dfc2880f62e082002b9827e"
+}

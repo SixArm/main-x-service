@@ -25,8 +25,8 @@
 //! `status` and `last_moved_at` are *not* on the Thing — they're
 //! derived from the move history that lives in the Main Event Service.
 //!
-//! Implementations live in [`http`] (REST) and [`stub`] (in-memory test
-//! double). The [`Client`] trait keeps controllers decoupled from the
+//! Implementations live in `http` (REST) and `stub` (in-memory test
+//! double). The `Client` trait keeps controllers decoupled from the
 //! transport.
 
 pub mod http;

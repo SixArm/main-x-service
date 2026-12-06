@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO siem_export_rejections\n             (first_seq, last_seq, batch_records, rejected_records)\n         VALUES ($1, $2, $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a23abe31a512f45de650748df2a89548dc7446f897cc63d3c4667a372b3addc5"
+}

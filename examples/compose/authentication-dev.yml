@@ -44,6 +44,10 @@
 services:
   postgres:
     image: docker.io/library/postgres:18-alpine
+    # PostgreSQL 18 offers classical groups only until told otherwise; the
+    # hybrid needs OpenSSL 3.5+ (spec/post-quantum-cryptography). It has no
+    # effect while TLS is off, as it is on this stack.
+    command: ["postgres", "-c", "ssl_groups=X25519MLKEM768:X25519:prime256v1"]
     container_name: mxi-example-authentication-dev-postgres
     environment:
       POSTGRES_USER: postgres
@@ -90,7 +94,8 @@ services:
       # refusal fires only outside an explicitly non-production
       # environment, and development is exempt by design.
     ports:
-      - "5150:5150"
+      # This host only: development signs with a public seed.
+      - "127.0.0.1:5150:5150"
     depends_on:
       postgres:
         condition: service_healthy

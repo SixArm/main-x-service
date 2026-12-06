@@ -3,6 +3,7 @@
 //! groups (magic-link auth, the published PASETO key set, docs, Prometheus
 //! metrics) and otherwise keeps the surface minimal.
 
+use axa::opentelemetry::Telemetry;
 use axa::{
     AppContext, Environment, Error, Result,
     boot::{BootResult, TestApp},
@@ -13,13 +14,76 @@ use axa::{
     task::Tasks,
 };
 use axum::Router as AxumRouter;
+use std::sync::OnceLock;
 
 use crate::controllers;
 
-/// axa application type. Implements [`Hooks`] to wire up routes,
+/// OTLP export, started by [`App::init_logger`] when `OTLP_ENDPOINT` is set,
+/// so that `after_routes` can measure requests and shutdown can flush.
+static TELEMETRY: OnceLock<Telemetry> = OnceLock::new();
+
+/// axa application type. Implements `Hooks` to wire up routes,
 /// workers, tasks, seeding, and table truncation for the auth service.
 pub struct App;
 impl App {
+    /// Start OTLP export through `axa::opentelemetry`, and install axa's
+    /// logger with its layers. Returns `false`, leaving the caller to
+    /// install the plain logger, when `OTLP_ENDPOINT` is unset.
+    ///
+    /// # Errors
+    ///
+    /// When the endpoint is not a URL, or is plain `http` to another host
+    /// without `OTLP_ALLOW_INSECURE`, because spans carry what the logs do.
+    pub fn init_logger(ctx: &AppContext) -> Result<bool> {
+        let config = axa::opentelemetry::Config::from_env(
+            "authentication-service",
+            env!("CARGO_PKG_VERSION"),
+        );
+        let telemetry = axa::opentelemetry::start(&config)
+            .map_err(|error| Error::Message(format!("OTLP: {error}")))?;
+        if !telemetry.exporting() {
+            return Ok(false);
+        }
+        axa::logger::init_with(
+            env!("CARGO_CRATE_NAME"),
+            &ctx.config.logger,
+            telemetry.layers(),
+            axa::opentelemetry::DIAGNOSTIC_DIRECTIVES,
+        );
+        tracing::info!(
+            service.name = %config.service_name,
+            endpoint = %config.endpoint.as_deref().unwrap_or_default(),
+            "otlp_export_started"
+        );
+        let _ = TELEMETRY.set(telemetry);
+        Ok(true)
+    }
+
+    /// Whether OTLP export is on, so that logs leave this process.
+    #[must_use]
+    pub fn exporting() -> bool {
+        TELEMETRY.get().is_some()
+    }
+
+    /// Measure each request and put `traceparent` on its response, when
+    /// export is on. It goes inside `axa::middleware::apply`.
+    pub fn with_telemetry(router: AxumRouter, telemetry: Option<&Telemetry>) -> AxumRouter {
+        match telemetry {
+            Some(telemetry) => router.layer(axum::middleware::from_fn_with_state(
+                telemetry.http_metrics(),
+                axa::opentelemetry::middleware,
+            )),
+            None => router,
+        }
+    }
+
+    /// Send what OTLP export still holds.
+    fn flush_telemetry() {
+        if let Some(telemetry) = TELEMETRY.get() {
+            telemetry.shutdown();
+        }
+    }
+
     /// Register the HTTP routes: axa's defaults plus our four
     /// controller groups — magic-link auth (`/api/auth`), the public
     /// key set (`/.well-known/paseto-keys`), the docs (`/api-docs` +
@@ -57,7 +121,10 @@ impl App {
         ));
         // Outside the routes, so the lockout counts the 401s their
         // session and token checks give.
-        crate::client_limits::from_env(router)
+        let router = crate::client_limits::from_env(router)?;
+        // Inside axa's request span, outside the guards, so refusals are
+        // measured too.
+        Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
 
     /// Register axa CLI tasks. `user_attributes` is the operator surface
@@ -122,7 +189,11 @@ impl App {
     pub fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx)?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::models::MIGRATOR`]).
@@ -208,7 +279,9 @@ impl App {
             }
         }
         let ctx = Self::context(environment, config).await?;
-        axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
+        if !Self::init_logger(&ctx)? {
+            axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
+        }
         if ctx.config.database.auto_migrate && !matches!(cli.command, Command::Db { .. }) {
             Self::migrate(&ctx).await?;
         }
@@ -220,6 +293,7 @@ impl App {
                 crate::compliance::siem_export::spawn(ctx.db.clone())?;
                 let router = Self::router(&ctx)?;
                 server::serve(router, &ctx.config.server).await?;
+                Self::flush_telemetry();
                 Ok(())
             }
             Command::Db { command } => Self::db(&ctx, command).await,

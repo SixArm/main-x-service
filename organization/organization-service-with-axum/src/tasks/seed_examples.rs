@@ -9,7 +9,7 @@
 //! ## Why this bypasses `POST /api/organizations`
 //!
 //! This task calls the **model-layer create**
-//! ([`organizations::Model::create`]) directly rather than the HTTP
+//! (`organizations::Model::create`) directly rather than the HTTP
 //! create handler. That insert has no duplicate check, and — because it
 //! is called with the pooled connection rather than through
 //! `streaming::create_and_emit` — writes no audit row and publishes no

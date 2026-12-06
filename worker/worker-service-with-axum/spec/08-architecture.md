@@ -61,6 +61,21 @@ soft-delete duplicate → update index → publish `Merged` → Response.
 call) → publish `linked` → Response. Unlink (DELETE) soft-deletes the row
 and publishes `unlinked`. See §8.6.
 
+**Search catch-up (`tasks.md` AUD-G9):** `search_sync::spawn` reads, every
+`SEARCH_SYNC_INTERVAL_MS` (default `1000`; `0` turns it off), up to
+`SEARCH_SYNC_BATCH_SIZE` (default `200`) changes per page in
+`(change_xid, id)` order. A trigger records `change_xid`, the writing
+transaction's id, in `worker_search_changes` on every `workers` write; a
+write that changes only a child table without touching `workers` is not seen.
+The cursor is saved in `.search_sync_watermark.json` inside
+`SEARCH_INDEX_PATH` and never passes the oldest transaction running when a
+pass began. A cursor ahead of the database (a restore or a new cluster) is
+discarded, and ids carried over by a logical restore are re-stamped. A
+replica with no cursor reads every worker. `GET /metrics.prom` reports
+`worker_search_index_lag_seconds`, `worker_search_index_pending_records`,
+`worker_search_index_failures_total` and
+`worker_search_sync_batches_total`.
+
 ### 8.6 Cross-service link events
 
 Worker originates cross-service edges (§5.4) and publishes them on the

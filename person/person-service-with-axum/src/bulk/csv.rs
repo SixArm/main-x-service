@@ -2,7 +2,7 @@
 //! (`agents/share/bulk-import-export.md` §5).
 //!
 //! CSV is inherently flat, so the person wire type is flattened per the
-//! shared [`super::columns`] declaration (scalars → columns; the primary
+//! shared `super::columns` declaration (scalars → columns; the primary
 //! name → dotted columns; arrays / arrays-of-objects → a single
 //! JSON-encoded cell).
 //!
@@ -249,9 +249,9 @@ impl std::io::Read for ChannelReader {
 /// of every parsed person before the first row was written.
 ///
 /// Three bounded stages run concurrently: an async feeder reading
-/// [`READ_CHUNK_BYTES`] at a time, a blocking task running the `csv`
-/// reader over [`ChannelReader`], and the async consumer pulling rows.
-/// Peak memory is the two queue depths ([`CHUNK_QUEUE`], [`ROW_QUEUE`])
+/// `READ_CHUNK_BYTES` at a time, a blocking task running the `csv`
+/// reader over `ChannelReader`, and the async consumer pulling rows.
+/// Peak memory is the two queue depths (`CHUNK_QUEUE`, `ROW_QUEUE`)
 /// times their element size — independent of the file size. Dropping the
 /// stream tears both tasks down: the row send fails, the parser returns,
 /// the chunk channel closes, and the feeder stops.

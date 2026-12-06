@@ -10,6 +10,27 @@
 import type { RequestHandler } from "./$types";
 import { CASE_API_URL } from "#lib/server/config.js";
 import { exchangeToken } from "#lib/server/auth.js";
+import { CSRF_COOKIE, verifyCsrf } from "#lib/server/session.js";
+
+/** Methods that do not change state, and so need no CSRF proof. */
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
+
+function csrfRejection(): Response {
+  return new Response(JSON.stringify({ error: "csrf" }), {
+    status: 403,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** The origin of a `Referer` value, or `null` if absent or unparseable. */
+function refererOrigin(referer: string | null): string | null {
+  if (!referer) return null;
+  try {
+    return new URL(referer).origin;
+  } catch {
+    return null;
+  }
+}
 
 const proxy: RequestHandler = async ({
   request,
@@ -17,7 +38,24 @@ const proxy: RequestHandler = async ({
   url,
   locals,
   fetch,
+  cookies,
 }) => {
+  if (!SAFE_METHODS.has(request.method)) {
+    // CSRF (agents/share/authentication-sessions.md §4): a double-submit
+    // token, then an Origin/Referer backstop that only rejects a value
+    // which is present and disagrees.
+    const headerToken = request.headers.get("x-csrf-token");
+    if (!verifyCsrf(cookies.get(CSRF_COOKIE), headerToken)) {
+      return csrfRejection();
+    }
+    const source =
+      request.headers.get("origin") ??
+      refererOrigin(request.headers.get("referer"));
+    if (source && source !== url.origin) {
+      return csrfRejection();
+    }
+  }
+
   const target = `${CASE_API_URL}/${params.path}${url.search}`;
 
   // Copy request headers, but drop hop-by-hop / origin-specific ones and
@@ -30,7 +68,11 @@ const proxy: RequestHandler = async ({
 
   // Inject the server-exchanged PASETO when a session is present.
   if (locals.sessionId) {
-    const token = await exchangeToken(fetch, locals.sessionId);
+    const token = await exchangeToken(
+      fetch,
+      locals.sessionId,
+      cookies.get(CSRF_COOKIE),
+    );
     if (token) headers.set("authorization", `Bearer ${token}`);
   }
 

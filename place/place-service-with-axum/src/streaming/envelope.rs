@@ -10,7 +10,7 @@
 //! `PLACE_EVENT_TRANSPORT=outbox` is set.
 //!
 //! [`Envelope::for_place`] builds the envelope from a domain
-//! [`Place`](crate::models::place::Place); [`EventView`] is the flat operator
+//! [`Place`]; [`EventView`] is the flat operator
 //! projection; [`EventTransport`] / [`transport`] read the configured
 //! transport once from the environment.
 //!

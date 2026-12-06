@@ -8,19 +8,19 @@
 //! `cabinet_path_snapshot` so the UI can render lists without a network
 //! round-trip per row.
 //!
-//! Places are arranged hierarchically via [`Place::contained_in_place`].
+//! Places are arranged hierarchically via `Place::contained_in_place`.
 //! In this app's vocabulary:
 //!
 //! - A **building** is a `Place` with `place_type = Hospital` and no parent.
 //! - A **room**  is a `Place` with `place_type = Other("RecordsRoom")` and a building parent.
 //! - A **cabinet** is a `Place` with `place_type = Other("FileCabinet")` and a room parent.
 //!
-//! These conventions are encoded by [`PlaceType::HOSPITAL`],
-//! [`PlaceType::RECORDS_ROOM`], and [`PlaceType::FILE_CABINET`] below.
+//! These conventions are encoded by [`PlaceType::HOSPITAL`](crate::main_place_service::PlaceType::HOSPITAL),
+//! [`PlaceType::RECORDS_ROOM`](crate::main_place_service::PlaceType::RECORDS_ROOM), and [`PlaceType::FILE_CABINET`](crate::main_place_service::PlaceType::FILE_CABINET) below.
 //!
-//! The [`Client`] trait keeps controllers and tests decoupled from any
+//! The `Client` trait keeps controllers and tests decoupled from any
 //! particular transport. The HTTP implementation lives in
-//! [`http`](self::http); tests use [`stub::StubClient`].
+//! `http`; tests use `stub::StubClient`.
 
 pub mod http;
 pub mod stub;

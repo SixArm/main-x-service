@@ -1,9 +1,9 @@
 //! Opening hours for a [`Place`](crate::models::place::Place).
 //!
-//! [`OpeningHoursSpecification`] models
+//! [`OpeningHoursSpecification`](crate::models::opening_hours::OpeningHoursSpecification) models
 //! [schema.org/OpeningHoursSpecification](https://schema.org/OpeningHoursSpecification):
 //! a single day's open/close window. A place's full schedule is a `Vec` of
-//! these, typically one entry per [`DayOfWeek`]. Times are stored as plain
+//! these, typically one entry per [`DayOfWeek`](crate::models::opening_hours::DayOfWeek). Times are stored as plain
 //! `HH:MM` strings.
 //!
 //! # Examples

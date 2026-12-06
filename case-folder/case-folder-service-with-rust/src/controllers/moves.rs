@@ -60,14 +60,15 @@ pub async fn index(
     let q = params.q.unwrap_or_default();
     let q_lc = q.trim().to_lowercase();
 
-    let moves = match events.list_all().await {
-        Ok(ms) => ms,
+    let log = match events.list_all().await {
+        Ok(log) => log,
         Err(e) => {
             tracing::warn!(?e, "Main Event Service unreachable");
             return responses::service_unavailable(format!("Main Event Service unreachable: {e}"));
         }
     };
-    let items: Vec<_> = moves
+    let items: Vec<_> = log
+        .moves
         .iter()
         .filter(|m| {
             if q_lc.is_empty() {
@@ -88,7 +89,7 @@ pub async fn index(
         .map(responses::move_event)
         .collect();
 
-    Json(List::with_query(items, q)).into_response()
+    Json(List::with_query(items, q).truncated(log.truncated)).into_response()
 }
 
 /// Request body for `POST /api/moves`.
@@ -110,11 +111,13 @@ pub struct CreateMoveInput {
 /// `POST /api/moves` — record a folder move.
 ///
 /// Two steps. Step 1 records a `MoveEvent` on the Main Event Service
-/// (the durable audit log) — if this fails the request fails. Step 2 is
-/// a best-effort PATCH of the folder's `cabinet_id` +
-/// `cabinet_path_snapshot` on the Main Thing Service; a failure there is
-/// logged but the move is still considered recorded (next sync
-/// reconciles).
+/// (the durable audit log). Step 2 updates the folder's `cabinet_id` +
+/// `cabinet_path_snapshot` on the Main Thing Service. Either failing fails
+/// the request (D-8). The two are separate upstream writes with no
+/// transaction across them: when step 2 fails the event stays, the folder
+/// still shows its old cabinet, nothing reconciles them later, and the
+/// `503` names the event and asks the caller to repeat the request. The
+/// repeat records a second event and updates the folder.
 ///
 /// Mover attribution: a valid `worker_id` resolves the worker's name +
 /// role from the Main Worker Service and takes precedence; otherwise the
@@ -126,8 +129,8 @@ pub struct CreateMoveInput {
 /// /api/moves/{id}` header.
 /// Errors: `422 Unprocessable Entity` for an invalid folder or cabinet
 /// UUID; `404 Not Found` if the folder does not exist; `503 Service
-/// Unavailable` if the Main Thing Service is unreachable or the Main
-/// Event Service write fails.
+/// Unavailable` if the Main Thing Service is unreachable, the Main
+/// Event Service write fails, or the folder update fails.
 #[debug_handler]
 pub async fn create(
     Extension(workers): Extension<Arc<dyn MainWorkerServiceClient>>,
@@ -220,13 +223,18 @@ pub async fn create(
         }
     };
 
-    // Step 2: best-effort cabinet update on the Thing Service. A failure
-    // is only logged — the move is already in the audit log.
+    // Step 2: the folder's cabinet. Answering success without it would
+    // leave the folder shown where it no longer is.
     if let Err(e) = things
         .update_cabinet(folder.id, to_cabinet_id, to_cabinet_label.clone())
         .await
     {
-        tracing::warn!(?e, "Failed to update folder cabinet on Main Thing Service");
+        tracing::warn!(?e, move_id = %event.id, "Failed to update folder cabinet on Main Thing Service");
+        return responses::service_unavailable(format!(
+            "Move {} was recorded but the folder's cabinet was not updated; \
+             repeat the request: {e}",
+            event.id
+        ));
     }
 
     let body = responses::move_event(&event);
@@ -242,8 +250,7 @@ pub async fn create(
 
 /// `GET /api/moves/{id}` — show a single move event.
 ///
-/// The Main Event Service exposes no per-id lookup, so this fetches the
-/// full log and scans for the matching id.
+/// Fetched by id, so a move is found however long the log is.
 ///
 /// Request: path param `id` (move-event UUID).
 /// Response: `200 OK` with the move-event view.
@@ -254,16 +261,13 @@ pub async fn show(
     Extension(events): Extension<Arc<dyn MainEventServiceClient>>,
     Path(id): Path<Uuid>,
 ) -> Response {
-    let moves = match events.list_all().await {
-        Ok(ms) => ms,
+    match events.find(id).await {
+        Ok(Some(m)) => Json(responses::move_event(&m)).into_response(),
+        Ok(None) => responses::not_found("Move event not found"),
         Err(e) => {
             tracing::warn!(?e, "Main Event Service unreachable");
-            return responses::service_unavailable(format!("Main Event Service unreachable: {e}"));
+            responses::service_unavailable(format!("Main Event Service unreachable: {e}"))
         }
-    };
-    match moves.iter().find(|m| m.id == id) {
-        Some(m) => Json(responses::move_event(m)).into_response(),
-        None => responses::not_found("Move event not found"),
     }
 }
 

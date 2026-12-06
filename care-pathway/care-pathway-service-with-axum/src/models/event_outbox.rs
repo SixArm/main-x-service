@@ -1,14 +1,14 @@
 //! `event_outbox` model — the transactional-outbox write + relay surface
 //! for the durable event bus (Phase 2; `agents/share/event-bus.md` §3, §5).
 //!
-//! [`OutboxInsert::from_envelope`] is the **pure** envelope→row mapping
-//! (unit-testable DB-free). [`OutboxInsert::insert_on`] performs the
+//! [`OutboxInsert::from_envelope`](crate::models::event_outbox::OutboxInsert::from_envelope) is the **pure** envelope→row mapping
+//! (unit-testable DB-free). [`OutboxInsert::insert_on`](crate::models::event_outbox::OutboxInsert::insert_on) performs the
 //! in-transaction `INSERT` — it takes an [`axa::postgres_sqlx::Db`] so a request
 //! handler can pass its own open transaction, giving the entity write and
-//! the event the same commit boundary. [`Model::recent`] projects the last
-//! N rows to the frozen operator [`EventView`] shape.
-//! [`Model::unpublished`] / [`Model::mark_published`] /
-//! [`Model::purge_published`] are the Phase-3 relay worker's poll, ack and
+//! the event the same commit boundary. `Model::recent` projects the last
+//! N rows to the frozen operator [`EventView`](crate::streaming::EventView) shape.
+//! `Model::unpublished` / `Model::mark_published` /
+//! `Model::purge_published` are the Phase-3 relay worker's poll, ack and
 //! retention sweep.
 
 use axa::postgres_sqlx::Db;
@@ -287,6 +287,30 @@ impl Model {
     }
 }
 
+/// Unpublished rows (counted up to 100000, so a long outage cannot make a
+/// scrape expensive) and the age in seconds of the next one to send, `0`
+/// when there is none.
+///
+/// # Errors
+///
+/// When the query fails.
+pub async fn backlog(db: &sqlx::PgPool) -> ModelResult<(i64, f64)> {
+    let row = sqlx::query!(
+        r#"SELECT
+             (SELECT COUNT(*) FROM
+                (SELECT 1 AS one FROM event_outbox WHERE published_at IS NULL LIMIT 100000) AS p
+             ) AS "pending!",
+             COALESCE(
+                (SELECT EXTRACT(EPOCH FROM now() - occurred_at)::float8 FROM event_outbox
+                 WHERE published_at IS NULL ORDER BY id LIMIT 1),
+                0
+             ) AS "oldest_age!""#
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((row.pending, row.oldest_age))
+}
+
 /// DB-free pins for the pure envelope→row mapping: every field maps, the
 /// full envelope survives as the payload, a non-UUID pid is rejected, and
 /// the kind tokens match the envelope's lowercase serde form.
@@ -312,6 +336,7 @@ mod tests {
             actor: Some("user-1".to_string()),
             name: "Sepsis pathway".to_string(),
             data: None,
+            merged_from: None,
         }
     }
 
@@ -413,6 +438,7 @@ mod relay_poll {
             actor: None,
             name: "Relay Poll Lock Fixture".to_string(),
             data: None,
+            merged_from: None,
         };
         let inserted = OutboxInsert::from_envelope(&env, chrono::Utc::now().into())
             .unwrap()

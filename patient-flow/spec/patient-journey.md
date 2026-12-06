@@ -17,7 +17,9 @@
 ### Transfer
 
 `POST /api/stays/{pid}/transfer` with the destination bed and a
-`reason` — checks destination eligibility (same allocation rules),
+`reason` — checks destination eligibility (same allocation rules; a
+`reserved` bed is eligible only for the patient whose allocated
+BedRequest reserves it, and the move fulfils that request),
 moves the stay, vacates the old bed (`awaiting_clean`), occupies the
 new one, writes a Transfer row, emits `stay_transferred`. Ward-level
 moves answer *"visibility of a patient's current location"*: locate

@@ -62,7 +62,9 @@ jobs:
           # Every fuzz/ sub-crate is its own Cargo.toml root (see
           # scripts/ci-crates.sh), and by convention is the literal last
           # path segment — same filter shape as ci.yml's db-crates.
-          fuzz=$(scripts/ci-crates.sh | grep '/fuzz$' | sed 's/.*/"&"/' | paste -sd, -)
+          # Assigned first: at the head of a pipe a failure is thrown away.
+          crates="$(scripts/ci-crates.sh)"
+          fuzz=$(printf '%s\n' "${crates}" | grep '/fuzz$' | sed 's/.*/"&"/' | paste -sd, -)
           echo "crates=[$fuzz]" >> "$GITHUB_OUTPUT"
 
   fuzz:

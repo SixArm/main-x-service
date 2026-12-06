@@ -50,6 +50,8 @@ pub struct Metrics {
 
     /// HTTP requests, labeled by method, path, and status code.
     pub http_requests_total: IntCounterVec,
+    /// Records the SIEM collector rejected from an accepted batch.
+    pub siem_rejected_records_total: Counter,
     /// End-to-end HTTP request latency in seconds.
     pub http_request_duration_seconds: Histogram,
     /// Match-confidence scores produced by the matching engine.
@@ -122,12 +124,12 @@ impl Metrics {
         let person_deleted_total = register_counter(
             &registry,
             "person_deleted_total",
-            "Total person records soft-deleted.",
+            "Total person records soft-deleted, a merge's duplicate included.",
         );
         let person_matched_total = register_counter(
             &registry,
             "person_matched_total",
-            "Total person match operations performed.",
+            "Total person match requests.",
         );
         let person_search_index_failures_total = register_counter(
             &registry,
@@ -138,6 +140,12 @@ impl Metrics {
             &registry,
             "person_search_sync_batches_total",
             "Total search catch-up batches committed.",
+        );
+
+        let siem_rejected_records_total = register_counter(
+            &registry,
+            "person_siem_rejected_records_total",
+            "Total records the SIEM collector rejected from accepted batches.",
         );
 
         let http_requests_total = IntCounterVec::new(
@@ -193,6 +201,7 @@ impl Metrics {
             person_deleted_total,
             person_matched_total,
             http_requests_total,
+            siem_rejected_records_total,
             http_request_duration_seconds,
             person_match_score,
             person_search_duration_seconds,
@@ -200,6 +209,14 @@ impl Metrics {
             person_search_index_pending_records,
             person_search_index_failures_total,
             person_search_sync_batches_total,
+        }
+    }
+
+    /// Count one match request, and observe each score it produced.
+    pub fn record_match(&self, scores: impl IntoIterator<Item = f64>) {
+        self.person_matched_total.inc();
+        for score in scores {
+            self.person_match_score.observe(score);
         }
     }
 
@@ -229,6 +246,41 @@ pub static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::new);
 /// Content type for the Prometheus text-exposition format. Use this on
 /// HTTP responses serving [`Metrics::render`].
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// Count each answer in `http_requests_total`, labelled by route template,
+/// and observe how long it took.
+///
+/// Layer it outside `axa::middleware::apply`, so that refusals, rate limits,
+/// timeouts and caught panics are counted too. A request that matched no
+/// route is `unmatched`: a raw path could mint series without limit, and can
+/// carry an identifier.
+pub async fn track_http_requests_mw(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |m| m.as_str().to_owned());
+    // A caller chooses the method, so only known ones name a series.
+    let method = match req.method().as_str() {
+        known @ ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") => {
+            known.to_owned()
+        }
+        _ => "OTHER".to_owned(),
+    };
+    let started = std::time::Instant::now();
+    let response = next.run(req).await;
+    let status = response.status().as_u16().to_string();
+    METRICS
+        .http_requests_total
+        .with_label_values(&[&method, &path, &status])
+        .inc();
+    METRICS
+        .http_request_duration_seconds
+        .observe(started.elapsed().as_secs_f64());
+    response
+}
 
 /// Tests for the Prometheus registry and text rendering.
 #[cfg(test)]

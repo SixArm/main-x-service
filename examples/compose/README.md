@@ -33,6 +33,21 @@ these are **dev/demo** stacks that run the actual service binaries.
 
 ## Quick start
 
+The registries sign their page cursors with `CURSOR_KEY` and will not start
+without it. The single-service and full-family stacks require it, for every
+`compose` command including `down`, so export it first. The full-family
+stack also requires `TOKEN_PRIVATE_KEY_SEED`, the seed that signs tokens:
+
+```sh
+export CURSOR_KEY="$(openssl rand -base64 48)"
+export TOKEN_PRIVATE_KEY_SEED="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+```
+
+Until 2026-12-05 `full-family.yml` had a default seed. It is public in this
+repository's history: replace it anywhere it was used.
+
+The development stack publishes its port on `127.0.0.1` only.
+
 ```sh
 # One service
 podman compose -f examples/compose/single-service.yml build
@@ -74,6 +89,13 @@ schema. Each service therefore has a
 one-shot `<service>-migrate` container (`command: ["db", "migrate",
 "-e", "production"]`, same image, no port) that `depends_on:
 condition: service_completed_successfully` gates the real service on.
+
+## Database key exchange
+
+Each Postgres here starts with the post-quantum hybrid first in
+`ssl_groups`. These stacks run without TLS, so it has no effect on them; it
+is there so a copy that turns TLS on starts from the right list. See
+[the first-deployment runbook](../../agents/share/runbooks/first-deployment.md#database-tls-and-key-exchange).
 
 ## Why one shared Postgres in `full-family.yml`
 

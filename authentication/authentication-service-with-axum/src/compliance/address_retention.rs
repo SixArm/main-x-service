@@ -1,10 +1,10 @@
 //! How long an audit row and a session keep the client's address.
 //!
 //! An address is personal data, so it is kept for
-//! `AUTH_AUDIT_ADDRESS_RETENTION_DAYS`, a week unless set. After that [`scrub`]
+//! `AUTH_AUDIT_ADDRESS_RETENTION_DAYS`, a week unless set. After that [`scrub`](crate::compliance::address_retention::scrub)
 //! empties `auth_events.source_ip` and `sessions.source_ip`. Unlike the
 //! person and worker audit chains, neither is hashed
-//! ([`super::audit_integrity`] leaves `source_ip` out of its pre-image), so
+//! (`super::audit_integrity` leaves `source_ip` out of its pre-image), so
 //! emptying one breaks nothing.
 //!
 //! One statement per table, so replicas running it together do no harm.

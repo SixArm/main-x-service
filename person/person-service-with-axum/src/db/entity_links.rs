@@ -1,14 +1,14 @@
 //! `entity_links` persistence — the cross-service linking **write side**
 //! (`agents/share/cross-service-linking.md` §4.1) for the person service.
 //!
-//! Pure persistence over [`crate::db::models::entity_links`]: [`upsert`]
+//! Pure persistence over [`crate::db::models::entity_links`]: `upsert`
 //! is the idempotent create/update on the
 //! `(from_pid, kind, to_ref, valid_from)` unique key (it also **revives**
 //! a soft-deleted row so the edge id stays stable across re-asserts),
-//! [`list_active`] lists a person's live outbound edges, [`find_active`]
-//! fetches one scoped to a person, [`list_all_active`] is the
+//! [`list_active`](crate::db::entity_links::list_active) lists a person's live outbound edges, [`find_active`](crate::db::entity_links::find_active)
+//! fetches one scoped to a person, [`list_all_active`](crate::db::entity_links::list_all_active) is the
 //! aggregator's reconciliation pull across all persons, and
-//! [`soft_delete`] withdraws one. Edge **validation** (that `to_ref`
+//! [`soft_delete`](crate::db::entity_links::soft_delete) withdraws one. Edge **validation** (that `to_ref`
 //! parses and the `kind`/endpoint pair is permitted) is DB-free and lives
 //! in `api::rest::links`; this layer never touches the far service.
 //!
@@ -204,6 +204,52 @@ pub async fn list_all_active(
     .fetch_all(&mut *conn)
     .await?;
     Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// Move the live edges of a record merged into `to` (AUD-M24), on the
+/// merge's transaction. Returns `(moved, withdrawn)`.
+///
+/// An edge keeps its id and gains the survivor as `from_pid`. Where the
+/// survivor already holds the same `(kind, to_ref, valid_from)`, live or
+/// withdrawn, the survivor's row stands and the duplicate's is withdrawn.
+///
+/// # Errors
+///
+/// Returns [`crate::Error::Database`] when an update fails.
+pub async fn move_to_survivor(
+    conn: &mut sqlx::PgConnection,
+    from: Uuid,
+    to: Uuid,
+) -> Result<(Vec<entity_links::Model>, Vec<entity_links::Model>)> {
+    let moved = sqlx::query_as!(
+        EntityLinkRaw,
+        "UPDATE entity_links d SET from_pid = $2
+         WHERE d.from_pid = $1 AND d.deleted_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM entity_links s
+               WHERE s.from_pid = $2 AND s.kind = d.kind AND s.to_ref = d.to_ref
+                 AND s.valid_from IS NOT DISTINCT FROM d.valid_from)
+         RETURNING id, from_pid, kind, to_ref, role, confidence, provenance, valid_from,
+                   valid_to, created_at, deleted_at",
+        from,
+        to,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let withdrawn = sqlx::query_as!(
+        EntityLinkRaw,
+        "UPDATE entity_links SET deleted_at = NOW()
+         WHERE from_pid = $1 AND deleted_at IS NULL
+         RETURNING id, from_pid, kind, to_ref, role, confidence, provenance, valid_from,
+                   valid_to, created_at, deleted_at",
+        from,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok((
+        moved.into_iter().map(Into::into).collect(),
+        withdrawn.into_iter().map(Into::into).collect(),
+    ))
 }
 
 /// Soft-delete (withdraw) an edge: stamp `deleted_at = now()`.

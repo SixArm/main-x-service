@@ -126,6 +126,7 @@ impl App {
     /// Returns an axa error if config loading or search-index creation fails
     /// (mapped from the domain `Error` via its string form).
     pub async fn after_routes(router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
+        crate::outbox_metrics::watch(ctx.db.clone());
         let config = Config::from_env().map_err(|e| axa::Error::string(&e.to_string()))?;
         let search_engine = SearchEngine::new(&config.search.index_path)
             .map_err(|e| axa::Error::string(&e.to_string()))?;
@@ -138,6 +139,14 @@ impl App {
         auth::spawn_policy_watcher();
         let state = AppState::new(ctx.db.clone(), search_engine, matcher, config);
         let enforcement = auth::EnforcementState::from_env();
+        // Catch this replica's search index up with writes made elsewhere
+        // or missed here (`tasks.md` AUD-G9).
+        crate::search_sync::spawn(
+            ctx.db.clone(),
+            state.place_repository.clone(),
+            state.search_engine.clone(),
+            &state.config.search,
+        );
         ctx.shared_store.insert(state);
         // Durable event bus Phase 3: start the outbox relay worker. A no-op
         // unless PLACE_EVENT_TRANSPORT=outbox and PLACE_EVENT_RELAY are set,
@@ -185,6 +194,11 @@ fn defaults() -> Defaults {
 }
 
 impl App {
+    /// CLI-task registration hook.
+    pub fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(crate::tasks::search::SearchReindex);
+    }
+
     /// Connect the database and build the context.
     ///
     /// # Errors
@@ -206,7 +220,11 @@ impl App {
     pub async fn router(ctx: &AppContext) -> Result<AxumRouter> {
         let router = Self::routes(ctx).into_router(ctx.clone());
         let router = Self::after_routes(router, ctx).await?;
-        axa::middleware::apply(router, &ctx.config.http)
+        let router = axa::middleware::apply(router, &ctx.config.http)?;
+        // Outermost, so that every answer is counted (AUD-M27).
+        Ok(router.layer(axum::middleware::from_fn(
+            crate::metrics::track_http_requests_mw,
+        )))
     }
 
     /// Apply pending migrations ([`crate::db::MIGRATOR`]).
@@ -293,7 +311,8 @@ impl App {
             }
             Command::Db { command } => Self::db(&ctx, command).await,
             Command::Task { name, params } => {
-                let tasks = Tasks::default();
+                let mut tasks = Tasks::default();
+                Self::register_tasks(&mut tasks);
                 let Some(name) = name else {
                     for task in tasks.list() {
                         println!("{}\t{}", task.name, task.detail);

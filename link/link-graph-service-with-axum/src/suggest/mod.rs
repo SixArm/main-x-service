@@ -89,7 +89,7 @@
 //! Scoring every person against every worker is `O(n·m)` — exactly the
 //! unbounded fan-out `agents/share/security.md` §3 invariant 3 warns
 //! against. [`generate_candidates`] bounds this per OQ-9(a)'s pinned
-//! design: group both sides into buckets by [`block_keys`] and only
+//! design: group both sides into buckets by `block_keys` and only
 //! score pairs that land in the same bucket, which is `O(n + m +
 //! Σ|block|²)` rather than `O(n·m)`. The block key is two-tier — an
 //! exact `(scheme, value)` match on a shared coded identifier when one
@@ -161,7 +161,7 @@
 //! (always the block's *last* entries by input order), not
 //! HashMap-iteration-order-dependent or random. [`generate_candidates`]
 //! itself is unchanged (still the T-29/T-30 default-capped entry point);
-//! `job`'s [`super::job::run_suggestion_pass`] calls
+//! `job`'s `super::job::run_suggestion_pass` calls
 //! [`generate_candidates_bounded`] directly with the configured value.
 
 use person_matcher::{Gender, Normalizer, Scorer};
@@ -585,7 +585,7 @@ pub fn generate_candidates(
 /// control 1" section for the design and why it mirrors
 /// `BatchDeduplicationRequest::max_candidates` exactly.
 ///
-/// Only pairs sharing at least one [`block_keys`] entry are ever passed
+/// Only pairs sharing at least one `block_keys` entry are ever passed
 /// to [`compare_identity`] — a pair in different blocks is never
 /// compared, which is what keeps this sub-quadratic (`O(n + m +
 /// Σ|block|²)`) rather than the full `O(n·m)` cross product. Within a

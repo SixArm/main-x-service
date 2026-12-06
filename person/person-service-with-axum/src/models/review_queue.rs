@@ -91,6 +91,14 @@ pub struct BatchDeduplicationRequest {
     #[serde(default = "default_max_candidates")]
     pub max_candidates: usize,
 
+    /// Records taken as probes by this request (default and most: 1000)
+    #[serde(default)]
+    pub limit: Option<usize>,
+
+    /// Continue after this record: the previous response's `next_after`
+    #[serde(default)]
+    pub after: Option<Uuid>,
+
     /// Score above which a duplicate with `proven` evidence is flagged
     /// for automatic merge (default: 0.95). Below `proven`, no score is
     /// high enough.
@@ -118,6 +126,15 @@ fn default_auto_merge_threshold() -> f64 {
 pub struct BatchDeduplicationResponse {
     /// Number of persons scanned
     pub persons_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    pub all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    pub all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<Uuid>,
 
     /// Number of potential duplicates found
     pub duplicates_found: usize,

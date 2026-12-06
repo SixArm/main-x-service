@@ -21,6 +21,9 @@ pub mod folders;
 /// downstream calls.
 pub mod healthz;
 
+/// Prometheus scrape endpoint — `GET /metrics.prom`.
+pub mod metrics;
+
 /// Move / scan log — `/api/moves`. The append-only audit trail that is
 /// the source of truth for folder location.
 pub mod moves;

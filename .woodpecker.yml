@@ -68,12 +68,16 @@ steps:
       # not a floating major — see ci.yml's identical comment: a newer
       # 11.x enforces a `minimumReleaseAge` supply-chain policy that
       # 11.0.8 predates.
-      - corepack enable && corepack prepare pnpm@11.0.8 --activate
+      # Node 25 and later do not ship Corepack, so node:26 has no `corepack`
+      # and no `pnpm`: install the pinned version with npm.
+      - npm install --global pnpm@11.0.8
       - '[ -z "${CI_COMMIT_PULL_REQUEST}" ] || git fetch --no-tags origin "${CI_COMMIT_TARGET_BRANCH}"'
       - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
       - |
         root="${PWD}"
-        for fe in $(scripts/ci-front-ends.sh); do
+        # Assigned first: in `for fe in $(...)` a failure is thrown away.
+        front_ends="$(scripts/ci-front-ends.sh)"
+        for fe in ${front_ends}; do
           echo "=== ${fe} ==="
           ( cd "${fe}" \
             && pnpm install --frozen-lockfile \
@@ -101,6 +105,12 @@ steps:
       - '[ -z "${CI_COMMIT_PULL_REQUEST}" ] || git fetch --no-tags origin "${CI_COMMIT_TARGET_BRANCH}" || true'
       - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
       - scripts/ci-check.sh clippy
+
+  - name: rustdoc
+    image: *rust_image
+    commands:
+      - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
+      - scripts/ci-check.sh rustdoc
 
   - name: test
     image: *rust_image
@@ -146,6 +156,31 @@ steps:
       - cargo install sqlx-cli --version 0.9.0 --no-default-features --features rustls,postgres --locked
       - export CI_CHANGED_SINCE="${CI_COMMIT_PULL_REQUEST:+origin/${CI_COMMIT_TARGET_BRANCH}}"
       - scripts/ci-check.sh test-db
+
+  # A token the authentication service issues, checked by an enforcing peer
+  # (tasks.md AUD-M3).
+  - name: auth-smoke
+    image: *rust_image
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    commands:
+      - apt-get update && apt-get install -y --no-install-recommends postgresql-client python3
+      - until pg_isready -h postgres -U postgres; do sleep 1; done
+      - scripts/ci-check.sh auth-smoke
+
+  # case-folder against live thing and event services (tasks.md AUD-G5).
+  - name: upstream-contract
+    image: *rust_image
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    commands:
+      - apt-get update && apt-get install -y --no-install-recommends postgresql-client python3
+      - until pg_isready -h postgres -U postgres; do sleep 1; done
+      - scripts/ci-check.sh upstream-contract
 
   - name: supply-chain
     image: *rust_image

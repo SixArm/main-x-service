@@ -9,6 +9,31 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security — widget fonts served by this app (AUD-M9)
+
+- The SVAR widgets' icon font and Open Sans are served from `static/svar/`,
+  every widget theme is given `fonts={false}`, and `cdn.svar.dev` is no
+  longer in the content security policy.
+
+### Security — content security policy and frame protection
+
+- Every page now carries a content security policy,
+  `x-frame-options: DENY`, `x-content-type-options: nosniff` and
+  `referrer-policy: same-origin`. Before, none was set (AUD-M4).
+- A deployment that framed this app, or added a script, font or API from
+  another origin, must change `src/lib/security-headers.ts`.
+
+### Fixed — sign-in could not get a token, so requests went out anonymous
+
+- The BFF sent no `X-CSRF-Token` on `POST /api/auth/token`, so the
+  authentication service answered `403`: the proxy forwarded requests
+  without a bearer token, and **sign-out cleared the cookie but left the
+  session live**. The session's own token is now kept at sign-in and sent
+  on each exchange. Reproduced and re-checked against a real
+  authentication service.
+- Anyone signed in before this change must sign in again. Their old
+  sessions stay valid until they expire.
+
 ### Changed
 
 - Cursor pagination (`CUR-1`): `/api/proxy/[...path]` now forwards the

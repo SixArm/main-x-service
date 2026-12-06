@@ -141,7 +141,7 @@ impl App {
 
     /// Wrap the router in the blanket read-guard layer. The
     /// `LINK_GRAPH_REQUIRE_AUTH` flag is read per request inside
-    /// [`require_auth_mw`], so the layer is a no-op until a deployment
+    /// `require_auth_mw`, so the layer is a no-op until a deployment
     /// activates enforcement.
     ///
     /// # Errors

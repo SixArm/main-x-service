@@ -63,6 +63,8 @@ pub mod fhir;
 /// The time-based-analysis flow-gauge refresh loop: default-off,
 /// bounded by a series cap, and suppressed below a cohort floor.
 pub mod flow_metrics;
+/// How the Fluvio connection is secured.
+pub mod fluvio_connection;
 /// Value frequencies for match evidence (`agents/share/match-evidence.md`
 /// §7): counted shares of each pathway name, cached for request-time
 /// matching and built per scan for the batch deduplicate.
@@ -80,10 +82,12 @@ pub mod merge;
 pub mod metrics;
 pub mod models;
 pub mod openapi;
+/// Outbox backlog and send-failure metrics.
+pub mod outbox_metrics;
 /// Field masking + the GDPR right-of-access export envelope.
 pub mod privacy;
 /// Durable event bus Phase 3: the outbox relay (drain → sink → mark
-/// published) + retention purge. See [`agents/share/event-bus.md`].
+/// published) + retention purge. See `agents/share/event-bus.md`.
 pub mod relay;
 /// Disclosure control: the deployment-configurable cell-count floor,
 /// `Withhold`/`Remove` rendering, and secondary suppression of
@@ -92,6 +96,8 @@ pub mod relay;
 pub mod screening;
 /// Tantivy full-text search: index schema, engine, and query surface.
 pub mod search;
+/// Per-replica search catch-up and lag metrics.
+pub mod search_sync;
 /// Rule-based cohort splits: `contains=`/`excludes=` predicates and
 /// the matched/complement partition, plus the two-cell suppression
 /// table that protects a withheld side from subtraction against the

@@ -4,7 +4,7 @@
 //! subject to data-protection regimes. A [`Consent`](crate::models::consent::Consent)
 //! captures a single grant of a particular
 //! [`ConsentType`](crate::models::consent::ConsentType) against a
-//! [`Thing`](crate::models::thing::Thing), tracking its
+//! `Thing`, tracking its
 //! [`ConsentStatus`](crate::models::consent::ConsentStatus) and optional expiry.
 //! [`Consent::is_active`](crate::models::consent::Consent::is_active)
 //! is the one predicate callers need: it folds status and expiry into a
@@ -57,7 +57,7 @@ pub enum ConsentStatus {
     Expired,
 }
 
-/// A single consent grant against a [`Thing`](crate::models::thing::Thing).
+/// A single consent grant against a `Thing`.
 ///
 /// # Examples
 ///
@@ -81,7 +81,7 @@ pub enum ConsentStatus {
 pub struct Consent {
     /// Stable identifier for this consent record.
     pub id: Uuid,
-    /// The [`Thing`](crate::models::thing::Thing) this consent applies to.
+    /// The `Thing` this consent applies to.
     pub thing_id: Uuid,
     /// What the grant authorises.
     pub consent_type: ConsentType,

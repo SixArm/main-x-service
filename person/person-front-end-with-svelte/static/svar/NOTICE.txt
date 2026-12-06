@@ -1,0 +1,11 @@
+Files in this directory are served by this application so that no browser
+needs to fetch them from a third party (tasks.md AUD-M9).
+
+- wx-icons.css, wx-icons.woff, wx-icons.woff2: the SVAR widget icon font,
+  from https://cdn.svar.dev/fonts/wxi/ (fetched 2026-12-05). SVAR states on
+  its forum that these are distributed with its widgets under the MIT licence:
+  https://forum.svar.dev/d/282-fonts-and-icons-with-offline-react-file-manager
+- open-sans/*.woff2: Open Sans, from https://cdn.svar.dev/fonts/open-sans/
+  (fetched 2026-12-05). Open Sans is by The Open Sans Project Authors
+  (https://github.com/googlefonts/opensans), under the SIL Open Font
+  License 1.1: https://openfontlicense.org

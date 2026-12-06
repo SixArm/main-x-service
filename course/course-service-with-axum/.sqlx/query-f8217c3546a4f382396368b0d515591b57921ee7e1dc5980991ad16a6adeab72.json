@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"id!\"\n               FROM UNNEST($1::text[], $2::text[]) AS probe(property_id, value)\n               JOIN course_identifiers i\n                 ON i.property_id = probe.property_id\n                AND LOWER(BTRIM(NORMALIZE(i.value, NFKC)))\n                    = LOWER(BTRIM(NORMALIZE(probe.value, NFKC)))\n               JOIN courses c ON c.id = i.course_id\n               WHERE c.deleted_at IS NULL\n             UNION\n             SELECT c.id FROM courses c\n               WHERE c.deleted_at IS NULL AND c.provider_id = $3\n                 AND UPPER(REGEXP_REPLACE(c.course_code, '\\s', '', 'g')) = UPPER($4)\n             LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f8217c3546a4f382396368b0d515591b57921ee7e1dc5980991ad16a6adeab72"
+}

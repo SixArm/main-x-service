@@ -102,10 +102,10 @@ describe("CourseRepository", () => {
     expect(result.total).toBe(1);
   });
 
-  // Pins FR-1/FR-2: search() forwards q / fuzzy / limit / offset as
+  // Pins FR-1/FR-2: search() forwards q / fuzzy / limit as
   // query params, and phonetic (still accepted by the client type for
   // service parity) is forwarded when set.
-  it("forwards search query params (fuzzy/limit/offset/phonetic)", async () => {
+  it("forwards search query params (fuzzy/limit/phonetic)", async () => {
     let capturedUrl = "";
     const client = new ApiClient({
       baseUrl: "http://test",
@@ -119,7 +119,6 @@ describe("CourseRepository", () => {
       q: "CS",
       fuzzy: true,
       limit: 25,
-      offset: 50,
       phonetic: true,
     });
     const url = new URL(capturedUrl);
@@ -127,8 +126,32 @@ describe("CourseRepository", () => {
     expect(url.searchParams.get("q")).toBe("CS");
     expect(url.searchParams.get("fuzzy")).toBe("true");
     expect(url.searchParams.get("limit")).toBe("25");
-    expect(url.searchParams.get("offset")).toBe("50");
     expect(url.searchParams.get("phonetic")).toBe("true");
+  });
+
+  // Cursor paging: the next page is the `Link` target, followed as it is.
+  it("follows the Link header from search to the next page", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://test",
+      fetch: mockFetch(async (input) => {
+        urls.push(String(input));
+        const response = jsonResponse([]);
+        if (urls.length === 1) {
+          response.headers.set(
+            "link",
+            '</api/courses/search?q=a&cursor=c1>; rel="next"',
+          );
+        }
+        return response;
+      }),
+    });
+    const repo = new CourseRepository(client);
+    const first = await repo.search({ q: "a" });
+    expect(first.next).toBe("/api/courses/search?q=a&cursor=c1");
+    const second = await repo.nextPage(first.next!);
+    expect(urls[1]).toBe("http://test/api/courses/search?q=a&cursor=c1");
+    expect(second.next).toBeNull();
   });
 
   // Pins: unset optional search params are omitted from the query string.
@@ -146,7 +169,6 @@ describe("CourseRepository", () => {
     const url = new URL(capturedUrl);
     expect(url.searchParams.has("fuzzy")).toBe(false);
     expect(url.searchParams.has("limit")).toBe(false);
-    expect(url.searchParams.has("offset")).toBe(false);
     expect(url.searchParams.has("phonetic")).toBe(false);
   });
 

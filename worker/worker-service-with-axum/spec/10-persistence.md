@@ -38,6 +38,16 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-08). The rules, from the
   time of death is truncated to microseconds), so such a record failed
   `/api/records/verify`. An assessment is still hashed over the row it
   writes, in the same statement, and comes back through `RETURNING`.
+- **Verification covers soft-deleted records** (AUD-C11).
+  `/api/records/verify` and `integrity_resign` read each worker with
+  `read_for_verification`, not `get_by_id`, which hides a deleted one.
+- **An erased record MUST verify** (AUD-C14). Erasure marks the row
+  `erased_at` and stamps all three digests over the finished tombstone,
+  which holds no erased content, in the erasure's transaction. An edit to a
+  tombstone is a mismatch. Retention and soft-delete export know a tombstone
+  by `erased_at`, never by its digests. A tombstone written before
+  2026-12-05 is marked by the backfill and counts `unhashed` until it is
+  erased again.
 - **Timestamps** are `chrono` in the worker rows, as in the domain
   model. The audit trail, the assessments, the outbox, the entity links
   and the review queue hand `time` types to the code above `src/db/`,
@@ -87,6 +97,11 @@ Required: `pg_stat_statements`, `uuid-ossp`, `pgcrypto`, `pg_trgm`,
 `citext`, `unaccent`.
 
 ### 10.3 `entity_links` (cross-service write side)
+
+A worker merge moves the merged record's live edges to the survivor in the
+merge transaction ([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)).
+Each move or withdrawal is audited, and emits `linked` or `unlinked`
+under the `outbox` transport.
 
 Worker's outbound cross-service edges (domain model §5.4). Per the shared
 [cross-service linking §4.1](../../../agents/share/cross-service-linking.md)
@@ -230,7 +245,7 @@ When `WORKER_DATA_ENCRYPTION_KEY_FILE` (preferred) or
 are encrypted at the application persistence boundary (`src/db/assessments.rs`)
 before row digests/MACs are computed:
 
-- **Cipher & KDF:** AES-256-GCM (`ring::aead`) with fresh 96-bit OS CSPRNG
+- **Cipher & KDF:** AES-256-GCM (`aws_lc_rs::aead`) with fresh 96-bit OS CSPRNG
   nonces per write and HKDF-SHA256 domain subkeys
   (`mxi/worker-service/data-encryption/assessment-results/v1` and
   `assessment-notes/v1`), zeroizing raw key material immediately after key
@@ -247,6 +262,16 @@ before row digests/MACs are computed:
   `audit_log` mutations). Key rotation is supported via
   `WORKER_DATA_ENCRYPTION_KEY_ID` + `WORKER_DATA_ENCRYPTION_KEYS_RETIRED`
   and `cargo run -- task encryption_key`.
+- **Writes against one another:** REST update and delete lock the row from
+  their read to their commit, rotation locks, re-reads and re-classifies each
+  row before rewriting it, and no update clears a withdrawal. So none of the
+  three undoes another.
+- **Retiring a key:** `assessment_reencrypt` walks every row, withdrawn ones
+  included, by id in batches of `batch:` (default 500; there is no cap on the
+  rows examined). Its report's `remaining` counts rows by the key id they
+  still need, and it exits non-zero while any row is off the active key or
+  unreadable. A key MUST NOT be destroyed until the task exits zero with every
+  instance already writing under the active key.
 - **Search & matching policy:** Encrypted assessment columns are never
   indexed in Tantivy full-text search and never projected into
   `worker-matcher` (`spec/05-domain-model.md`); listing/filtering uses

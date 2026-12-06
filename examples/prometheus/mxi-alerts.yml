@@ -1,0 +1,107 @@
+# Starting alert rules for the Main X Index services. The thresholds are
+# starting points, not measured service levels. Scrape each service's
+# `/metrics.prom` under a job whose name starts `mxi-`.
+groups:
+  - name: mxi-availability
+    rules:
+      - alert: MxiTargetDown
+        expr: >-
+          up{job=~"mxi-.*"} == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.job }} is not answering scrapes"
+      # link-graph and patient-flow do not count requests, so this is silent
+      # for those two.
+      - alert: MxiServerErrors
+        expr: >-
+          sum by (job) (rate({__name__=~"http_requests_total|case_folder_http_requests_total", status=~"5.."}[5m]))
+          / sum by (job) (rate({__name__=~"http_requests_total|case_folder_http_requests_total"}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.job }}: over 5% of answers are server errors"
+
+  - name: mxi-event-outbox
+    rules:
+      - alert: MxiOutboxNotDraining
+        expr: >-
+          {__name__=~".+_outbox_oldest_pending_age_seconds"} > 300
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.job }}: the oldest unpublished event is over five minutes old"
+      - alert: MxiOutboxUnreadable
+        expr: >-
+          {__name__=~".+_outbox_sample_ok"} == 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.job }}: the outbox backlog cannot be read"
+      - alert: MxiOutboxSendFailing
+        expr: >-
+          increase({__name__=~".+_outbox_send_failures_total"}[15m]) > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.job }}: event sends keep failing"
+
+  - name: mxi-search-and-export
+    rules:
+      - alert: MxiSearchIndexFailing
+        expr: >-
+          increase({__name__=~".+_search_index_failures_total"}[15m]) > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.job }}: search index writes are failing"
+      - alert: MxiSearchIndexBehind
+        expr: >-
+          {__name__=~".+_search_index_lag_seconds"} > 300
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.job }}: the search index is over five minutes behind"
+      - alert: MxiSiemRejectedRecords
+        expr: >-
+          increase({__name__=~".+_siem_rejected_records_total"}[15m]) > 0
+        for: 0m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.job }}: the SIEM collector rejected audit records"
+
+  # Consumer lag is not alerted on: it grows whenever a topic is idle.
+  - name: mxi-link-graph
+    rules:
+      - alert: MxiLinkGraphDivergent
+        expr: >-
+          link_graph_reconciliation_divergence > 0
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Reconciliation keeps finding differences for {{ $labels.entity }}"
+      - alert: MxiLinkGraphReconcileStale
+        expr: >-
+          link_graph_reconciliation_last_success_unixtime > 0 and time() - link_graph_reconciliation_last_success_unixtime > 3600
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "No successful reconciliation of {{ $labels.entity }} for an hour"
+      - alert: MxiLinkGraphMalformedEvents
+        expr: >-
+          increase(link_graph_events_malformed_total[15m]) > 0
+        for: 0m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Events from {{ $labels.topic }} cannot be read"

@@ -8615,11 +8615,15 @@ then protect.
   decision in `spec/local-ci` §4.3 (required *in addition to*, never
   instead of, hosted checks). Decide statuses vs signed git notes first.
   Depends: LCI-3.
-- [ ] **LCI-5 (M)** Container parity: `scripts/ci-container.sh` runs
-  `ci-check.sh` inside the pinned CI images (`rust:1.97-bookworm`,
-  `node:26-bookworm`) under Podman, `--platform linux/amd64` selectable.
-  Measure amd64-emulation cost before deciding it is a nightly rather
-  than an on-demand tier. Depends: LCI-1.
+- [x] **LCI-5 (M)** Container parity: `scripts/ci-container.sh` runs
+  `ci-check.sh` inside the pinned CI images under Podman, `--platform
+  linux/amd64` selectable. **Done 2026-12-06:** see
+  [`spec/local-ci`](spec/local-ci/index.md) §4.5. Verified on both
+  platforms (fmt, docs, clippy, test, msrv, and a front-end); `amd64`
+  measured at about 3× native, so a per-crate run is on demand and a full
+  sweep is nightly. It found that the Codeberg front-end step could not run
+  (`node:26` has no `corepack`), fixed in `.woodpecker.yml`; that step has
+  still never run on a real Woodpecker runner (LCI-6).
 - [ ] **LCI-6 (S)** Evaluate `woodpecker-cli exec` against `.woodpecker.yml`
   locally, including whether Podman's Docker-compatible socket satisfies
   its docker backend on macOS (**unverified**; no Podman backend is
@@ -8676,7 +8680,7 @@ organization, care-pathway, case, place and thing page by signed cursor
 through `axa::cursor_pagination` (`agents/share/restful.md`
 §Pagination). The rest still take `?offset=` through their own code.
 
-- [ ] **CUR-1 (M)** Move person, worker, event and course list and
+- [x] **CUR-1 (M)** Move person, worker, event and course list and
   search to cursor paging, with `CURSOR_KEY` and their front-ends, as
   organization did. Their bounded `?offset=` goes, and so does the
   offset cap, which a signed position no longer needs. Person's and
@@ -8713,15 +8717,40 @@ through `axa::cursor_pagination` (`agents/share/restful.md`
         `offset`), `Load more` (`list.more` across all 8 locales) on `/persons`,
         `/workers`, and `/review`. Verified: `format`, `lint`, `check` (0/0),
         Vitest (129 / 110), Playwright e2e (20 / 21).
-    - **Remaining (Part 2):** `event-service-with-axum` +
-      `event-front-end-with-svelte`, `course-service-with-axum` +
-      `course-front-end-with-svelte`, `case-folder` (check/update any
-      `?offset=` callers against person/place/worker), and updating
-      `agents/share/restful.md` §Pagination status table before ticking `CUR-1`
-      `[x]`.
+    - **Done & verified 2026-12-05:** `event-service-with-axum` (search and
+      `GET /api/events/review-queue` page by signed cursor; `offset` and its
+      cap are gone; gRPC untouched) and `event-front-end-with-svelte` (proxy
+      relays `link`, "Load more" on `/events`).
+    - **Done & verified 2026-12-05:** `course-service-with-axum` (search,
+      with and without `q`, and the review queue page by signed cursor;
+      `CURSOR_KEY`, also in `examples/compose`) and
+      `course-front-end-with-svelte` ("Load more" on `/courses`).
+      `case-folder` sends no `offset`, so it needed no change.
+      [restful.md](agents/share/restful.md) is updated. The compose stacks
+      were not booted.
+- [x] **AUD-M20 (S) P2** `examples/compose/full-family.yml` gives
+  authentication a committed default `TOKEN_PRIVATE_KEY_SEED` while running
+  with `APP_ENV=production`, so anyone with this repository can sign tokens
+  that a stack started as written accepts, including the enforced one. Require
+  the variable, as CUR-3 does. Check `authentication-dev.yml` too. Found by
+  reading. *Verify:* `compose config` fails without it.
+  *Done 2026-12-05:* required with no default; `compose config` fails
+  without it. `authentication-dev.yml` signs with the public development seed
+  by design and now publishes on `127.0.0.1` only. Neither was booted. The old
+  default stays in git history.
+- [x] **CUR-3 (S)** `examples/compose` sets no `CURSOR_KEY`, and the images run
+  with `APP_ENV=production`, so organization, care-pathway, case, place, thing
+  and now event should refuse to start there. Found by reading, not run. Pass
+  the variable through, with no default key.
+  *Done 2026-12-05:* eight services need it (person and worker too). Both
+  stacks require `CURSOR_KEY` with no default; checked with `compose config`,
+  not by booting. `enforced.yml` also still named the extracted portfolio
+  service and did not parse; removed.
+  `scripts/test_example_deployments.py` covers all three.
 - [ ] **CUR-2 (S)** `src/cursor_key.rs` is copied into each crate, like
   `src/client_limits.rs`. Reading `CURSOR_KEY` with the production rule
-  belongs in axa, as one `CursorKey::from_env`.
+  belongs in axa, as one `CursorKey::from_env`. *Blocked: not in axa 0.24.2
+  (checked 2026-12-06); it needs a change in the axa repository.*
 
 ## Found 2026-11-07 (moving event to sqlx)
 
@@ -9065,7 +9094,8 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
   the ID token shows MFA (`amr` and/or `acr`, values configurable,
   since Entra ID reports them its own way) and refuse and audit a
   sign-in that does not. Verify against a real Entra ID tenant, not
-  only the stub IdP. NWS-A3. *(code & stub tests done 2026-12-01; live
+  only the stub IdP. NWS-A3. *(A build before 2026-12-06 cannot reach
+  Entra ID: its OIDC client had no TLS.)* *(code & stub tests done 2026-12-01; live
   Entra ID verification still open)*
   Implemented `AUTH_OIDC_REQUIRED_AMR` (case-insensitive array match)
   and `AUTH_OIDC_REQUIRED_ACR` (exact string match) in
@@ -9277,14 +9307,15 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
 
 ## Phase 16 — axa 0.24 upgrade (2026-11-30)
 
-- [ ] **AXA-24 (L)** Move every axa crate from 0.20 to 0.24, services and their
-  `fuzz/` sub-crates together. Dependabot's fuzz-only bumps (PRs 1112–1114:
-  care-pathway, case, organization) were closed because a fuzz crate on 0.24
-  beside a service on 0.20 fails `--locked` ("cannot update the lock file"),
-  and `axa-test` must move in step. Read axa's changelog for 0.21–0.24 first,
-  upgrade one service end to end (clippy, `test`, `test-db`, `msrv`, `fuzz`),
-  check the MSRV (`ci/msrv.txt`) against axa's `rust-version`, then roll the
-  rest; update `agents/share/axa.md`, which names `axa = "0.20"`.
+- [x] **AXA-24 (L)** Move every axa crate from 0.20 to 0.24, services and their
+  `fuzz/` sub-crates together.
+    - **Done & verified 2026-12-06:** thirteen crates on `axa` 0.24.2 and
+      `axa-test` 0.15.1, with no source change. Each passes clippy, rustdoc,
+      test, test-db, msrv, deny and evidence; the four service `fuzz/` crates
+      were relocked. `axa`'s MSRV is 1.98, ours exactly. `axa` now installs
+      `ring` if no provider is installed, so the docs gate requires each
+      binary to install `aws-lc-rs`. It still selects `ring` for database
+      TLS: PQC-1 stays blocked.
 
 ## Phase 17 — Post-quantum cryptography follow-ups (2026-12-04)
 
@@ -9294,27 +9325,76 @@ Done 2026-12-04: outbound TLS in 14 crates is on `rustls` + `aws-lc-rs` with
 gaps: [spec/post-quantum-cryptography/main-x-service.md](spec/post-quantum-cryptography/main-x-service.md).
 
 - [ ] **PQC-1 (M)** Database connections: get an `axa` release that selects
-  `tls-rustls-aws-lc-rs` for `sqlx`, then change every crate's `sqlx` line in
-  the same step (best done with AXA-24). Remove the `sqlx` exception from
-  `scripts/check-crypto-inventory.py`. *Verify:* `cargo tree -e features -i
-  sqlx-core` shows no `ring` TLS feature; a measured connection to a server
-  offering the hybrid negotiates it.
-- [ ] **PQC-2 (S)** Deployment guidance and examples set PostgreSQL
+  `tls-rustls-aws-lc-rs` for `sqlx`. Our own `sqlx` lines were switched on
+  2026-12-05, so taking that release (with AXA-24) completes it.
+  Checked 2026-12-06: 0.24.2, the newest, still selects
+  `tls-rustls-ring-webpki`.
+  *Verify:* `cargo tree -e features -i sqlx-core` shows no `ring` TLS
+  feature; a measured connection to a server offering the hybrid
+  negotiates it.
+- [x] **PQC-2 (S)** Deployment guidance and examples set PostgreSQL
   `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (OpenSSL 3.5+), in the
   runbooks and `examples/compose`. *Verify:* `SHOW ssl_groups` on the example.
-- [ ] **PQC-3 (M)** Measure the negotiated group: a test of each outbound client
+    - **Done & verified 2026-12-05:** the three Postgres servers in
+      `examples/compose` start with it (held by
+      `scripts/test_example_deployments.py`), and the first-deployment
+      runbook says how to set and check it. `SHOW ssl_groups` on
+      `single-service.yml` returned the list; with TLS turned on, a throwaway
+      server negotiated `X25519MLKEM768`. The stacks themselves run without
+      TLS, and the services' own database connections stay classical until
+      PQC-1.
+- [x] **PQC-3 (M)** Measure the negotiated group: a test of each outbound client
   against a local TLS server that records the group, and a deployment check for
   the ingress. *Verify:* the test fails when the client drops to a classical group.
+    - **Progress 2026-12-05:** `scripts/check-ingress-pqc.py` is the
+      deployment check (tested against `openssl s_server` where `openssl`
+      has the hybrid). The verifier's key-set fetch is measured by
+      `tests/post_quantum_handshake.rs`, which failed with `X25519` when the
+      client was made classical.
+    - **S3 done 2026-12-06:** person and care-pathway measure their store's
+      handshake (hybrid), run by `ci-check.sh test`. Removing our own
+      `prefer-post-quantum` did not change it, because the AWS SDK's
+      `rustls-aws-lc` feature turns it on itself.
+    - **authentication done 2026-12-06:** SMTP, SIEM export and OpenID
+      Connect negotiate the hybrid. The OpenID Connect test found that
+      client had no TLS at all; fixed (authentication spec §13, EV-2 fix).
+    - **Done 2026-12-06:** the rest of the HTTP clients (person and worker's
+      SIEM export; `tls.rs` in care-pathway, case-folder, link-graph and
+      patient-flow) and Keycloak discovery negotiate the hybrid. Not
+      measured: database and OTLP connections, known classical (PQC-1,
+      PQC-6). Fluvio used no TLS at all until BUS-4.
+
+- [x] **BUS-4 (M) P1** Fluvio connections used no TLS: envelopes (record
+  ids, the actor, a person's name or a case's title, link edges) crossed the
+  network in clear. Found and fixed 2026-12-06: mutual TLS settings, and a
+  remote broker without them is refused unless
+  `<PREFIX>_FLUVIO_ALLOW_INSECURE=true`
+  ([event-bus.md](agents/share/event-bus.md#fluvio-connection-security)).
+  Verified: unit tests of the decision in all ten crates; the real client
+  negotiates `X25519MLKEM768` (case, link-graph); every gate green. Not
+  verified: publishing or consuming through a TLS cluster (BUS-5).
+- [ ] **BUS-5 (M)** Run the Fluvio round-trip tests against a cluster with
+  mutual TLS, including the per-SPU certificate names, and document the
+  broker-side setup. Needs such a cluster.
 - [ ] **PQC-4 (S)** Name an owner and a reviewer, and answer the open questions
   in the spec page (dates, required against preferred, FIPS 140). *Verify:* the
   table has answers, not assumptions.
 - [ ] **PQC-5 (L, later)** Signatures: plan token signing beyond Ed25519 once a
   standard and library exist. Not before PQC-1. *Verify:* written plan.
-- [ ] **PG-IMG (S)** Eight per-crate workflows use an untagged `image: postgres`
+- [ ] **PQC-6 (M)** Remove `ring` from the dependency graph. Nothing of ours
+  selects it since 2026-12-05; four dependencies do: `axa` (PQC-1),
+  `axa-opentelemetry` (`opentelemetry-otlp/tls-ring`), `rusty_paseto` 0.10
+  (required for `v4_public`) and `axum-keycloak-auth` 0.8 (through
+  `jsonwebtoken` 9). The first two need releases from `axa`; the last two
+  need upstream changes or replacements, which is a decision.
+  *Verify:* `cargo tree -i ring` prints nothing in every crate.
+- [x] **PG-IMG (S)** Eight per-crate workflows use an untagged `image: postgres`
   (care-pathway, link-graph, organization, case, authentication, course, thing,
   place); pin `postgres:18`. Minimum-version text in the `*-service-schema.sql`
   headers (15+) and the case-folder service README (14+) should say what is
   tested. *Verify:* no untagged image under any `.github/workflows`.
+  *Done 2026-12-05:* `postgres:18` in all eight; the six schema headers and
+  the case-folder README name 18. The workflows have not run.
 
 ## Phase 18 — Audit: Codex, 2026-12-03
 
@@ -9342,33 +9422,90 @@ W = `worker/worker-service-with-axum`.
   call the erasure basis `retention_schedule`; the code writes
   `retention_policy`. Worker has no cross-replica search catch-up, so other
   replicas keep a purged record's document until rebuilt.
-- [ ] **AUD-C3 (M) P1** Worker key rotation can undo an edit or a withdrawal:
+- [x] **AUD-C3 (M) P1** Worker key rotation can undo an edit or a withdrawal:
   `reencrypt_row` rewrites every column from an earlier read
   (W `src/db/assessments.rs`). Lock and reclassify per row; fix the same race
   between REST update and delete. *Verify:* two-connection test.
-- [ ] **AUD-C4 (S) P1** Person search catch-up stalls when more than a batch of
+  Done 2026-12-04: row locks in rotation, REST update and delete; an
+  update never clears a withdrawal (`tests/assessment_concurrency_db.rs`).
+- [x] **AUD-C4 (S) P1** Person search catch-up stalls when more than a batch of
   rows (200) share a 5 s window (P `src/search_sync.rs`). Advance an
   `(updated_at, id)` cursor within a pass and save the watermark per page. A
   commit more than 5 s after `updated_at` is also skipped for good while lag
   reads 0; use a commit-safe sequence, the outbox or a reconcile. *Verify:* 401
   rows, with a restart, in `tests/search_sync_db.rs`.
-- [ ] **AUD-C5 (M) P2** An archive-only restore drill passes without independent
+  Done 2026-12-04: cursor on the writing transaction id (`change_xid`), saved
+  per page (`person/.../tests/search_sync_db.rs`).
+- [x] **AUD-C5 (M) P2** An archive-only restore drill passes without independent
   evidence: the checkpoint comes from the restored service itself. Add
   `--checkpoint-file` and `--manifest`; report UNVERIFIED and exit non-zero when
   absent; make Markdown and overall verdicts agree. *Verify:* script tests.
-- [ ] **AUD-C6 (L) P2** case-folder history is cut off at 500 events, sometimes
+  Done 2026-12-04: both flags, per-control PASS/FAIL/UNVERIFIED, exit 3;
+  rehearsed against a real archive restored into a new cluster.
+- [x] **AUD-C6 (L) P2** case-folder history is cut off at 500 events, sometimes
   sooner. Fetch a single move with `GET /api/events/{id}` first (S); report
   truncation; a chronological cursor needs an event-service endpoint. *Verify:*
   a test with more than 500 moves.
-- [ ] **AUD-C7 (S) P1** Key-rotation re-encryption re-examines only the newest
+  Done 2026-12-04: fetch by id, `has_more` on event search, truncation
+  reported in the API. Search is ranked by relevance, so the cap does not keep
+  the newest moves; that is AUD-C10.
+- [x] **AUD-C7 (S) P1** Key-rotation re-encryption re-examines only the newest
   10,000 rows, so an operator may destroy a key still in use
   (W `src/tasks/assessment_reencrypt.rs`). Keyset by id to the end, report
   remaining rows by key id, exit non-zero. Do with AUD-C3. *Verify:* more rows
   than one batch.
-- [ ] **AUD-C8 (M) P2** SIEM export counts an OTLP partial rejection as delivered
+  Done 2026-12-04: keyset pass over every row, `remaining` by key id,
+  non-zero exit; `limit:` replaced by `batch:`.
+- [x] **AUD-C8 (M) P2** SIEM export counts an OTLP partial rejection as delivered
   (person, worker and authentication `compliance/siem_export.rs`). Parse
   `partialSuccess`, record the rejected range, count it, do not replay
   automatically. *Verify:* a stub collector that rejects some records.
+  *(done 2026-12-04)* Rejections go to `siem_export_rejections` and
+  `<service>_siem_rejected_records_total`. Also found and fixed: a followed
+  redirect read as delivery, and so did a `2xx` that was not an OTLP response.
+- [x] **AUD-C9 (S) P3** The restore drill verifies only the newest 1,000 audit
+  rows and 100 records (`scripts/run-restore-drill.py`), so damage to older
+  rows passes. Verify everything, or report coverage and say UNVERIFIED when
+  partial. *Verify:* script tests. *(done 2026-12-04)* Reports coverage;
+  `UNVERIFIED` when partial. What stops a real backup passing is AUD-C13 and AUD-C14.
+- [x] **AUD-C11 (M) P2** Record integrity verification skips soft-deleted
+  rows: person `/api/records/verify` and `integrity_resign` read through
+  `get_by_id`, so a row soft-deleted or edited out of band is never checked,
+  and its MAC stays on a retired key. *(done 2026-12-05)* Fixed in person,
+  worker and thing, which restamp digests on delete. Remainder: AUD-C12,
+  AUD-C13.
+- [x] **AUD-C12 (M) P2** course, event and place skip soft-deleted records in
+  `/api/records/verify` too, and do not restamp digests when deleting (also on
+  merge), so checking them as they stand would report every deleted row.
+  Restamp in the delete's transaction, decide what to say about rows deleted
+  before that, then read them for verification. *Verify:* DB test as in
+  person's `a_deleted_record_is_still_verified`, including a merge.
+  *(done 2026-12-05)* Fixed. Rows deleted earlier report as mismatched; there
+  is no re-stamp tool for these three, and none was added, since re-stamping
+  would vouch for content nobody checked.
+- [x] **AUD-C13 (M) P3** The verify endpoints are capped (person: 500 records,
+  10,000 audit rows), so the restore drill cannot pass a large backup. Page
+  both endpoints. *Verify:* DB tests; the drill walks them. *(done
+  2026-12-05)* `after` / `next_after` on both. Person only, like the drill.
+- [x] **AUD-C14 (M) P3** Erasure leaves person and worker rows with no digest,
+  so the checks count them `unhashed`, an edit to a tombstone goes unseen and
+  a backup with one erased person cannot pass the drill. Likely fix: stamp
+  digests over the tombstone, which holds no erased content. That changes
+  PE-E1 / WK-E1 and the retention predicate that finds tombstones by a null
+  hash, so spec them first. *Verify:* an erased record verifies, an edit to it
+  is flagged, and no stored digest covers erased content.
+  *2026-12-05:* done in person and worker: digests are stamped over the
+  tombstone and `erased_at` marks it. Tombstones from before are marked but
+  stay `unhashed` until erased again.
+- [x] **AUD-C10 (L) P2** case-folder reads moves through relevance-ranked
+  search, so past 500 the set is arbitrary and "latest move", presence
+  intervals and alerts can be wrong. Add a chronological, keyword-filtered,
+  cursor-paged listing to event-service and use it; show `truncated` /
+  `history_truncated` in the case-folder front-end. Search `offset` is also
+  unbounded in event-service. *Verify:* more than 500 moves, newest kept.
+  *(done 2026-12-05)* `GET /api/events?keyword=`; production now needs
+  `CURSOR_KEY`. Upgrade event-service before case-folder. Event search keeps
+  its bounded offset until CUR-1.
 
 ## Phase 19 — Audit: GPT, 2026-12-03
 
@@ -9377,43 +9514,133 @@ tree: FLOW-1, FLOW-2, GRAPH-1, GRAPH-2, PERF-1, the formatting failure and the
 documentation check. **Advice:** run the DB-gated suites before treating those
 as closed, since they were checked by reading only. What remains:
 
-- [ ] **AUD-G1 (S) P1** `scripts/ci-check.sh` calls `if ! run_stage`, which
+- [x] **AUD-G1 (S) P1** `scripts/ci-check.sh` calls `if ! run_stage`, which
   turns off `set -e`, so failures inside a stage can be swallowed in all-crates
   mode. *Verify:* a shell test with a failing step.
-- [ ] **AUD-G2 (S) P1** No CI stage builds the `fluvio` feature. Add clippy with
+  *Done 2026-12-05:* two tests in `scripts/test_ci_check.py` failed before and
+  pass now; `fmt` and `clippy` over all 41 crates pass with the fix.
+- [x] **AUD-G2 (S) P1** No CI stage builds the `fluvio` feature. Add clippy with
   `--features fluvio` for the ten crates. *Verify:* a broken sink fails CI.
-- [ ] **AUD-G3 (S) P1** Eight matchers (all but person) accept a zero, negative
+  *Done 2026-12-05:* all ten lint clean with the feature; a type error put into
+  case's sink code failed the stage (then removed). Live-broker tests are still
+  not run (AUD-G4).
+- [x] **AUD-G3 (S) P1** Eight matchers (all but person) accept a zero, negative
   or NaN `proof_bits`, which makes a pair `Proven`. Port person's guard.
   *Verify:* tests through construction and serde. Labelled-corpus evaluation of
   match quality stays open (L, P2, needs data governance).
-- [ ] **AUD-G4 (M) P1** Event delivery and graph recovery lack failure tests: a
+  *Done 2026-12-05:* `tests/proof_bits.rs` in each of the eight failed before
+  and passes now; `clippy` and `test` pass for all eight.
+- [x] **AUD-G4 (M) P1** Event delivery and graph recovery lack failure tests: a
   deterministic relay ack failure, a manual real-broker release gate,
   interrupt/restart/resume in link-graph, and dead-lettering poison records
   (link-graph T-26). *Verify:* those tests.
-- [ ] **AUD-G5 (M) P1** case-folder returns `201` for a move whose cabinet
+  *Done 2026-12-05:* dead-lettering and interrupted apply
+  (`tests/dead_letter.rs`); partial send and refused acknowledgement
+  (`tests/relay_drain.rs`, nine registries; checked by breaking case's
+  relay both ways); `scripts/fluvio-release-gate.sh` for the live broker,
+  including link-graph stop and restart (passed, and failed when case was
+  given a missing topic). The gate is manual; CI does not run it.
+- [x] **AUD-G13 (M) P1** (2026-12-05) The real-broker event path could not
+  work: Fluvio refuses the dots in `mxi.<entity>.events`. Defaults are now
+  `mxi-<entity>-events` (nine relays, link-graph, specs), guarded by
+  `scripts/test_event_topics.py`. Verified live: case relay to link-graph.
+  The extracted portfolio repository was not changed or checked.
+- [x] **AUD-G14 (S) P1** (2026-12-05) Every `compose.fluvio.yaml` set up
+  nothing and reported success. Now one pinned CLI image and setup script in
+  `ci/fluvio/`, driven by `scripts/fluvio-test-broker.sh`, guarded by
+  `scripts/test_fluvio_compose.py`. All ten live tests passed by hand.
+- [x] **AUD-G5 (M) P1** case-folder returns `201` for a move whose cabinet
   update failed, only logging it, and no recovery is specified. Also run
   `upstream_contract.rs` somewhere in CI. *Verify:* spec text and a failure test.
-- [ ] **AUD-G6 (M) P1** Images are checked statically only. Boot each image and
+  *Done 2026-12-05:* a half-saved move is a `503` (root design D-8), three
+  tests seen failing first; the `upstream-contract` stage passes locally
+  against live services. Hosted pipelines have not run it yet.
+- [x] **AUD-G12 (S) P2** case-folder folder creation ignores a failure to record
+  its "Folder created" event, so a folder can exist with no audit entry.
+  *Verify:* spec text and a failure test.
+  *Done 2026-12-05:* `503` (AC-AR3a); the test failed first with a `201`.
+- [x] **AUD-G15 (S) P2** case-folder `POST /api/folders` files a folder outside
+  the requested volume, with a `201`, when the volume lookup fails, and
+  answers `422` on the title when the Main Thing Service is unreachable.
+  Both should be `503` (AR-7). Found by reading, not run. *Verify:* failure
+  tests.
+  *Done 2026-12-05:* both are `503` (AC-AR3b); the test failed first with a
+  `201`.
+- [x] **AUD-G6 (M) P1** Images are checked statically only. Boot each image and
   call a database route; build every Dockerfile with `--locked`
   (authentication, care-pathway, case, course, organization lack it).
   *Verify:* a smoke job.
-- [ ] **AUD-G7 (S) P1** CI discovery can still fail silently: `for fe in $(...)`
+  *Done 2026-12-05:* all 13 images built and passed `image-smoke` locally with
+  podman. The GitHub job has not run it yet; Woodpecker cannot (no daemon).
+- [x] **AUD-G7 (S) P1** CI discovery can still fail silently: `for fe in $(...)`
   in `.woodpecker.yml`, the pipelines in `fuzz.yml`, `ci.yml` and
   `ci-crates.sh`/`ci-front-ends.sh`; `scripts/test_*.py` mostly run in no
   stage. *Verify:* a failing discovery fails the job.
-- [ ] **AUD-G8 (M) P1** The NHS Wales conformance check passes an unparseable
+  *Done 2026-12-05:* `scripts/test_ci_discovery.py` failed before and passes
+  now; `docs` runs all 53 script tests. Hosted pipelines have not run it yet.
+- [x] **AUD-G8 (M) P1** The NHS Wales conformance check passes an unparseable
   ABAC policy, and kiosk masking is opt-in with `?masked=1`. Give the kiosk its
   own device identity with a mandatory mask obligation (with PF-T-G3).
   *Verify:* checker test; a kiosk request is masked without a parameter.
-- [ ] **AUD-G9 (L) P1** Search catch-up exists only for person. Roll out after
+  *Done 2026-12-05.* The kiosk restriction needs
+  `PATIENT_FLOW_REQUIRE_AUTH` on (PF-T-G3). The check mirrors the policy shape
+  in Python; it does not run the Rust parser.
+- [x] **AUD-G9 (L) P1** Search catch-up exists only for person. Roll out after
   AUD-C4. *Verify:* per-crate DB test.
+  *Part done 2026-12-05:* worker-service has catch-up (`tests/search_sync_db.rs`).
+  Worker and event indexed a second copy on every update, so old names still
+  matched; fixed with unit tests. Event-service done the same day.
+  Place- and thing-service done the same day. Both had a confirmed bug: a
+  merge did not re-index the survivor.
+  Course-service done the same day.
+  Organization-service done the same
+  day. Care-pathway-service done the same day.
+  Fixed in all eight so far: catch-up wrote the index on the async runtime,
+  which could starve requests of a database connection; it now uses
+  `spawn_blocking`. *Done 2026-12-05:* case-service, the last one, has catch-up.
 - [ ] **AUD-G10 (M) P1, organisational** The restore drill covers person on a
   developer machine and is not accepted. Run staging and point-in-time recovery
   drills and record an accepter. *Verify:* signed record.
-- [ ] **AUD-G11 (S) P2** patient-flow: assert rejected requests write nothing and
+- [x] **AUD-G11 (S) P2** patient-flow: assert rejected requests write nothing and
   accepted ones write every row, including outbox rows and an allocate-against-
   admit race; add link-graph contract fixtures from the real producer.
   *Verify:* those tests.
+  Patient-flow half done 2026-12-05 (write sets and the race; the race test
+  found that a reserved bed took another patient, now fixed).
+  Contract fixtures done 2026-12-05: person, worker, case, care-pathway and
+  organization check `link-graph-service-with-axum/tests/fixtures/producers/`
+  against their serializers. They found case and care-pathway publishing
+  `merged` without `merged_from`, which link-graph dead-lettered; fixed.
+  Events published before the fix are not repaired.
+- [x] **AUD-M24 (M) P2** a record merge did not move the source service's
+  own `entity_links` rows (person, worker, case). Done 2026-12-05: they move
+  in the merge transaction with `linked`/`unlinked` events; *verified* by
+  `tests/merge_links.rs` (person, worker) and `tests/merge_event.rs`
+  (case). Care-pathway links hang off instances, which a template merge does
+  not touch. Reading the code showed reconciliation compares edge ids only,
+  so it does not undo link-graph's repointing, as first guessed.
+  Links stranded by earlier merges are not repaired.
+- [x] **AUD-M25 (M) P3** an edge another service holds that points at a merged
+  record keeps the old `to_ref`, so a link-graph rebuilt from the services
+  would name the retired record. *Verify:* merge the target, rebuild, and the
+  edge names the survivor.
+  Done 2026-12-05: link-graph keeps `merge_redirects` and resolves every
+  edge it stores through them (test failed before, passes now). A database
+  rebuilt from nothing must replay the `merged` events, and merges consumed
+  before the migration are not recorded.
+- [x] **AUD-M26 (S) P3** person's bulk import pipeline
+  (`bulk/pipeline.rs`) and the person and worker retention sweeps
+  (`compliance/retention.rs`) call the blocking index writers from async
+  tasks. Move them off the runtime too. *Verify:* as AUD-M21.
+  Done 2026-12-05: those three calls use the `_off_runtime` functions; the
+  source scan now covers `bulk/` and `compliance/` (failed before the fix).
+  The catch-up sync already wrote on the blocking pool.
+- [x] **AUD-M23 (S) P2** patient-flow: `release` or `close` on a reserved bed
+  (`POST /api/beds/{pid}/state`) leaves its bed request `allocated`; the
+  bed can then be allocated to a second request, and the first can still be
+  admitted into it. Found by reading, not tested. *Verify:* release a
+  reserved bed, allocate it again, and the first request is refused.
+  Done 2026-12-05: the request returns to `open` (`bed_request_reopened`).
 
 ## Phase 20 — Audit: Mistral Medium 3.5, 2026-12-03
 
@@ -9427,56 +9654,218 @@ speculative or product choices; 4 already tracked (SEC-015 as NW-12/NWS-A1,
 INFRA-005 as LCI-7, PERF-005 as CUR-1, OBS-005 as observability spec §6.2). The
 real gaps:
 
-- [ ] **AUD-M1 (M) P1** Front-end token exchange looks broken: the eleven
-  non-authentication front-ends' `exchangeToken` send no `X-CSRF-Token`, and
-  their `/verify` routes mint an unrelated token under the same cookie name, so
-  exchange should answer `403` and sign-out fail to revoke. Found by reading,
-  **not reproduced**; reproduce first. *Verify:* an end-to-end sign-in against
-  the real authentication service.
-- [ ] **AUD-M2 (M) P1** No CSRF check in the BFF proxy of care-pathway, case,
-  organization, place and patient-flow
-  (`src/routes/api/proxy/[...path]/+server.ts`), though several specs say it is
-  done. *Verify:* `proxy.test.ts` refuses a mutating request without the token.
-- [ ] **AUD-M3 (M) P2** Cross-service authentication smoke test. *Verify:* a
-  token issued by authentication is accepted by one peer and refused when bad.
-- [ ] **AUD-M4 (M) P2** Front-ends set no CSP or frame headers. *Verify:* header
-  tests.
-- [ ] **AUD-M5 (M) P2** patient-flow and case-folder services have no
-  Dockerfile. *Verify:* images build and boot.
-- [ ] **AUD-M6 (M) P2** No outbox depth, age or send-failure metrics (the
+- [x] **AUD-M1 (M) P1** Front-end token exchange sent no `X-CSRF-Token`.
+  **Reproduced and fixed 2026-12-05** in the ten affected front ends (the
+  task said eleven; case-folder has no token exchange): with a real
+  authentication service, all ten forwarded anonymously and left the session
+  live at sign-out; all ten now forward a `v4.public` token and revoke it.
+- [x] **AUD-M2 (M) P1** No CSRF check in the BFF proxy of care-pathway,
+  case, organization, place and patient-flow. **Done 2026-12-05**: gate and
+  client header ported from person; `tests/unit/csrf.test.ts` in each, and a
+  live POST without proof answers `403`.
+- [x] **AUD-M3 (M) P2** Cross-service authentication smoke test. **Done
+  2026-12-05**: `scripts/ci-check.sh auth-smoke` (organization-service as the
+  peer), 7/7 locally; fails with enforcement off or the key URL broken. Not
+  yet run on hosted CI.
+- [x] **AUD-M4 (M) P2** Front-ends set no CSP or frame headers. *Verify:* header
+  tests. *Done 2026-12-05:* all twelve (the task did not say how many) set a
+  policy and three headers from `src/lib/security-headers.ts`. Eleven have
+  `tests/e2e/security-headers.spec.ts`; case-folder has a unit test and was
+  swept once in a browser with a temporary config. The eleven mocked
+  Playwright suites were run with violation reporting on and reported none;
+  with the SVAR host removed as a control, one app reported 35. No run had a
+  live backend.
+- [x] **AUD-M9 (S) P3** Serve the SVAR icons and fonts from each front end
+  instead of `cdn.svar.dev`, then drop that host from the policy. *Verify:*
+  the header tests with no third-party origin. *Done 2026-12-05:* eleven front
+  ends serve `static/svar/` (see its `NOTICE.txt` for source and licence);
+  `svar-assets.test.ts` failed before and passes after; a browser visit to
+  each app's pages made no request to another host.
+- [x] **AUD-M5 (M) P2** patient-flow and case-folder services have no
+  Dockerfile. *Verify:* images build and boot. *Done 2026-12-05:* both build
+  and boot in production mode, report healthy and run as non-root; checked
+  on a temporary Colima VM (arm64), because the Podman VM's disk was full.
+  The Trivy scan of the two images was not run. Found on the way:
+  case-folder's server did not compile outside tests (a feature listed only
+  in dev-dependencies), now fixed and guarded in the clippy stage.
+- [x] **AUD-M6 (M) P2** No outbox depth, age or send-failure metrics (the
   event-bus outage runbook needs them). *Verify:* scrape shows them.
-- [ ] **AUD-M7 (S) P2** Root `index.md` shows a bare `@agents/share/overview.md`
+  *Done 2026-12-05:* nine registries, each with `tests/outbox_metrics.rs`
+  (passed locally against Postgres, with each full database suite).
+  patient-flow's outbox has no relay and was left out.
+- [x] **AUD-M10 (S) P1** Concurrent writes were left out of the search index,
+  so duplicate detection could not see them (course, event, place, thing,
+  worker; found through an intermittent place-service test). *Done
+  2026-12-05:* a `concurrent_writes_are_all_indexed` test in each failed with
+  `LockBusy`, then passed; index writes now take turns; place and thing log
+  failures instead of discarding them. The test's other intermittent failure
+  was a stale local index (AUD-M12).
+- [x] **AUD-M11 (M) P1** Those five have no way to rebuild the search index,
+  so records already missed stay invisible until updated. *Done 2026-12-05:*
+  `task search_reindex` in each, replacing the index in one commit, with
+  `tests/search_reindex.rs` (passed locally against Postgres).
+- [x] **AUD-M14 (S) P2** person-service has a search index and no
+  `search_reindex` task; every other indexed service now has one. *Verify:*
+  as AUD-M11.
+  *Done 2026-12-05:* `task search_reindex` with `tests/search_reindex.rs`
+  (passed locally against Postgres).
+- [x] **AUD-M12 (M) P2** place-service blocks duplicate candidates on the top
+  50 name hits, so a duplicate among more namesakes was not flagged; thing
+  had the same code. *Done 2026-12-05:* both also compare every record with
+  the exact name (up to 1,000), each with `tests/same_name_duplicates.rs`,
+  seen failing first and passing after, locally against Postgres.
+- [x] **AUD-M15 (M) P2** The same fixed cap exists elsewhere: course (50),
+  event (100), person and worker (100 or 50, on family name and birth year),
+  care-pathway, case and organization (200). person and worker matter most:
+  a common name and year can exceed it. *Verify:* as AUD-M12, per service.
+  *person and worker done 2026-12-05:* `tests/same_name_duplicates.rs` in
+  each duplicates all sixty same-name, same-year records (10 or 11 were
+  missed before; none after), locally against Postgres. A duplicate with
+  both a different birth date and a different first given name can still
+  fall outside.
+  *course and event done 2026-12-05:* every exact namesake is compared when
+  the block is full (10 duplicates in each test were missed before; none
+  after). course batch deduplication still uses its `max_candidates`.
+  *care-pathway, case and organization done 2026-12-05:* the same, at 200
+  candidates (10 of 210 missed before; none after), locally against Postgres.
+  Misspelled duplicates among very many similar names are not covered.
+- [x] **AUD-M16 (M) P2** place and thing choose duplicate candidates by name
+  only, so a record sharing a GLN or other identifier under a different name
+  is never compared. Check the other services. *Verify:* same identifier,
+  unrelated name, still flagged.
+  *Done for place and thing 2026-12-05:* `tests/identifier_duplicates.rs` in
+  each failed before and passes after, locally against Postgres. place's GLN
+  short-circuit also ignored the `global_location_number` field; it reads it
+  now. care-pathway, case and organization index identifiers as candidates.
+- [x] **AUD-M17 (M) P1** person and worker choose duplicate candidates by
+  family name (and birth year) only, course by name and provider, event by
+  name and date, so records sharing a decisive identifier under a different
+  name (a married name, a retitled course) are likely never compared. Found by
+  reading the code; not yet tested. *Verify:* as AUD-M16, per service.
+  *person and worker done 2026-12-05:* `tests/identifier_duplicates.rs` in
+  each fails without the lookup and passes with it, locally against Postgres.
+  *course and event done 2026-12-05*, tested the same way.
+- [x] **AUD-M18 (M) P1 decision** worker compares a shared identifier but may
+  not flag it: two records with unrelated names and the same tax ID or
+  passport score under the threshold, though the match evidence calls a shared
+  unique identifier `proven`. person flags them. The engine also reads a
+  worker's tax ID only as a US SSN, so any other form is ignored. Decide
+  whether a `proven` pair is flagged for review whatever its score.
+  event does the same: a shared identifier scores 0.643 when the same listing
+  moved by three hours or more, and about 0.8 when retitled, both `proven`.
+  *Done 2026-12-05:* decided for review (the cautious choice, taken under
+  the standing backlog guidance; reversible): worker and event flag a
+  `proven` pair whatever its score in `check-duplicates`, the create-time
+  `409` and `deduplicate`, and never merge it on that account.
+  `tests/identifier_duplicates.rs` failed before. The tax-ID form is
+  AUD-M30.
+- [ ] **AUD-M30 (S) P2** worker's engine adapter reads `tax_id` only as a US
+  SSN, so any other country's number adds no match evidence. Choose how a tax
+  ID says which scheme it is: assuming one, or comparing the bare value across
+  countries, would call unrelated people `proven`. *Verify:* two records
+  sharing a non-US tax ID carry the evidence; equal numbers from two
+  countries do not.
+- [x] **AUD-M19 (M) P2** batch `deduplicate` compares only part of a registry:
+  person, worker and event compare each of the first 1,000 records with the
+  next `max_candidates`; the others read one capped page; course picks by
+  name search with no identifier lookup. Found by reading the code, not yet
+  tested. *Verify:* a duplicate pair far apart is found, or the response says
+  what was not scanned.
+  Done 2026-12-05 by saying so: every `deduplicate` response has
+  `all_records_scanned` and `all_pairs_compared` (nine services, spec, tests;
+  gates green). Coverage itself is unchanged: see AUD-M22.
+- [x] **AUD-M22 (M) P2** batch `deduplicate` still covers only part of a large
+  registry (AUD-M19). Make it reach every active record and block candidates
+  rather than windowing by position. Course also pages by offset while
+  auto-merging removes rows, so rows can be skipped. *Verify:* a duplicate
+  pair more than 1,000 records apart is found.
+  *Part done 2026-12-05:* course pages by id and blocks on identifiers and
+  provider course code too. Organization takes `limit`/`after`, answers
+  `next_after`, and compares each probe with its blocked candidates; port
+  that to case and care-pathway next.
+  *2026-12-05:* case and care-pathway done the same way. Open: person,
+  worker, event, place and thing.
+  *2026-12-05:* place and thing done the same way (`max_candidates` is the
+  page size). Open: person, worker and event.
+  *2026-12-05:* person, worker and event done: `limit` (page, 1,000 by
+  default) and `after`/`next_after`, with blocked candidates beyond the
+  `max_candidates` window. All nine services done; gates green. The tests
+  separate a pair with small pages or no window, not with 1,000 records. A
+  pair the blocker does not bring together, more than a page apart, is still
+  not compared.
+- [x] **AUD-M21 (M) P2** Request handlers write the search index on async
+  workers and wait there for the writer lock, which catch-up holds while it
+  commits. On a loaded machine one-thread tests stalled up to 4.6 s this way,
+  and the case, care-pathway and organization services default to one database
+  connection with a 5 s wait. One case-service run ended in `PoolTimedOut`;
+  its cause is not proven. Move the writes off the runtime. *Verify:* a test
+  that the request-path write does not run on a runtime thread.
+  *Done 2026-12-05* for request handlers (REST, FHIR, gRPC) in all nine
+  registries, each with a one-thread-runtime test; the six with their own
+  `search` writers also scan `src/api` and `src/controllers` for direct
+  calls. Background writers are AUD-M26.
+- [ ] **AUD-M13 (M) P3** Those five and person open a Tantivy writer per
+  write (organization measured about 150 ms) and wait on a blocking lock
+  (off the runtime in request handlers since AUD-M21). Keep one writer, as organization does, without
+  breaking tests that open one index twice.
+  *Part done 2026-12-05:* the write lock is now one per index directory, so
+  two engines in one process wait for each other. Still open: `Rebuild`
+  releases that lock once its writer exists, so an in-process write during a
+  rebuild gets `LockBusy`.
+  *2026-12-05:* fixed: a rebuild holds the lock until it commits (six
+  services, test failed before). What remains, a writer per write, is a
+  **decision**: one long-lived writer locks the directory for the process,
+  so a separate `start --worker` process sharing the index could not write.
+  Recommendation: keep the per-write writer unless write latency matters.
+- [x] **AUD-M7 (S) P2** Root `index.md` shows a bare `@agents/share/overview.md`
   include to readers. *Verify:* it renders as text with a link.
-- [ ] **AUD-M8 (M) P3** Down migrations are never run; no `cargo doc -D
+  *Done 2026-12-05:* replaced by a sentence and a link; `docs` stage passes.
+- [x] **AUD-M8 (M) P3** Down migrations are never run; no `cargo doc -D
   warnings`; no secret scanning; OTLP missing in authentication and
   patient-flow; `/metrics.prom` missing in case-folder; no alert rules.
   *Verify:* each added to CI or the service.
-||||||| f03c09164
-- [ ] **CF-X1 (case-folder `spec/tasks.md`) — The folder store does not match thing-service's contract.**
-  *(found 2026-11-21, measuring case-folder coverage)* case-folder keeps
-  folders and volumes as Things, and its thing client writes `thing_type`
-  (`{"Other": "CaseFile"}`), `keywords` (`patient_id=`, `cabinet_path=`,
-  …) and `contained_in_thing`, updates with `PATCH /api/things/{id}`, and
-  reads search results from `{"things": [...]}`. thing-service has none
-  of those fields (its nearest is `additional_type`), routes `GET`/`PUT`/
-  `DELETE` only, and answers search with `{"results": [...], "total": n}`.
-  Against the real service a folder search is silently empty, a created
-  folder loses the fields that make it a folder, and a rename or move is
-  refused. Needs a decision: extend thing-service's model (type, keywords,
-  containment, `PATCH`), or re-model folders on what thing-service holds.
-  The place client had the same envelope drift (`places` vs `results`);
-  that one is fixed, since it changes nothing but the key read.
-  **Also the move log (found the same day).** case-folder records every
-  folder move as an Event, posting `event_type: {"Other": "FolderMove"}`,
-  `event_status: "Scheduled"` and `event_attendance_mode: "Offline"`.
-  event-service's `EventType` is a closed snake_case enum with no variant
-  that carries a string, and its status and attendance values are
-  snake_case, so it answers `422` (checked by posting case-folder's own
-  payload to event-service's router): against the real service no move is
-  ever recorded. The casing is case-folder's to fix; the type has nowhere to
-  go, so this is part of the same decision.
-  The place and patient clients were checked the same way (each posting
-  its own payload to the real router): patient works end to end; place's
-  create sent `"FileCabinet"` / `"RecordsRoom"` as bare strings, which
-  place-service's tagged `PlaceType` refuses with `422`, and now sends them
-  as `{"Other": …}` (fixed, with its search envelope).
+  *2026-12-05:* down migrations done (the check first failed on queue-backed
+  services, over `axa`'s own tables; fixed): `test-db` runs them all and checks
+  nothing is left; all twelve enrolled services were already clean, and a
+  broken down file fails the stage. The other five remain.
+  *2026-12-05:* `cargo doc -D warnings` is a `rustdoc` stage; 41 crates
+  pass. Eleven services are exempt (`ci/rustdoc-exempt.txt`, about 870
+  warnings) and need fixing before this part is complete.
+  *2026-12-05:* secret scanning done (`scripts/check-secrets.py` in the
+  `docs` stage; current tree only, one allowed test key). Still open: OTLP
+  in authentication and patient-flow, case-folder metrics, alert rules.
+  *2026-12-05:* case-folder has `/metrics.prom` (answers by status class).
+  *2026-12-05:* example alert rules added (`examples/prometheus/`); not yet
+  checked with `promtool`. Still open: OTLP in authentication and
+  patient-flow, and the rustdoc exempt list.
+  *2026-12-05:* OTLP added to authentication and patient-flow, each with
+  `tests/otlp_export.rs`. Only the rustdoc exempt list is left.
+  *2026-12-05:* the eleven exempt crates pass `rustdoc`;
+  `ci/rustdoc-exempt.txt` is empty. Complete. The alert rules still have no
+  `promtool` check, which needs permission to download it.
+- [x] **AUD-M27 (M) P2** `http_requests_total` is declared by ten services
+  and incremented only by course: authentication, care-pathway, case, event,
+  organization, person, place, thing and worker never update it, so no
+  request or error rate exists for them on `/metrics.prom`. Layer course's
+  `track_http_requests_mw` equivalent in each. *Verify:* a request raises the
+  series, labelled by route template, never by raw path.
+  *Done 2026-12-05:* all ten (course too) count outermost; each has
+  `tests/request_metrics.rs`, which failed before. The duration histogram
+  was also dead in five and is now observed.
+- [x] **AUD-M28 (S) P3** In person, worker, event, place and thing the
+  `*_updated_total`, `*_deleted_total`, `*_matched_total` counters and the
+  match-score and search-duration histograms are declared and never updated.
+  Update them or remove them. *Verify:* a request raises each, or none is
+  exported.
+  *Done 2026-12-05:* updated, with `*_created_total`, which was dead too
+  (the first scan read a doc comment as a use). Each service has
+  `tests/business_metrics.rs`.
+- [x] **AUD-M29 (S) P3** thing's `tests/search_reindex.rs` failed once
+  (2026-12-05) at its "before" check: the record saved without indexing was
+  already in the index. Probably the background search sync; the other
+  services' copies of the test may share it. *Verify:* the cause is shown,
+  and the test passes repeatedly.
+  *Done 2026-12-05:* the background sync indexes the "missed" record (shown
+  by waiting 3 s first). All six copies (course, person, thing, worker,
+  place, event) now let the sync settle before putting the index out of
+  step; each passed three times, and fails if the task does not run.

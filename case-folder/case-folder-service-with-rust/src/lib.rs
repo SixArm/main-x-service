@@ -78,6 +78,9 @@ pub mod main_thing_service;
 /// (and role snapshot) recorded as the actor on each move.
 pub mod main_worker_service;
 
+/// Prometheus metrics: answers counted by status class.
+pub mod metrics;
+
 /// NHS Number handling: format normalization and Modulus-11 check-digit
 /// validation.
 pub mod nhs;

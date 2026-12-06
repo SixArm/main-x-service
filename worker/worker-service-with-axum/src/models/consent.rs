@@ -55,7 +55,7 @@ pub struct Consent {
     /// Unique consent record ID (a fresh v4 UUID).
     pub id: Uuid,
 
-    /// The [`Worker`](crate::models::Worker) this consent belongs to, by ID.
+    /// The `Worker` this consent belongs to, by ID.
     pub worker_id: Uuid,
 
     /// What the worker consented to (data processing, sharing, …).

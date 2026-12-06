@@ -2,9 +2,9 @@
 //!
 //! An address is personal data, so it is kept for
 //! `WORKER_AUDIT_ADDRESS_RETENTION_DAYS`, a week unless set. After that
-//! [`scrub`] removes the address and its salt. The row stays, and stays
+//! [`scrub`](crate::compliance::address_retention::scrub) removes the address and its salt. The row stays, and stays
 //! verifiable, because the chain binds a commitment to the address rather
-//! than the address ([`super::audit_chain::CHAIN_VERSION_COMMITTED`]).
+//! than the address (`super::audit_chain::CHAIN_VERSION_COMMITTED`).
 //!
 //! This is not `redacted_at`. A redacted row's content is no longer checked,
 //! which is right for an erasure and would be wrong here: it would turn off
@@ -12,7 +12,7 @@
 //!
 //! **What cannot be scrubbed.** A chained `p1` row with an address binds the
 //! address itself, so removing it would be a content break on a row nothing
-//! is wrong with. [`unscrubbable`] counts them and the sweep warns. Rows with
+//! is wrong with. [`unscrubbable`](crate::compliance::address_retention::unscrubbable) counts them and the sweep warns. Rows with
 //! no chain hash, or already redacted, bind nothing and are scrubbed.
 //!
 //! **What this does not prove.** Removing an address early looks the same as

@@ -11,10 +11,11 @@
 //! up today. Run it against `compose.fluvio.yaml`:
 //!
 //! ```sh
-//! podman compose -f compose.fluvio.yaml up -d
+//! # from the repo root; the test below needs a migrated `DB_URL`
+//! scripts/fluvio-test-broker.sh up link/link-graph-service-with-axum
 //! LINK_GRAPH_FLUVIO_ENDPOINT=127.0.0.1:9103 \
 //!   cargo test --features fluvio --test fluvio_consumer -- --ignored
-//! podman compose -f compose.fluvio.yaml down -v
+//! scripts/fluvio-test-broker.sh down link/link-graph-service-with-axum
 //! ```
 //!
 //! This test exists because everything else about the consumer is
@@ -38,7 +39,7 @@ use axa_test::prelude::*;
 use fluvio::{Fluvio, FluvioConfig};
 use link_graph_service::app::App;
 use link_graph_service::consumer;
-use link_graph_service::models::edges;
+use link_graph_service::models::{dead_letters, edges};
 use serde_json::json;
 use serial_test::serial;
 use uuid::Uuid;
@@ -80,7 +81,7 @@ async fn bus_consumer_applies_a_produced_linked_event() {
             .await
             .expect("connect to the live broker");
         let producer = client
-            .topic_producer("mxi.person.events")
+            .topic_producer("mxi-person-events")
             .await
             .expect("open producer");
         producer
@@ -112,6 +113,77 @@ async fn bus_consumer_applies_a_produced_linked_event() {
         assert!(
             applied,
             "the produced linked event should have been consumed and applied within 10s"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL AND a live Fluvio broker; see this file's module docs"]
+async fn bus_consumer_keeps_a_poison_record_and_applies_the_next() {
+    let endpoint = std::env::var("LINK_GRAPH_FLUVIO_ENDPOINT")
+        .expect("set LINK_GRAPH_FLUVIO_ENDPOINT to the broker's SC address (e.g. 127.0.0.1:9103)");
+
+    request::<App, _, _>(|_request, ctx| async move {
+        let edge_id = Uuid::new_v4();
+        let from_pid = Uuid::new_v4();
+        let poison = format!("not an envelope {edge_id}");
+        let envelope = json!({
+            "entity": "person",
+            "pid": from_pid.to_string(),
+            "kind": "linked",
+            "event_id": Uuid::new_v4().to_string(),
+            "seq": 1,
+            "occurred_at": "2026-08-03T10:00:00Z",
+            "data": {
+                "edge_id": edge_id.to_string(),
+                "from_ref": format!("person:{from_pid}"),
+                "to_ref": format!("organization:{}", Uuid::new_v4()),
+                "edge_kind": "works_at",
+                "provenance": "operator"
+            }
+        });
+
+        let client = Fluvio::connect_with_config(&FluvioConfig::new(&endpoint))
+            .await
+            .expect("connect to the live broker");
+        let producer = client
+            .topic_producer("mxi-person-events")
+            .await
+            .expect("open producer");
+        // Same key, so both land in one partition, poison first.
+        for bytes in [
+            poison.clone().into_bytes(),
+            serde_json::to_vec(&envelope).expect("encode envelope"),
+        ] {
+            producer
+                .send(from_pid.to_string(), bytes)
+                .await
+                .expect("send");
+        }
+
+        consumer::spawn(ctx.db.clone());
+
+        let mut applied = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if edges::Model::find(&ctx.db, edge_id)
+                .await
+                .expect("query edges")
+                .is_some()
+            {
+                applied = true;
+                break;
+            }
+        }
+        assert!(applied, "the record behind the poison one should apply");
+        let kept = dead_letters::Model::all(&ctx.db)
+            .await
+            .expect("dead letters");
+        assert!(
+            kept.iter().any(|d| d.payload == poison.as_bytes()),
+            "the poison record should be kept unchanged"
         );
     })
     .await;

@@ -1,6 +1,6 @@
 //! The bulk "row" shape + the flattening declaration
 //! (`agents/share/bulk-import-export.md` §5; crate spec §10.7) — shared
-//! by every flat / line format ([`super::csv`], [`super::jsonl`]). One
+//! by every flat / line format (`super::csv`, `super::jsonl`). One
 //! column list, one classification per column; each format renders it in
 //! its own way (CSV as text cells, JSONL as one JSON object per line),
 //! but neither redeclares it, so the two formats' column sets cannot
@@ -10,7 +10,7 @@
 //!
 //! `organization_matcher::Organization` carries **no id of its own**
 //! (unlike person's `Person::id`) — the service assigns `pid` on create.
-//! [`to_row_value`] / [`from_row_value`] are the one place that merges an
+//! [`to_row_value`](crate::bulk::columns::to_row_value) / [`from_row_value`](crate::bulk::columns::from_row_value) are the one place that merges an
 //! `Option<Uuid>` pid with the organization's own fields into a single
 //! wire object (JSONL: the object *is* the line; CSV: the object's paths
 //! are the column cells), so every codec encodes/decodes the identical

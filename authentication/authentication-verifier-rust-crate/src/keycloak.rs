@@ -273,6 +273,9 @@ impl KeycloakVerifier {
     /// [`VerifyError::Keycloak`] when [`KeycloakSettings::validate`] fails.
     pub fn new(settings: KeycloakSettings) -> Result<Self, VerifyError> {
         let server = settings.validate()?;
+        // The client is built with no TLS provider of its own. An error here
+        // means a default is already installed, which is then used.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let instance = KeycloakAuthInstance::new(
             KeycloakConfig::builder()
                 .server(server)

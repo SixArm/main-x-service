@@ -63,7 +63,7 @@ WORKDIR /app/organization/organization-service-with-axum
 # `SQLX_OFFLINE=true` makes the `query!` macros read `.sqlx/` instead of
 # connecting to a database.
 ENV SQLX_OFFLINE=true
-RUN cargo build --release --bin organization-service
+RUN cargo build --release --locked --bin organization-service
 
 # Stage 2: runtime — minimal Debian 13 slim base.
 FROM debian:13-slim

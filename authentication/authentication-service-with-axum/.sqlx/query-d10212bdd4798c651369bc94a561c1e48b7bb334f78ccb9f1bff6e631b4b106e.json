@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT first_seq, last_seq, batch_records, rejected_records\n             FROM siem_export_rejections",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "first_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "siem_export_rejections",
+            "name": "first_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "siem_export_rejections",
+            "name": "last_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "batch_records",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "siem_export_rejections",
+            "name": "batch_records"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rejected_records",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "siem_export_rejections",
+            "name": "rejected_records"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d10212bdd4798c651369bc94a561c1e48b7bb334f78ccb9f1bff6e631b4b106e"
+}

@@ -7,7 +7,7 @@
 //! `query_scalar!` literal, checked at compile time against the committed
 //! `.sqlx/` data, so a reviewer reads the whole of the service's SQL in
 //! this directory. The schema itself is the plain SQL under
-//! `migrations/`, run by [`MIGRATOR`].
+//! `migrations/`, run by [`MIGRATOR`](crate::models::MIGRATOR).
 //!
 //! A helper takes an [`axa::postgres_sqlx::Db`] (or a `&mut PgConnection` when it
 //! only ever runs inside a caller's transaction), so the caller passes
@@ -136,6 +136,9 @@ pub(crate) fn to_i64(n: u64) -> i64 {
 /// tables before the failing one are already empty.
 pub async fn delete_all_rows(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query!("DELETE FROM auth_events").execute(db).await?;
+    sqlx::query!("DELETE FROM siem_export_rejections")
+        .execute(db)
+        .await?;
     sqlx::query!("DELETE FROM siem_export_cursor")
         .execute(db)
         .await?;

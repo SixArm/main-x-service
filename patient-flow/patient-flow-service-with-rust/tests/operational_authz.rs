@@ -437,6 +437,38 @@ async fn assert_corridor_masking_and_write_refusal(
     );
 }
 
+/// A wall display's own identity is always masked, on a ward no rule masks
+/// and with no `?masked=1`, and reads nothing but the whiteboard (AUD-G8).
+async fn assert_kiosk_is_masked_without_asking(
+    server: &TestServer,
+    kiosk_header: &str,
+    svc_header: &str,
+    ward: &SeededWard,
+) {
+    let path = format!("/api/whiteboard/{}", ward.ward);
+    let named: Value = server
+        .get(&path)
+        .add_header("authorization", svc_header)
+        .await
+        .json();
+    assert_eq!(named["masked"], false, "the ward is not masked by policy");
+
+    let resp = server
+        .get(&path)
+        .add_header("authorization", kiosk_header)
+        .await;
+    assert_eq!(resp.status_code(), 200, "{}", resp.text());
+    assert!(!resp.text().contains("Patient OR1"), "{}", resp.text());
+    assert!(!resp.text().contains("falls_risk"), "{}", resp.text());
+    assert_eq!(resp.json::<Value>()["masked"], true);
+
+    let wards = server
+        .get("/api/wards")
+        .add_header("authorization", kiosk_header)
+        .await;
+    assert_eq!(wards.status_code(), 403);
+}
+
 #[tokio::test]
 #[serial]
 #[ignore = "requires PostgreSQL via DB_URL; run with `cargo test --test operational_authz -- --ignored`"]
@@ -456,6 +488,10 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         "Bearer {}",
         sign_with_attrs(&kid, &[("dept", &["corridor"]), ("access", &["write"])])
     );
+    let kiosk_header = format!(
+        "Bearer {}",
+        sign_with_attrs(&kid, &[("device", &["kiosk"])])
+    );
 
     request::<App, _, _>(|server, _ctx| async move {
         let site: Value = server
@@ -474,6 +510,7 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         assert_outsider_allowed_on_ortho_and_concealed_list(&server, &outsider_header, &mh, &ortho)
             .await;
         assert_corridor_masking_and_write_refusal(&server, &corridor_header, &mh).await;
+        assert_kiosk_is_masked_without_asking(&server, &kiosk_header, &svc_header, &ortho).await;
     })
     .await;
 }

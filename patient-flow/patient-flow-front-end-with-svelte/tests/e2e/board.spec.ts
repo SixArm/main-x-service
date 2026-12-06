@@ -313,12 +313,13 @@ test.describe("sign-in gate (PF-T22)", () => {
   // session to sign in with, so it must stay reachable and render
   // exactly as before the gate landed — proving the exemption with real
   // content assertions, not just a bare non-redirect.
-  test("kiosk masked mode hides names but keeps bed states, with no session", async ({
+  test("kiosk hides names but keeps bed states, with no session or parameter", async ({
     page,
   }) => {
     await stubApi(page);
-    await page.goto(`/wards/${WARD}/kiosk?masked=1`);
-    await expect(page).toHaveURL(/\/kiosk\?masked=1$/);
+    // No `?masked=1`: the kiosk is masked however it is addressed.
+    await page.goto(`/wards/${WARD}/kiosk`);
+    await expect(page).toHaveURL(/\/kiosk$/);
     await expect(page.locator("body")).toHaveClass(/kiosk/);
     await expect(page.getByText("•••")).toBeVisible();
     await expect(page.getByText("Test Patient 001")).not.toBeVisible();

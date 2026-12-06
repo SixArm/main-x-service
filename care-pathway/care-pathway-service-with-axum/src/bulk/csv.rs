@@ -3,7 +3,7 @@
 //!
 //! CSV is inherently flat, so the bulk row (an optional `pid` + an
 //! optional `active` flag + every `CarePathway` field) is flattened per
-//! the shared [`super::columns`] declaration (scalars → columns; every
+//! the shared `super::columns` declaration (scalars → columns; every
 //! array / array-of-object → a single JSON-encoded cell — including
 //! `in_language`, per that module's documented reading of crate spec
 //! §9.4).

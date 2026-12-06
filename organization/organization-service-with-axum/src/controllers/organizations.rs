@@ -523,6 +523,40 @@ pub const CHECK_DUPLICATES_SCAN_CAP: u64 = 1000;
 /// depends on similarity rather than on insertion order.
 pub const CHECK_DUPLICATES_CANDIDATE_LIMIT: usize = 200;
 
+/// Most namesakes scored beyond the search candidates.
+const SAME_NAME_MAX: i64 = 1_000;
+
+/// The records to score against `query`: the index's candidates and, when
+/// they fill [`CHECK_DUPLICATES_CANDIDATE_LIMIT`] and so may have left some
+/// out, every record with exactly its name (up to 1,000).
+///
+/// A failed namesake lookup is logged and leaves the index's candidates.
+pub(crate) async fn candidate_pids(
+    db: &sqlx::PgPool,
+    index: &crate::search::SearchEngine,
+    query: &Organization,
+) -> crate::search::Result<Vec<uuid::Uuid>> {
+    let hits = index.candidates(query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
+    let mut pids = parse_pids(&hits);
+    if hits.len() < CHECK_DUPLICATES_CANDIDATE_LIMIT {
+        return Ok(pids);
+    }
+    match OrgModel::pids_with_name(db, &query.name, SAME_NAME_MAX).await {
+        Ok(same) => {
+            if same.len() >= usize::try_from(SAME_NAME_MAX).unwrap_or(usize::MAX) {
+                tracing::warn!(
+                    limit = SAME_NAME_MAX,
+                    "more namesakes than are compared; a duplicate may be missed"
+                );
+            }
+            let seen: std::collections::HashSet<uuid::Uuid> = pids.iter().copied().collect();
+            pids.extend(same.into_iter().filter(|pid| !seen.contains(pid)));
+        }
+        Err(error) => tracing::warn!(%error, "namesake lookup failed"),
+    }
+    Ok(pids)
+}
+
 /// Score `query` against `index`'s **blocked** candidates (up to
 /// [`CHECK_DUPLICATES_CANDIDATE_LIMIT`]) and return every match, highest
 /// score first. `partial_cmp` returns `None` only on NaN scores; those
@@ -546,8 +580,8 @@ async fn score_against_index(
     query: &Organization,
 ) -> Result<Vec<ScoredRef>> {
     let engine = MatchingEngine::new(MatchConfig::default());
-    let hits = index.candidates(query, CHECK_DUPLICATES_CANDIDATE_LIMIT)?;
-    let rows = OrgModel::find_by_pids(&ctx.db, &parse_pids(&hits)).await?;
+    let pids = candidate_pids(&ctx.db, index, query).await?;
+    let rows = OrgModel::find_by_pids(&ctx.db, &pids).await?;
     // The cached value-frequency table (match-evidence.md §7); a common
     // name proves less than a rare one.
     let freqs = crate::frequencies::current(&ctx.db).await;
@@ -579,6 +613,7 @@ async fn score_against_index(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    hits.truncate(CHECK_DUPLICATES_CANDIDATE_LIMIT);
     Ok(hits)
 }
 
@@ -743,6 +778,13 @@ struct BatchDeduplicationRequest {
     /// stay `pending` at any score.
     #[serde(default)]
     auto_merge_threshold: Option<f64>,
+    /// Most records scanned as probes by this request, 1 to
+    /// [`CHECK_DUPLICATES_SCAN_CAP`] (the default).
+    #[serde(default)]
+    limit: Option<u64>,
+    /// Continue after this record: the previous response's `next_after`.
+    #[serde(default)]
+    after: Option<uuid::Uuid>,
 }
 
 /// Response for the batch scan, in the family's report shape.
@@ -750,6 +792,15 @@ struct BatchDeduplicationRequest {
 struct BatchDeduplicationResponse {
     /// Number of organizations scanned.
     organizations_scanned: usize,
+    /// Every active record was loaded as a scan probe; `false` means some
+    /// were left out.
+    all_records_scanned: bool,
+    /// Every pair of active records was scored.
+    all_pairs_compared: bool,
+    /// Pass as `after` to scan the records this request did not reach;
+    /// absent when none are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_after: Option<uuid::Uuid>,
     /// Number of duplicate pairs found (stored rows reported).
     duplicates_found: usize,
     /// Stored pairs currently marked `automerged` (only `Proven` pairs
@@ -761,15 +812,36 @@ struct BatchDeduplicationResponse {
     review_items: Vec<ReviewQueueItem>,
 }
 
-/// Scan the stored organizations pairwise and queue likely duplicates.
+/// A `422` saying `why`.
+fn unprocessable(why: &str) -> Error {
+    Error::CustomError(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorDetail::new("unprocessable_entity", why),
+    )
+}
+
+/// A `503`: duplicates cannot be looked for without the search index.
+fn search_unavailable() -> Error {
+    Error::CustomError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorDetail::new(
+            "search_unavailable",
+            "the search index is unavailable, so duplicates cannot be checked",
+        ),
+    )
+}
+
+/// Scan the stored organizations and queue likely duplicates.
 ///
 /// `POST /api/organizations/deduplicate` (a destructive-classed POST
-/// under ABAC, like merge). Loads up to [`CHECK_DUPLICATES_SCAN_CAP`]
-/// active rows, scores each unordered pair once (upper triangle), and
-/// **persists** hits in the stored `review_queue` (normalized-pair
-/// upsert: re-scans refresh scores, decided rows keep their decision,
-/// ids stay stable). The response reports the STORED rows. Does not
-/// merge anything.
+/// under ABAC, like merge). Takes up to `limit` active records, newest
+/// first, from `after`. Every pair among them is scored, and when the
+/// registry holds more than these, each is also scored against its blocked
+/// candidates elsewhere (as `check-duplicates`), so every record is
+/// reached over successive calls (AUD-M22). Hits are **persisted** in the
+/// stored `review_queue` (normalized-pair upsert: re-scans refresh scores,
+/// decided rows keep their decision, ids stay stable). The response reports
+/// the STORED rows. Does not merge anything.
 #[allow(clippy::too_many_lines)] // linear scan + persist + report walk
 #[debug_handler]
 async fn deduplicate(
@@ -777,48 +849,98 @@ async fn deduplicate(
     caller: MaybeAuthUser,
     Json(req): Json<BatchDeduplicationRequest>,
 ) -> Result<Response> {
-    let engine = MatchingEngine::new(MatchConfig::default());
-    let rows = OrgModel::list(&ctx.db, CHECK_DUPLICATES_SCAN_CAP).await?;
-    if rows.len() as u64 == CHECK_DUPLICATES_SCAN_CAP {
-        tracing::warn!(
-            cap = CHECK_DUPLICATES_SCAN_CAP,
-            "deduplicate scan hit the row cap; pairs beyond the cap are \
-             silently missed. Batch dedup is inherently a bulk scan; run \
-             it more often, or narrow the corpus."
-        );
+    let limit = req.limit.unwrap_or(CHECK_DUPLICATES_SCAN_CAP);
+    if limit == 0 || limit > CHECK_DUPLICATES_SCAN_CAP {
+        return Err(unprocessable(&format!(
+            "limit must be from 1 to {CHECK_DUPLICATES_SCAN_CAP}"
+        )));
     }
-    let orgs: Vec<(uuid::Uuid, Organization)> = rows
+    let before = match req.after {
+        None => None,
+        Some(pid) => Some(
+            OrgModel::id_of(&ctx.db, pid)
+                .await?
+                .ok_or_else(|| unprocessable("after names no organization"))?,
+        ),
+    };
+    let engine = MatchingEngine::new(MatchConfig::default());
+    // One more than the scan takes, to tell whether any are left.
+    let mut rows = OrgModel::list_before(&ctx.db, before, limit + 1).await?;
+    let more = rows.len() as u64 > limit;
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_after = if more {
+        rows.last().map(|row| row.pid)
+    } else {
+        None
+    };
+    let all_records_scanned = before.is_none() && !more;
+    let mut orgs: Vec<(uuid::Uuid, Organization)> = rows
         .iter()
         .map(|row| Ok((row.pid, row.to_org()?)))
         .collect::<Result<_>>()?;
+    let scanned = orgs.len();
+    // With records outside this page, find each probe's likely duplicates
+    // among them through the search index.
+    let mut outside: Vec<(usize, uuid::Uuid)> = Vec::new();
+    if !all_records_scanned {
+        let index = crate::search::engine().ok_or_else(search_unavailable)?;
+        let page: std::collections::HashSet<uuid::Uuid> =
+            orgs.iter().map(|(pid, _)| *pid).collect();
+        for (i, (_, org)) in orgs.iter().enumerate() {
+            let pids = candidate_pids(&ctx.db, index, org)
+                .await
+                .map_err(|_| search_unavailable())?;
+            outside.extend(
+                pids.into_iter()
+                    .filter(|pid| !page.contains(pid))
+                    .map(|pid| (i, pid)),
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+    let wanted: Vec<uuid::Uuid> = outside
+        .iter()
+        .map(|(_, pid)| *pid)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut at = std::collections::HashMap::new();
+    for chunk in wanted.chunks(1_000) {
+        for row in OrgModel::find_by_pids(&ctx.db, chunk).await? {
+            at.insert(row.pid, orgs.len());
+            orgs.push((row.pid, row.to_org()?));
+        }
+    }
     // Value frequencies counted over the records this scan loaded
     // (match-evidence.md §7); below the population floor, none.
     let freqs = crate::frequencies::from_records(orgs.iter().map(|(_, o)| o));
+    // Upper-triangular over the page, so each unordered pair is scored once
+    // and no record is compared with itself; then the pairs reaching out.
+    let within = (0..scanned).flat_map(|i| (i + 1..scanned).map(move |j| (i, j)));
+    let reaching = outside
+        .iter()
+        .filter_map(|(i, pid)| at.get(pid).map(|j| (*i, *j)));
     let mut new_items = Vec::new();
-    // Upper-triangular pair iteration: j starts at i+1 so each unordered
-    // pair is scored once and no record is compared with itself.
-    for i in 0..orgs.len() {
-        for j in (i + 1)..orgs.len() {
-            let r = engine.match_organizations_with_frequencies(&orgs[i].1, &orgs[j].1, &freqs);
-            let is_dup = req.threshold.map_or(r.is_match, |t| r.score >= t);
-            if is_dup {
-                new_items.push(crate::models::review_queue::NewReviewItem {
-                    record_id_a: orgs[i].0,
-                    record_id_b: orgs[j].0,
-                    match_score: r.score,
-                    match_quality: format!("{:?}", r.confidence).to_lowercase(),
-                    detection_method: "batch_deduplication".to_string(),
-                    // ORG-T1: the column existed and was read back as
-                    // `None` unconditionally; store the real breakdown
-                    // so a re-fetch of the queue doesn't need a second
-                    // `/match` call to explain the score.
-                    score_breakdown: serde_json::to_value(&r.breakdown).ok(),
-                    status: review_status_token(review_status_for(&r, req.auto_merge_threshold))
-                        .to_string(),
-                    provenance: "operator".to_string(),
-                    evidence: serde_json::to_value(&r.evidence).ok(),
-                });
-            }
+    for (i, j) in within.chain(reaching) {
+        let r = engine.match_organizations_with_frequencies(&orgs[i].1, &orgs[j].1, &freqs);
+        let is_dup = req.threshold.map_or(r.is_match, |t| r.score >= t);
+        if is_dup {
+            new_items.push(crate::models::review_queue::NewReviewItem {
+                record_id_a: orgs[i].0,
+                record_id_b: orgs[j].0,
+                match_score: r.score,
+                match_quality: format!("{:?}", r.confidence).to_lowercase(),
+                detection_method: "batch_deduplication".to_string(),
+                // ORG-T1: the column existed and was read back as
+                // `None` unconditionally; store the real breakdown
+                // so a re-fetch of the queue doesn't need a second
+                // `/match` call to explain the score.
+                score_breakdown: serde_json::to_value(&r.breakdown).ok(),
+                status: review_status_token(review_status_for(&r, req.auto_merge_threshold))
+                    .to_string(),
+                provenance: "operator".to_string(),
+                evidence: serde_json::to_value(&r.evidence).ok(),
+            });
         }
     }
     let stored = crate::models::review_queue::upsert(&ctx.db, &new_items).await?;
@@ -840,7 +962,11 @@ async fn deduplicate(
         .filter(|i| i.status == ReviewStatus::AutoMerged)
         .count();
     format::json(BatchDeduplicationResponse {
-        organizations_scanned: orgs.len(),
+        organizations_scanned: scanned,
+        all_records_scanned,
+        // Every pair is scored only when one page held every record.
+        all_pairs_compared: all_records_scanned,
+        next_after,
         duplicates_found: review_items.len(),
         auto_merged,
         queued_for_review,

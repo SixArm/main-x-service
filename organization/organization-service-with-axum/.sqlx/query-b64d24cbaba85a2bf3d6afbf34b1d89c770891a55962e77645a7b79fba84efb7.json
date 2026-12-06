@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.pid, c.change_xid, (o.deleted_at IS NOT NULL) AS \"is_deleted!\"\n           FROM organization_search_changes c\n           JOIN organizations o ON o.pid = c.organization_pid\n           WHERE (c.change_xid, c.organization_pid) > ($1, $2) AND c.change_xid < $3\n           ORDER BY c.change_xid, c.organization_pid\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pid",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "pid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "change_xid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "organization_search_changes",
+            "name": "change_xid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "b64d24cbaba85a2bf3d6afbf34b1d89c770891a55962e77645a7b79fba84efb7"
+}

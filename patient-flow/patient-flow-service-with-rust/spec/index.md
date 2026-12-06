@@ -111,3 +111,24 @@ and PF-T17 (ETag conditional board reads + the DB-gated request /
 enforcement suites — run with `cargo test -- --ignored` against
 Postgres) **delivered 2026-07-18**. Tests per
 [../../spec/testing.md](../../spec/testing.md).
+
+## Container image
+
+`Dockerfile` builds the server on `debian:13-slim` and runs it as a non-root
+user on port 5150. Build from the repository root:
+
+```sh
+podman build -f patient-flow/patient-flow-service-with-rust/Dockerfile -t patient-flow-service .
+```
+
+The image does not migrate by itself: run `db migrate` first, or set
+`DB_AUTO_MIGRATE=true`. It needs `DB_URL`, with `sslmode` as
+`agents/share/axa.md` requires in production.
+
+### OTLP export
+
+With `OTLP_ENDPOINT` set, the service MUST export spans and the
+`http.server.request.duration` metric over OTLP/gRPC and answer each
+request with a `traceparent`; unset, export is off. Plain `http` to another
+host MUST stop the boot unless `OTLP_ALLOW_INSECURE` is set
+([observability](../../../agents/share/observability.md)).

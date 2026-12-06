@@ -17,7 +17,7 @@ use crate::flow::tokens;
 use crate::metrics::Metrics;
 use crate::models::audit_logs::Model as Audit;
 use crate::models::records;
-use crate::models::{bays, beds, sites, wards};
+use crate::models::{bays, bed_requests, beds, sites, wards};
 use crate::streaming;
 use crate::validation::Problems;
 
@@ -493,8 +493,11 @@ async fn bed_state(
         other => return Err(unprocessable(&format!("unknown transition {other:?}"))),
     };
     let mut txn = ctx.db.begin().await?;
+    let bed_pid = records::parse_pid(&pid)?;
+    // Canonical lock order: bed requests first, then the bed.
+    bed_requests::Model::lock_allocated_to(&mut *txn, bed_pid).await?;
     // Lock the bed row for the read-check-write (PF-D9).
-    let bed = beds::Model::lock_active(&mut *txn, records::parse_pid(&pid)?)
+    let bed = beds::Model::lock_active(&mut *txn, bed_pid)
         .await?
         .ok_or_else(|| Error::NotFound)?;
     if auth::require_auth() {
@@ -504,10 +507,47 @@ async fn bed_state(
             .map_err(record_rejection)?;
     }
     let outcome = apply_transition(&bed, &transition)?;
+    let was_reserved = bed.state == BedState::Reserved.token();
     let row = persist_outcome(&mut txn, bed, &outcome, caller.actor()).await?;
+    // A bed that stops being reserved without an admission (released or
+    // closed) puts its request back in the queue.
+    if was_reserved && outcome.state != BedState::Reserved {
+        reopen_requests(&mut txn, bed_pid, caller.actor()).await?;
+    }
     txn.commit().await?;
     Metrics::global().bed_state_changed_total.inc();
     format::json(row)
+}
+
+/// Reopen the requests allocated to a bed that is no longer reserved,
+/// auditing and emitting each on `txn`.
+async fn reopen_requests(
+    txn: &mut sqlx::PgConnection,
+    bed_pid: Uuid,
+    actor: Option<&str>,
+) -> Result<()> {
+    for request in bed_requests::Model::reopen_allocated_to(&mut *txn, bed_pid).await? {
+        Audit::record(
+            &mut *txn,
+            "bed_request",
+            request.pid,
+            "bed_request_reopened",
+            actor,
+            Some(serde_json::json!({ "bed_pid": bed_pid.to_string() })),
+        )
+        .await?;
+        streaming::emit_on(
+            &mut *txn,
+            "bed_request",
+            "bed_request_reopened",
+            &request.pid.to_string(),
+            &request.priority,
+            actor,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Run the pure state machine over a bed row.

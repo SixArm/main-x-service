@@ -7,7 +7,7 @@ and [`event-bus.md`](../../../agents/share/event-bus.md).
 
 ### 6.1 Bus consumption
 
-- **FR-1** — Subscribe to every entity topic `mxi.<entity>.events` and
+- **FR-1** — Subscribe to every entity topic `mxi-<entity>-events` and
   process the `created`, `deleted`, `merged`, `linked`, `unlinked`
   event kinds; ignore other kinds (`updated`) for graph state, but
   advance the freshness watermark for every consumed event.
@@ -52,7 +52,10 @@ and [`event-bus.md`](../../../agents/share/event-bus.md).
 - **FR-12** — On `merged{pid, merged_from}`, **repoint** every edge
   referencing `merged_from` (as `from_ref` or `to_ref`) to `pid`, in
   one handler. Re-canonicalise symmetric edges after repointing and
-  de-duplicate any edge that collides with an existing one.
+  de-duplicate any edge that collides with an existing one. The merge
+  MUST also be remembered (§10.8), and every edge stored later, from a
+  topic or a reconciliation pull, MUST name the survivor; one that would
+  then link a record to itself is not stored (AUD-M25).
 
 ### 6.5 Read API
 

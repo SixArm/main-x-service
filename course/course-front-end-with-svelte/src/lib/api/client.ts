@@ -26,6 +26,20 @@ function readCsrfCookie(): string | null {
 }
 
 /**
+ * Extract a safe same-origin relative path for `rel="next"` from an HTTP
+ * `Link` header, or `null` when absent or unsafe (scheme-relative / external).
+ */
+export function nextLink(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(",")) {
+    const match = /^\s*<([^>]*)>\s*;\s*rel="?next"?\s*$/i.exec(part);
+    const url = match?.[1];
+    if (url?.startsWith("/") && !url.startsWith("//")) return url;
+  }
+  return null;
+}
+
+/**
  * Construction options for {@link ApiClient}.
  *
  * @property baseUrl - Origin the client targets; trailing slashes are stripped.
@@ -157,11 +171,37 @@ export class ApiClient {
    *
    * @throws {ApiError} On a 204-less non-JSON body, or a non-2xx status.
    */
+  /**
+   * Issue a GET and return both the parsed payload and any same-origin
+   * `Link: <…>; rel="next"` target for cursor pagination.
+   * @throws {ApiError} On any non-success response.
+   */
+  async getWithLink<T>(
+    path: string,
+    opts?: RequestOptions,
+  ): Promise<{ data: T; next: string | null }> {
+    const { data, response } = await this.requestWithResponse<T>(
+      "GET",
+      path,
+      opts,
+    );
+    return { data, next: nextLink(response.headers.get("link")) };
+  }
+
   private async request<T>(
     method: string,
     path: string,
     opts: RequestOptions = {},
   ): Promise<T> {
+    const { data } = await this.requestWithResponse<T>(method, path, opts);
+    return data;
+  }
+
+  private async requestWithResponse<T>(
+    method: string,
+    path: string,
+    opts: RequestOptions = {},
+  ): Promise<{ data: T; response: Response }> {
     const url = this.buildUrl(path, opts.query);
     const headers: Record<string, string> = {
       ...this.defaultHeaders,
@@ -192,7 +232,7 @@ export class ApiClient {
 
     // 204 No Content (e.g. DELETE) carries no body.
     if (response.status === 204) {
-      return undefined as T;
+      return { data: undefined as T, response };
     }
 
     // Read the body as text first so we can give a useful error on
@@ -217,7 +257,7 @@ export class ApiClient {
       throw new ApiError(response.status, asProblem(parsed));
     }
     // Success: the body is the payload (undefined if none).
-    return (parsed ?? undefined) as T;
+    return { data: (parsed ?? undefined) as T, response };
   }
 
   /**

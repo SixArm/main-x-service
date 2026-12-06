@@ -3,6 +3,7 @@
 //! middleware, and the truncate lifecycle for `patient-flow-service`.
 
 use crate::{auth, controllers, tasks};
+use axa::opentelemetry::Telemetry;
 use axa::{
     AppContext, Environment, Error, Result,
     boot::{BootResult, TestApp},
@@ -18,6 +19,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use std::sync::OnceLock;
 
 /// Blanket auth-enforcement middleware: reads `PATIENT_FLOW_REQUIRE_AUTH`
 /// per request and delegates to [`auth::enforce_request`] (public
@@ -45,9 +47,69 @@ async fn require_auth_mw(req: Request, next: Next) -> Response {
     }
 }
 
+/// OTLP export, started by [`App::init_logger`] when `OTLP_ENDPOINT` is set,
+/// so that `after_routes` can measure requests and shutdown can flush.
+static TELEMETRY: OnceLock<Telemetry> = OnceLock::new();
+
 /// The axa application hooks for `patient-flow-service`.
 pub struct App;
 impl App {
+    /// Start OTLP export through `axa::opentelemetry`, and install axa's
+    /// logger with its layers. Returns `false`, leaving the caller to
+    /// install the plain logger, when `OTLP_ENDPOINT` is unset.
+    ///
+    /// # Errors
+    ///
+    /// When the endpoint is not a URL, or is plain `http` to another host
+    /// without `OTLP_ALLOW_INSECURE`, because spans carry what the logs do.
+    pub fn init_logger(ctx: &AppContext) -> Result<bool> {
+        let config =
+            axa::opentelemetry::Config::from_env("patient-flow-service", env!("CARGO_PKG_VERSION"));
+        let telemetry = axa::opentelemetry::start(&config)
+            .map_err(|error| Error::Message(format!("OTLP: {error}")))?;
+        if !telemetry.exporting() {
+            return Ok(false);
+        }
+        axa::logger::init_with(
+            env!("CARGO_CRATE_NAME"),
+            &ctx.config.logger,
+            telemetry.layers(),
+            axa::opentelemetry::DIAGNOSTIC_DIRECTIVES,
+        );
+        tracing::info!(
+            service.name = %config.service_name,
+            endpoint = %config.endpoint.as_deref().unwrap_or_default(),
+            "otlp_export_started"
+        );
+        let _ = TELEMETRY.set(telemetry);
+        Ok(true)
+    }
+
+    /// Whether OTLP export is on, so that logs leave this process.
+    #[must_use]
+    pub fn exporting() -> bool {
+        TELEMETRY.get().is_some()
+    }
+
+    /// Measure each request and put `traceparent` on its response, when
+    /// export is on. It goes inside `axa::middleware::apply`.
+    pub fn with_telemetry(router: AxumRouter, telemetry: Option<&Telemetry>) -> AxumRouter {
+        match telemetry {
+            Some(telemetry) => router.layer(axum::middleware::from_fn_with_state(
+                telemetry.http_metrics(),
+                axa::opentelemetry::middleware,
+            )),
+            None => router,
+        }
+    }
+
+    /// Send what OTLP export still holds.
+    fn flush_telemetry() {
+        if let Some(telemetry) = TELEMETRY.get() {
+            telemetry.shutdown();
+        }
+    }
+
     /// The service's route table.
     #[must_use]
     pub fn routes(_ctx: &AppContext) -> AppRoutes {
@@ -79,7 +141,10 @@ impl App {
                 axa::versioning::require_version_mw,
             ));
         // After the auth guard, so the lockout counts its 401s.
-        crate::client_limits::from_env(router)
+        let router = crate::client_limits::from_env(router)?;
+        // Inside axa's request span, outside the guards, so refusals are
+        // measured too.
+        Ok(Self::with_telemetry(router, TELEMETRY.get()))
     }
 
     /// Register command-line tasks.
@@ -211,7 +276,9 @@ impl App {
             }
         }
         let ctx = Self::context(environment, config).await?;
-        axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
+        if !Self::init_logger(&ctx)? {
+            axa::logger::init(env!("CARGO_CRATE_NAME"), &ctx.config.logger);
+        }
         if ctx.config.database.auto_migrate && !matches!(cli.command, Command::Db { .. }) {
             Self::migrate(&ctx).await?;
         }
@@ -220,6 +287,7 @@ impl App {
             Command::Start { .. } => {
                 let router = Self::router(&ctx).await?;
                 server::serve(router, &ctx.config.server).await?;
+                Self::flush_telemetry();
                 Ok(())
             }
             Command::Db { command } => Self::db(&ctx, command).await,

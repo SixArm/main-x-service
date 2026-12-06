@@ -158,12 +158,14 @@ Configuration is loaded from `config/{development,test,production}.yaml`
 | `SEARCH_INDEX_PATH`  | Tantivy index directory    | `./data/search_index`   |
 | `MATCHING_THRESHOLD` | Probabilistic match cutoff | `0.7`                   |
 | `SEARCH_CACHE_SIZE_MB` | Tantivy cache budget in MB | `512` |
+| `SEARCH_SYNC_INTERVAL_MS` | Search catch-up interval (0 = off) | `1000` |
+| `SEARCH_SYNC_BATCH_SIZE` | Catch-up rows per page | `200` |
 | `THING_EVENT_TRANSPORT` | Event bus transport: `memory` (in-memory publish) or `outbox` (durable transactional outbox — one `event_outbox` row per change, written inside the entity write's transaction) | `memory` |
 | `THING_EVENT_RELAY` | Enable the Phase-3 outbox relay loop (`1`/`true`/`yes`/`on`); only runs when the transport is `outbox` | `off` |
 | `THING_EVENT_RELAY_INTERVAL_SECS` | Relay poll interval in seconds (floored at 1) | `5` |
 | `THING_EVENT_RETENTION_DAYS` | Outbox row TTL; the relay's retention sweep purges published rows older than this | `7` |
 | `THING_FLUVIO_ENDPOINT` | Fluvio broker SC address; selects the real-broker `FluvioSink` over the default `LoggingSink` (requires this crate's `fluvio` Cargo feature, off by default) | unset (`LoggingSink`) |
-| `THING_EVENT_TOPIC` | Topic the relay publishes to | `mxi.thing.events` |
+| `THING_EVENT_TOPIC` | Topic the relay publishes to | `mxi-thing-events` |
 | `THING_REQUIRE_AUTH` | Blanket `/api/*` PASETO + ABAC enforcement (`1`/`true`/`yes`/`on`) | off |
 | `CURSOR_KEY` | Signs `GET /api/things` page cursors; at least 32 bytes, the same on every replica. Required in production | random per process (dev/test) |
 | `RUST_LOG`           | tracing-subscriber filter  | `info`                  |

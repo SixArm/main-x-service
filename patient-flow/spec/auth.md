@@ -52,6 +52,29 @@ the shared policy engine. Patient-flow-specific notes:
   IPC safety), and masked callers are refused operational writes
   (`authorize_record_write`).
 
+## Kiosk devices
+
+A wall display signs in as **its own device identity**: an
+authentication-service account used by nothing else, with the attribute
+`device=kiosk`. The service treats such a token specially, in code rather
+than policy, so no rule or extra attribute on the account can widen it:
+
+- it may read a ward whiteboard (`GET /api/whiteboard/{ward_pid}`) and
+  nothing else — every other request is `403`;
+- that whiteboard is **always masked**, with no `?masked=1`.
+
+The front end's `/wards/{pid}/kiosk` route also always asks for the masked
+board, whatever its address says.
+
+To set one up: create the account, assign it with
+`user_attributes op:set email:<kiosk account> device=kiosk`, and sign the
+display in once at `/signin`. It signs in again when its session reaches the
+absolute lifetime.
+
+Limit: the kiosk restriction is applied by the guard, so it needs
+`PATIENT_FLOW_REQUIRE_AUTH` on (PF-T-G3). With it off, a kiosk token's
+whiteboard is still masked, but a request with no token is not.
+
 ## Sensitivity
 
 An inpatient stay reveals that a person is in hospital — and ward specialty,

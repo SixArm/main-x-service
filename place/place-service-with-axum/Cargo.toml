@@ -39,10 +39,10 @@ serde_json = { version = "1.0", features = ["float_roundtrip", "arbitrary_precis
 # Timestamps map to `chrono`, which the domain models and axa already use:
 # with sqlx's `time` feature on as well, sqlx 0.9.0's macros warn on every
 # timestamp column even when `sqlx.toml` names `time` as preferred.
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate", "uuid", "chrono", "json", "bigdecimal"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "uuid", "chrono", "json", "bigdecimal"] }
 bigdecimal = { version = "0.4", features = ["serde", "serde-json"] }
 
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 
 # Search Engine
 tantivy = "0.27"
@@ -125,8 +125,8 @@ fluvio = ["dep:fluvio"]
 [dev-dependencies]
 # reqwest's `rustls-no-provider` needs a process-default provider in tests.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-axa-test = "0.11"
-axa = { version = "0.20", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa-test = "0.15"
+axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }

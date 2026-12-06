@@ -12,6 +12,8 @@
 # Stages:
 #   fmt         cargo fmt --check
 #   clippy      cargo clippy --all-targets -- -D warnings
+#   rustdoc     cargo doc --no-deps with warnings as errors, except crates
+#               listed in ci/rustdoc-exempt.txt (RUSTDOC_FORCE=1 overrides)
 #   test        cargo test            (DB-gated suites stay skipped;
 #               a crate named in extra_test_features_for() below also
 #               gets its listed --features, e.g. authentication-verifier's
@@ -19,6 +21,8 @@
 #   test-db     cargo test -- --ignored --test-threads=1, for crates
 #               enrolled in ci/db-suites.txt; a no-op for any other
 #               crate. Serial because the suites share one database.
+#               Before the tests it migrates up, down (every migration,
+#               leaving nothing behind: scripts/db-leftovers.sql) and up.
 #               Set DB_SUITES_FORCE=1 to run an unenrolled crate anyway —
 #               that is how a crate gets *observed* green before being
 #               added to the allowlist. Never set it in CI: the point of
@@ -63,6 +67,15 @@
 #               than the filesystem, because a case-insensitive
 #               filesystem answers for either spelling and hides the
 #               defect. See spec/agents-directory-name-is-lowercase/index.md.
+#
+#   auth-smoke  Repo-wide (ignores any crate argument): boot authentication
+#               and one enforcing peer against Postgres and check the peer
+#               accepts an issued token and refuses bad ones
+#               (scripts/auth-smoke-test.py).
+#   upstream-contract  case-folder's live contract test against thing and
+#               event services (scripts/case-folder-contract-test.py).
+#   image-smoke  build the image, boot it against Postgres and call a
+#               database route (scripts/image-smoke-test.py).
 #
 # With no crate path, the stage runs across every crate from
 # scripts/ci-crates.sh.
@@ -241,7 +254,11 @@ apply_dependency_pins() {
       _pin_applied=1
     fi
   done < "${_pins}"
-  [ "${_pin_applied}" = 1 ] && printf -- '--locked'
+  # An `if`, not `&&`: a false test as the last command makes this function
+  # fail, and `set -e` then ends the script without a word.
+  if [ "${_pin_applied}" = 1 ]; then
+    printf -- '--locked'
+  fi
 }
 
 # `--locked` for a crate with a committed lockfile, or one this run just
@@ -267,12 +284,47 @@ run_stage() {
       _lock="$(locked_flag "${_crate}")"
       # shellcheck disable=SC2086
       ( cd "${_crate}" && cargo clippy --all-targets ${_lock} -- -D warnings )
+      # The real-broker sink is behind a feature nothing else compiles.
+      if grep -q '^fluvio *=' "${_crate}/Cargo.toml"; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" \
+          && cargo clippy --all-targets --features fluvio ${_lock} -- -D warnings )
+      fi
+      # `--all-targets` pulls in dev-dependencies, and their features. A
+      # deployable crate is also checked as a release build sees it.
+      if [ -f "${_crate}/Dockerfile" ]; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" && cargo check ${_lock} )
+      fi
+      ;;
+    rustdoc)
+      if [ "${RUSTDOC_FORCE:-}" != "1" ] \
+         && grep -qxF "${_crate}" ci/rustdoc-exempt.txt; then
+        echo "  (exempt — see ci/rustdoc-exempt.txt)"
+        return 0
+      fi
+      _lock="$(locked_flag "${_crate}")"
+      # shellcheck disable=SC2086
+      ( cd "${_crate}" && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps ${_lock} )
       ;;
     test)
       _lock="$(locked_flag "${_crate}")"
       _extra="$(extra_test_features_for "${_crate}")"
       # shellcheck disable=SC2086
       ( cd "${_crate}" && cargo test ${_lock} ${_extra} )
+      # An optional S3 store brings its own TLS client. Its handshake test
+      # needs no endpoint, unlike the feature's other tests, so it runs alone.
+      if grep -q '^s3 *=' "${_crate}/Cargo.toml" \
+        && [ -f "${_crate}/tests/post_quantum_handshake.rs" ]; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" \
+          && cargo test ${_lock} --features s3 --test post_quantum_handshake )
+      fi
+      # The same for the Fluvio client, which needs no broker.
+      if [ -f "${_crate}/tests/fluvio_tls.rs" ]; then
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" && cargo test ${_lock} --features fluvio --test fluvio_tls )
+      fi
       ;;
     test-db)
       if ! enrolled_for_db "${_crate}"; then
@@ -302,6 +354,25 @@ run_stage() {
           && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
              cargo run --quiet ${_lock} -- db migrate )
         echo "  ran sqlx migrations"
+        # Every down migration runs, leaves nothing behind, and the schema
+        # comes back. `db down` refuses to run outside development or test.
+        _all="$(find "${_crate}/migrations" -name '*.up.sql' | wc -l | tr -d ' ')"
+        ( cd "${_crate}" \
+          && APP_ENV=test AXA_DESTROY_DATA=true \
+             DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
+             cargo run --quiet ${_lock} -- db down "${_all}" )
+        _left="$(PGPASSWORD="${PG_PASSWORD}" psql -h "${PG_HOST}" -p "${PG_PORT}" \
+          -U "${PG_USER}" -d "${_db}" -tA -v ON_ERROR_STOP=1 -f scripts/db-leftovers.sql)"
+        if [ -n "${_left}" ]; then
+          echo "  down migrations left behind:" >&2
+          echo "${_left}" >&2
+          return 1
+        fi
+        # shellcheck disable=SC2086
+        ( cd "${_crate}" \
+          && DB_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
+             cargo run --quiet ${_lock} -- db migrate )
+        echo "  ${_all} down migrations ran, left nothing, and migrated up again"
         if [ -d "${_crate}/.sqlx" ]; then
           ( cd "${_crate}" \
             && DATABASE_URL="postgres://${PG_USER}:${PG_PASSWORD}@${PG_HOST}:${PG_PORT}/${_db}" \
@@ -419,12 +490,33 @@ run_stage() {
           "${_crate}"
       fi
       ;;
+    image-smoke)
+      if [ ! -f "${_crate}/Dockerfile" ]; then
+        echo "  (no Dockerfile)"
+        return 0
+      fi
+      python3 scripts/image-smoke-test.py "${_crate}"
+      ;;
     *)
       echo "unknown stage: ${STAGE}" >&2
       exit 2
       ;;
   esac
 }
+
+if [ "${STAGE}" = "auth-smoke" ]; then
+  echo "==> auth-smoke: a token from authentication, checked by a peer"
+  export POSTGRES_HOST="${PG_HOST}" POSTGRES_PORT="${PG_PORT}"
+  export POSTGRES_USER="${PG_USER}" POSTGRES_PASSWORD="${PG_PASSWORD}"
+  exec python3 scripts/auth-smoke-test.py
+fi
+
+if [ "${STAGE}" = "upstream-contract" ]; then
+  echo "==> upstream-contract: case-folder against live thing and event services"
+  export POSTGRES_HOST="${PG_HOST}" POSTGRES_PORT="${PG_PORT}"
+  export POSTGRES_USER="${PG_USER}" POSTGRES_PASSWORD="${PG_PASSWORD}"
+  exec python3 scripts/case-folder-contract-test.py
+fi
 
 # Repo-wide stages run once and ignore any crate argument: they check the
 # git index and tracked content, which have no per-crate slicing.
@@ -462,20 +554,37 @@ EOF_BAD_REFS
   fi
   [ "${docs_failed}" = 0 ] && echo "  ok: no uppercase AGENTS/ directory path or reference"
 
+  # A merge once left a conflict marker and a stale copy of a task behind it.
+  echo "==> docs: no merge conflict markers"
+  if git grep -nIE '^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)( |$)' -- . ':(exclude)vendor/**' >&2; then
+    echo "  resolve the merge: these lines are conflict markers" >&2
+    docs_failed=1
+  else
+    echo "  ok: none"
+  fi
+
   # spec/post-quantum-cryptography/main-x-service.md: no cryptographic
   # dependency outside the inventory, and no TLS back on ring.
   echo "==> docs: cryptographic inventory"
   if python3 -c 'import tomllib' 2>/dev/null; then
     python3 scripts/check-crypto-inventory.py || docs_failed=1
-    python3 -m unittest discover -q -s scripts -p 'test_check_crypto_inventory.py' || docs_failed=1
   else
     echo "  python3 3.11 or later is required for this check" >&2
     docs_failed=1
   fi
 
-  # The restore drill must never overwrite an operator's backup (tasks.md AUD-C1).
-  echo "==> docs: restore drill unit tests"
-  python3 -m unittest discover -q -s scripts -p 'test_run_restore_drill.py' || docs_failed=1
+  # AUD-M8: nothing that is, or could be, committed holds a credential.
+  echo "==> docs: secret scan"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -B scripts/check-secrets.py || docs_failed=1
+  else
+    echo "  python3 is required for this check" >&2
+    docs_failed=1
+  fi
+
+  # Every scripts/test_*.py, by discovery: a test no stage runs goes stale.
+  echo "==> docs: script unit tests"
+  python3 -B -m unittest discover -q -s scripts -p 'test_*.py' || docs_failed=1
   exit "${docs_failed}"
 fi
 
@@ -496,7 +605,14 @@ else
   while IFS= read -r crate; do
     [ -z "${crate}" ] && continue
     echo "==> ${STAGE}: ${crate}"
-    if ! run_stage "${crate}"; then
+    # Not `if ! run_stage`: inside a condition the shell ignores `set -e`,
+    # so a later success would hide a failed step. stdin is closed off so
+    # no command can swallow the rest of the crate list.
+    set +e
+    ( set -e; run_stage "${crate}" ) </dev/null
+    rc=$?
+    set -e
+    if [ "${rc}" -ne 0 ]; then
       echo "    FAILED: ${crate}" >&2
       failed=1
     fi

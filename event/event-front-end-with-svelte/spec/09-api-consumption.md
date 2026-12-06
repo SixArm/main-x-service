@@ -21,3 +21,16 @@ The front-end binds 1:1 to the Event Service REST surface (see [`event-service-w
 
 Response and problem handling is centralised in `ApiClient`: a success is the bare body, and an RFC 9457 problem becomes an `ApiError`. Per-endpoint methods on `EventRepository` return the parsed body.
 
+## Session and CSRF
+
+- At sign-in (`/verify`) the BFF keeps the session's CSRF token from the
+  authentication service's `__Host-mxi_csrf` `Set-Cookie`, in a cookie of
+  the same name on this origin, readable by the browser.
+- Every token exchange, including the one sign-out makes, sends it as
+  `X-CSRF-Token`; without it the authentication service answers `403`.
+  Sign-out clears it with the session cookie.
+- The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
+  request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
+  is this app's own; otherwise it answers `403`. So a signed-out visitor
+  cannot make a mutating request.
+- A session signed in before this was kept has no token: sign in again.

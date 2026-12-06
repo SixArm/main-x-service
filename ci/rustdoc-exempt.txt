@@ -1,0 +1,5 @@
+# Crates the `rustdoc` stage skips because `cargo doc -D warnings` still
+# fails for them (mostly broken intra-doc links). Every other crate, and
+# every new one, is checked. This list only shrinks: fix a crate with
+#   RUSTDOC_FORCE=1 scripts/ci-check.sh rustdoc <crate>
+# and delete its line. It is empty: keep it that way.

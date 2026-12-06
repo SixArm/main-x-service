@@ -7,6 +7,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
+/// Refuse an evidence bar that is not finite and positive: at or below zero,
+/// a pair with no evidence at all would be `Proven`.
+fn deserialize_proof_bits<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bits = <f64 as serde::Deserialize>::deserialize(deserializer)?;
+    if bits.is_finite() && bits > 0.0 {
+        Ok(bits)
+    } else {
+        Err(serde::de::Error::custom(
+            "proof_bits must be finite and positive",
+        ))
+    }
+}
+
 /// Per-component weights + the probable-match threshold.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchConfig {
@@ -30,7 +46,10 @@ pub struct MatchConfig {
     /// [`crate::MatchStrength::Proven`]. Default 30
     /// (`agents/share/match-evidence.md` §4). Absent from older JSON ⇒
     /// the default.
-    #[serde(default = "default_proof_bits")]
+    #[serde(
+        default = "default_proof_bits",
+        deserialize_with = "deserialize_proof_bits"
+    )]
     pub proof_bits: f64,
 }
 

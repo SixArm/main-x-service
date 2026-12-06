@@ -42,7 +42,7 @@
 //! case-insensitive), the [`enforce`] decision — wired as an Axum
 //! middleware layer in `src/app.rs` — requires a valid bearer token on
 //! every route except the public health/ping, OpenAPI/Swagger, and
-//! Prometheus metrics paths (see [`is_public_path`]). It is **off by
+//! Prometheus metrics paths (see `is_public_path`). It is **off by
 //! default**: unset/blank/junk
 //! ⇒ today's behaviour, where the extractor is opt-in per handler and
 //! the extractor path proves end-to-end verification.
@@ -207,7 +207,7 @@ const KEY_REFRESH_DEFAULT_SECS: u64 = 3600;
 /// **without restarting** this service. On a failed fetch it keeps the
 /// current key set (a transient auth-service outage never locks callers
 /// out). Interval from `PATIENT_FLOW_PASETO_KEYS_REFRESH_SECS` (default
-/// [`KEY_REFRESH_DEFAULT_SECS`]); **`0` disables** the loop.
+/// `KEY_REFRESH_DEFAULT_SECS`); **`0` disables** the loop.
 ///
 /// A no-op when `PATIENT_FLOW_PASETO_KEYS_URL` is unset (env-supplied keys have
 /// nothing to re-fetch). Call once at boot (`app.rs::after_routes`).
@@ -409,7 +409,7 @@ const POLICY_WATCH_SECS: u64 = 15;
 /// Spawn a background task that hot-reloads the ABAC policy when the
 /// `PATIENT_FLOW_ABAC_POLICY_FILE` changes on disk — so operators can edit the
 /// policy file and have it take effect without a restart. It polls the
-/// file's mtime every [`POLICY_WATCH_SECS`] and calls [`reload_policy`]
+/// file's mtime every `POLICY_WATCH_SECS` and calls [`reload_policy`]
 /// on a change (mtime-poll, not an OS notify, to stay dependency-light).
 ///
 /// A no-op when `PATIENT_FLOW_ABAC_POLICY_FILE` is unset — an inline
@@ -482,6 +482,23 @@ pub fn enforce(
     decide(&claims, method, path, policy)
 }
 
+/// Whether the token is a wall display's own **device identity**: the
+/// `device` attribute holds `kiosk` (spec `auth.md`, "Kiosk devices").
+#[must_use]
+pub fn is_kiosk(claims: &Claims) -> bool {
+    claims
+        .attrs
+        .get("device")
+        .is_some_and(|values| values.iter().any(|v| v == "kiosk"))
+}
+
+/// The one thing a kiosk device may do: read a ward whiteboard, which
+/// the handler always masks for it. Fixed in code, so no policy or extra
+/// attribute on the device account can widen it.
+fn kiosk_may(method: &Method, path: &str) -> bool {
+    matches!(*method, Method::GET | Method::HEAD) && path.starts_with("/api/whiteboard/")
+}
+
 /// The ABAC half of [`enforce`]: `Ok` when the policy allows the request's
 /// derived action for `claims`, else `403` carrying the deciding rule.
 fn decide(
@@ -490,6 +507,12 @@ fn decide(
     path: &str,
     policy: &Policy,
 ) -> Result<(), (StatusCode, String)> {
+    if is_kiosk(claims) && !kiosk_may(method, path) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "a kiosk device may only read a ward whiteboard".to_string(),
+        ));
+    }
     let decision = policy.evaluate(claims, derive_action(method, path), ENTITY);
     if decision.allowed {
         Ok(())
@@ -1452,6 +1475,39 @@ mod tests {
                 enforce(true, &method, path, &bearer(&token), &verifier, &policy).is_ok(),
                 "{method} {path} should be allowed for svc=true"
             );
+        }
+    }
+
+    /// A kiosk device identity reads a ward whiteboard and nothing else,
+    /// whatever other attributes its account was given (AUD-G8).
+    #[test]
+    fn a_kiosk_device_reads_only_the_whiteboard() {
+        let (keys, kid) = test_keys_and_kid();
+        let verifier = Verifier::from_paseto_keys_value(&keys, ISSUER, AUDIENCE).unwrap();
+        let policy = policy();
+        let token = sign_with_attrs(
+            &kid,
+            10_000_000_000,
+            &[
+                ("device", &["kiosk"]),
+                ("access", &["admin"]),
+                ("svc", &["true"]),
+            ],
+        );
+        let decide = |method: &Method, path: &str| {
+            enforce(true, method, path, &bearer(&token), &verifier, &policy)
+        };
+        assert!(decide(&Method::GET, "/api/whiteboard/w1").is_ok());
+        for (method, path) in [
+            (Method::GET, "/api/wards"),
+            (Method::GET, "/api/stays/1"),
+            (Method::GET, "/api/at-a-glance"),
+            (Method::GET, "/api/audits"),
+            (Method::POST, "/api/stays"),
+            (Method::PUT, "/api/whiteboard/w1"),
+        ] {
+            let refused = decide(&method, path).expect_err(path);
+            assert_eq!(refused.0, StatusCode::FORBIDDEN, "{method} {path}");
         }
     }
 

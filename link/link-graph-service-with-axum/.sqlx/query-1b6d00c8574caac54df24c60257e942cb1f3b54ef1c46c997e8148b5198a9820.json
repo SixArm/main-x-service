@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_ref FROM merge_redirects WHERE from_ref = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "to_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_redirects",
+            "name": "to_ref"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1b6d00c8574caac54df24c60257e942cb1f3b54ef1c46c997e8148b5198a9820"
+}

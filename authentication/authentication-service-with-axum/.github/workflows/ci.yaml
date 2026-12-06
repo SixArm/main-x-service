@@ -61,7 +61,7 @@ jobs:
     
     services:
       postgres:
-        image: postgres
+        image: postgres:18
         env:
           POSTGRES_DB: authentication_service_test
           POSTGRES_USER: postgres

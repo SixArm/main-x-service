@@ -35,6 +35,19 @@ Upstream lookups default to **stub mode** (no sibling services
 needed); events default to the in-memory transport; auth enforcement
 defaults **off** (`PATIENT_FLOW_REQUIRE_AUTH` is the activation gate).
 
+## Container image
+
+`Dockerfile` builds the server on `debian:13-slim` and runs it as a non-root
+user on port 5150. Build from the repository root:
+
+```sh
+podman build -f patient-flow/patient-flow-service-with-rust/Dockerfile -t patient-flow-service .
+```
+
+The image does not migrate by itself: run `db migrate` first, or set
+`DB_AUTO_MIGRATE=true`. It needs `DB_URL`, with `sslmode` as
+`agents/share/axa.md` requires in production.
+
 ## What it answers
 
 - *Where is patient X right now?* — `GET /api/locate/{person_ref}`

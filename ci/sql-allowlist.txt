@@ -5,3 +5,13 @@
 # entry is a place a reviewer must read the assembled SQL by hand, so keep
 # the list short and each reason specific: which identifiers or clauses
 # are built, and why every value in them is still bound.
+link/link-graph-service-with-axum/tests/dead_letter.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+care-pathway/care-pathway-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+case/case-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+course/course-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+event/event-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+organization/organization-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+person/person-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+place/place-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+thing/thing-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.
+worker/worker-service-with-axum/tests/relay_drain.rs  Test only: fixed &'static str DDL that creates and drops a failure-injecting trigger; no values.

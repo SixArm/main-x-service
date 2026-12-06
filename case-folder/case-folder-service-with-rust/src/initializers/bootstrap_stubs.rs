@@ -40,7 +40,7 @@ fn enabled() -> bool {
     )
 }
 
-/// No-op unless [`enabled`]. When enabled: build one stub per
+/// No-op unless `enabled`. When enabled: build one stub per
 /// external service, register each as the process-wide test client,
 /// seed a few demo workers, run the standard [`run_seed`] demo data
 /// set, then layer on demo worker-attributed moves and a demo volume.

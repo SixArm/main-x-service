@@ -256,6 +256,9 @@ async fn batch_dedup_returns_response_shape() {
     assert!(data["auto_merged"].is_number());
     assert!(data["queued_for_review"].is_number());
     assert!(data["review_items"].is_array());
+    // Candidates come from name search, so not every pair is compared.
+    assert!(data["all_records_scanned"].is_boolean(), "{data}");
+    assert_eq!(data["all_pairs_compared"], false, "{data}");
 }
 
 /// T-27 — a batch-dedup run's candidates are persisted to
@@ -775,4 +778,97 @@ async fn check_duplicates_and_409_carry_evidence() {
         .find(|h| h["course_id"] == json!(created.id))
         .unwrap_or_else(|| panic!("no 409 candidate: {env}"));
     assert!(hit["evidence"]["strength"].is_string());
+}
+
+/// AUD-C12: a deleted course, whether deleted or merged away, is still
+/// verified. It used to be skipped, and deleting left stale digests.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_deleted_record_is_still_verified() {
+    let app = common::create_test_router().await;
+    let call = |method: &'static str, uri: String, body: Option<serde_json::Value>| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let parsed: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, parsed)
+        }
+    };
+    let create = |tag: &'static str| {
+        let call = &call;
+        async move {
+            let body = common::course_json(tag);
+            let (status, created) = call("POST", "/api/courses".to_string(), Some(body)).await;
+            assert!(status.is_success(), "create: {status} {created}");
+            created["id"].as_str().expect("an id").to_string()
+        }
+    };
+    let deleted = create("Deleted").await;
+    let main = create("Main").await;
+    let duplicate = create("Duplicate").await;
+
+    let status = call("DELETE", format!("/api/courses/{deleted}"), None)
+        .await
+        .0;
+    assert!(status.is_success(), "delete: {status}");
+    let (status, merged) = call(
+        "POST",
+        "/api/courses/merge".to_string(),
+        Some(json!({ "main_course_id": main, "duplicate_course_id": duplicate })),
+    )
+    .await;
+    assert!(status.is_success(), "merge: {status} {merged}");
+
+    let pool = sqlx::PgPool::connect(&std::env::var("DB_URL").expect("DB_URL"))
+        .await
+        .expect("connect for the tamper step");
+    let mismatched = || async {
+        let (status, report) =
+            call("GET", "/api/records/verify?limit=1000".to_string(), None).await;
+        assert!(status.is_success(), "verify: {report}");
+        let named = report["mismatched"].as_array().expect("a mismatched list");
+        [&deleted, &duplicate].map(|id| named.iter().any(|m| m["id"] == id.as_str()))
+    };
+    assert_eq!(
+        mismatched().await,
+        [false, false],
+        "a deletion and a merge the service made must verify"
+    );
+
+    for id in [&deleted, &duplicate] {
+        sqlx::query("UPDATE courses SET name = name || ' (edited in SQL)' WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(id).unwrap())
+            .execute(&pool)
+            .await
+            .expect("tamper");
+    }
+    let flagged = mismatched().await;
+    // Leave no deliberately corrupted row for the other suites.
+    for id in [&deleted, &duplicate] {
+        sqlx::query("DELETE FROM courses WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(id).unwrap())
+            .execute(&pool)
+            .await
+            .expect("purge");
+    }
+    assert_eq!(
+        flagged,
+        [true, true],
+        "edits to deleted records must be flagged"
+    );
 }

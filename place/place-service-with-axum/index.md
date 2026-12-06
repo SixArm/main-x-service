@@ -127,6 +127,8 @@ Configuration is loaded from `config/{development,test,production}.yaml`
 | `MATCHING_THRESHOLD` | Probabilistic match cutoff | `0.85`                  |
 | `GRPC_PORT` | gRPC server port (Tonic stub) | `50051` |
 | `SEARCH_CACHE_SIZE_MB` | Tantivy cache budget in MB | `512` |
+| `SEARCH_SYNC_INTERVAL_MS` | Search catch-up interval (0 = off) | `1000` |
+| `SEARCH_SYNC_BATCH_SIZE` | Catch-up rows per page | `200` |
 | `OTLP_SERVICE_NAME` | service.name sent to the collector | `place-service` |
 | `OTLP_ENDPOINT` | OTLP collector endpoint; unset means export is off | (off) |
 | `OTLP_ALLOW_INSECURE` | Allow plain `http` to a remote collector | off |

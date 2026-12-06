@@ -14,10 +14,10 @@
 //!
 //! | Framework | Module |
 //! |---|---|
-//! | **HIPAA** — audit controls, integrity | [`audit_chain`], [`record_integrity`], [`mac`], [`checkpoint`] |
-//! | **HIPAA** — read/disclosure auditing (§164.312(b), §164.528) | [`disclosure`] |
-//! | **GDPR** — Art. 17 erasure that survives the chain | [`erasure`] |
-//! | **GDPR** — Ch. V residency, Art. 6 / Art. 9 declarations | [`DataProtection`] (this module) |
+//! | **HIPAA** — audit controls, integrity | [`audit_chain`](crate::compliance::audit_chain), [`record_integrity`](crate::compliance::record_integrity), [`mac`](crate::compliance::mac), [`checkpoint`](crate::compliance::checkpoint) |
+//! | **HIPAA** — read/disclosure auditing (§164.312(b), §164.528) | [`disclosure`](crate::compliance::disclosure) |
+//! | **GDPR** — Art. 17 erasure that survives the chain | `erasure` |
+//! | **GDPR** — Ch. V residency, Art. 6 / Art. 9 declarations | [`DataProtection`](crate::compliance::DataProtection) (this module) |
 //!
 //! ## Configuration
 //!
