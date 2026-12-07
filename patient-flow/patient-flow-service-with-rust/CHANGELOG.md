@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `axa` 0.25.0
+
+- Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections
+  included, runs on `aws-lc-rs`.
+
 ### Changed — `axa` 0.20 to 0.24 (AXA-24)
 
 - Also `axa-test` 0.11 to 0.15. No source change was needed.

@@ -100,6 +100,10 @@ pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 /// bare `413`. The rest of the service keeps its small default.
 pub const IMPORT_BODY_LIMIT: usize = MAX_IMPORT_BYTES + 6 * 1024 * 1024;
 
+/// How long an import request may take. A large upload on a slow link runs well
+/// past `REQUEST_TIMEOUT_SECONDS`. The limit is set on the import route itself.
+pub const IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(10);
+
 /// SEC-B2 — the maximum number of record rows in a single **import**.
 ///
 /// Even within [`MAX_IMPORT_BYTES`], a file of millions of tiny lines would

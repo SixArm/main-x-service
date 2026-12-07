@@ -4,7 +4,7 @@
 
 | Layer                  | Choice                                      | Pin                   |
 | ---------------------- | ------------------------------------------- | --------------------- |
-| Web framework          | [axa](https://github.com/publicprojects-io/axa) (on Axum 0.8) | `axa = "0.24"` |
+| Web framework          | [axa](https://github.com/publicprojects-io/axa) (on Axum 0.8) | `axa = "0.25"` |
 | Serialization          | `serde` + `serde_json`                      | `serde = "1"`         |
 | Database               | none — the service owns no tables           | —                     |
 | Async runtime          | Tokio (rustls)                              | `1.45`                |

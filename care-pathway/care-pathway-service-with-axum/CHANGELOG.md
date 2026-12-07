@@ -9,6 +9,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — `axa` 0.25.0
+
+- Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections
+  included, runs on `aws-lc-rs`.
+- Fixed: the bulk-import route keeps its ten-minute limit. The path override it
+  used would have matched nothing under 0.25.
+- Fixed: a bulk job lost with its worker, which the queue now leaves
+  `needs_review`, is marked `failed` instead of staying `running`. The queue adds
+  `axa_queue.safe_to_repeat` itself at boot.
+
 ### Changed — `axa` 0.20 to 0.24 (AXA-24)
 
 - Also `axa-test` 0.11 to 0.15. No source change was needed.

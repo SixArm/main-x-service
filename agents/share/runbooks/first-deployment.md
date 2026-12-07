@@ -165,11 +165,9 @@ openssl s_client -starttls postgres -connect <host>:5432 -groups X25519MLKEM768 
 The output names `Negotiated TLS1.3 group: X25519MLKEM768`. A client that
 offers only `X25519` still connects.
 
-**The services do not use the hybrid for database connections yet.** Their
-database client takes `ring` while `axa` selects it (repo `tasks.md`
-PQC-1), so this setting prepares the server and changes nothing for them
-today. It also does nothing while `ssl` is off, as it is in
-`examples/compose`.
+**The services offer the hybrid for database connections** (since `axa` 0.25),
+so with this setting and TLS on they negotiate it. It does nothing while `ssl`
+is off, as it is in `examples/compose`.
 
 ## Who owns each knob
 

@@ -8749,8 +8749,8 @@ through `axa::cursor_pagination` (`agents/share/restful.md`
   `scripts/test_example_deployments.py` covers all three.
 - [ ] **CUR-2 (S)** `src/cursor_key.rs` is copied into each crate, like
   `src/client_limits.rs`. Reading `CURSOR_KEY` with the production rule
-  belongs in axa, as one `CursorKey::from_env`. *Blocked: not in axa 0.24.2
-  (checked 2026-12-06); it needs a change in the axa repository.*
+  belongs in axa, as one `CursorKey::from_env`. *Blocked: not in axa 0.25.0
+  (checked 2026-12-07); it needs a change in the axa repository.*
 
 ## Found 2026-11-07 (moving event to sqlx)
 
@@ -9317,6 +9317,13 @@ Kept as they were by worker's SQ-1, then fixed (crate spec §13).
       binary to install `aws-lc-rs`. It still selects `ring` for database
       TLS: PQC-1 stays blocked.
 
+- [x] **AXA-25 (M)** Upgrade to `axa` 0.25.0 / `axa-test` 0.16.0, overriding
+  the 2-day publish cooldown for that one update. **Done 2026-12-07** in all 13
+  crates. Two changes in it would have broken things without an error, both
+  fixed with tests that failed first: the bulk-import timeout override matched
+  nothing (now set on the route), and a bulk job lost with its worker stayed
+  `running` for ever (`needs_review` is now treated as given up).
+
 ## Phase 17 — Post-quantum cryptography follow-ups (2026-12-04)
 
 Done 2026-12-04: outbound TLS in 14 crates is on `rustls` + `aws-lc-rs` with
@@ -9324,14 +9331,11 @@ Done 2026-12-04: outbound TLS in 14 crates is on `rustls` + `aws-lc-rs` with
 ([ci/crypto-inventory.json](ci/crypto-inventory.json)) and a CI check. State and
 gaps: [spec/post-quantum-cryptography/main-x-service.md](spec/post-quantum-cryptography/main-x-service.md).
 
-- [ ] **PQC-1 (M)** Database connections: get an `axa` release that selects
-  `tls-rustls-aws-lc-rs` for `sqlx`. Our own `sqlx` lines were switched on
-  2026-12-05, so taking that release (with AXA-24) completes it.
-  Checked 2026-12-06: 0.24.2, the newest, still selects
-  `tls-rustls-ring-webpki`.
-  *Verify:* `cargo tree -e features -i sqlx-core` shows no `ring` TLS
-  feature; a measured connection to a server offering the hybrid
-  negotiates it.
+- [x] **PQC-1 (M)** Database connections: get an `axa` release that selects
+  `tls-rustls-aws-lc-rs` for `sqlx`. **Done 2026-12-07** with `axa` 0.25.0:
+  `cargo tree -e features -i sqlx-core` shows no `ring` TLS feature in any
+  crate, and case's `tests/post_quantum_database.rs` measures the real client
+  negotiating `X25519MLKEM768`. Not measured on a deployment.
 - [x] **PQC-2 (S)** Deployment guidance and examples set PostgreSQL
   `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (OpenSSL 3.5+), in the
   runbooks and `examples/compose`. *Verify:* `SHOW ssl_groups` on the example.
@@ -9381,12 +9385,11 @@ gaps: [spec/post-quantum-cryptography/main-x-service.md](spec/post-quantum-crypt
   table has answers, not assumptions.
 - [ ] **PQC-5 (L, later)** Signatures: plan token signing beyond Ed25519 once a
   standard and library exist. Not before PQC-1. *Verify:* written plan.
-- [ ] **PQC-6 (M)** Remove `ring` from the dependency graph. Nothing of ours
-  selects it since 2026-12-05; four dependencies do: `axa` (PQC-1),
-  `axa-opentelemetry` (`opentelemetry-otlp/tls-ring`), `rusty_paseto` 0.10
-  (required for `v4_public`) and `axum-keycloak-auth` 0.8 (through
-  `jsonwebtoken` 9). The first two need releases from `axa`; the last two
-  need upstream changes or replacements, which is a decision.
+- [ ] **PQC-6 (M)** Remove `ring` from the dependency graph. `axa` 0.25 no
+  longer brings it (2026-12-07). Two dependencies do, both for signatures:
+  `rusty_paseto` 0.10 (required for `v4_public`) and `axum-keycloak-auth` 0.8
+  (through `jsonwebtoken` 9). They need upstream changes or replacements,
+  which is a decision.
   *Verify:* `cargo tree -i ring` prints nothing in every crate.
 - [x] **PG-IMG (S)** Eight per-crate workflows use an untagged `image: postgres`
   (care-pathway, link-graph, organization, case, authentication, course, thing,

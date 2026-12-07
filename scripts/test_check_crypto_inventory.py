@@ -45,7 +45,7 @@ class CryptoInventoryTest(unittest.TestCase):
         self.assertIn("'node-forge'", problems[1])
 
     def test_an_axa_binary_must_install_the_provider_itself(self) -> None:
-        manifest = '[dependencies]\naxa = "0.24"\n'
+        manifest = '[dependencies]\naxa = "0.25"\n'
         install = "rustls::crypto::aws_lc_rs::default_provider().install_default();"
         inventory = {"cargo": {"axa": "framework"}}
         good = {"a/Cargo.toml": manifest, "a/src/bin/main.rs": f"let _ = {install}\n"}
@@ -54,7 +54,7 @@ class CryptoInventoryTest(unittest.TestCase):
             bad = {"a/Cargo.toml": manifest, "a/src/bin/main.rs": main}
             problems = self.run_check(bad, inventory)
             self.assertEqual(len(problems), 1, main)
-            self.assertIn("axa would install ring", problems[0])
+            self.assertIn("does not install aws-lc-rs", problems[0])
 
     def test_ring_selected_for_tls_fails(self) -> None:
         files = {

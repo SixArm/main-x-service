@@ -24,15 +24,16 @@ container), recovery goes in three steps:
    minute. `bulk_jobs.updated_at` does not move, so an old value there means
    nothing by itself.
 2. **axa gives up.** A worker process sweeps the queue at start and every five
-   minutes. A row not heard from for `stale_minutes` (60) is queued again if it
-   has attempts left, and otherwise marked `failed` with the error `abandoned by
-   its worker`. These jobs get **one attempt**, because neither worker raises
-   `max_attempts`, so a lost job is failed rather than repeated.
+   minutes. A row not heard from for `stale_minutes` (60) is marked
+   `needs_review`, with the error `abandoned by its worker`. Neither bulk worker
+   says its work is safe to repeat, so a lost job is never run again by itself.
+   **Do not release it with `queue::retry`:** its `bulk_jobs` row is failed, and
+   an import's keyless rows could be created twice. Submit the file again.
 3. **`bulk_jobs` follows.** `crate::bulk::reconcile` runs in every process that
    serves the queue (`start --worker` or `start --all`), at start and every five
    minutes. It moves a `queued` or `running` job to `failed` when no queue row
-   for it is alive and either a queue row has `failed`, or it has no queue row
-   at all and has not changed for 15 minutes. It logs `bulk job lost by the job
+   for it is alive and either a queue row is `failed` or `needs_review`, or it
+   has no queue row at all and has not changed for 15 minutes. It logs `bulk job lost by the job
    queue; marked failed` at `ERROR`.
 
 So a job lost with its worker reaches `failed` about 70 minutes after the last
@@ -40,8 +41,7 @@ heartbeat at worst, **provided a worker process is running**. All of this runs
 in workers. With none running, a job stays as it is, and the service warns at
 boot that nothing serves its queue.
 
-A job axa has requeued keeps its live queue row, so it is not failed while it
-still has attempts. Nor is a slow job, however old its `bulk_jobs.updated_at`,
+A slow job is not failed, however old its `bulk_jobs.updated_at`,
 because its heartbeat keeps the queue row alive.
 
 The 15 minutes exist because the `bulk_jobs` row commits before its job is

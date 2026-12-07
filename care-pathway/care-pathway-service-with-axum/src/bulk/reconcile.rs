@@ -3,7 +3,7 @@
 //! `agents/share/runbooks/bulk-job-recovery.md`).
 //!
 //! The two tables are separate bookkeeping. When axa gives up on a job, its
-//! `axa_queue` row says `failed`, but the worker that would have updated
+//! `axa_queue` row says `failed` or `needs_review`, but the worker that would have updated
 //! `bulk_jobs` is the thing that died, so the `bulk_jobs` row would stay
 //! `queued` or `running` for ever. [`reconcile_lost`](crate::bulk::reconcile::reconcile_lost) closes that gap.
 //!
@@ -14,9 +14,9 @@
 //! **What counts as lost.** A job in `queued` or `running` is lost when no
 //! queue row for it is still alive, and either:
 //!
-//! - a queue row for it has `failed`. axa has no way out of `failed`, and it
-//!   only gets there once the attempts are used up, so a job axa has requeued
-//!   is never touched; or
+//! - a queue row for it is `failed` or `needs_review`. axa runs neither again
+//!   by itself, so a job it has requeued is never touched. A bulk job is not
+//!   queued as safe to repeat, so one lost with its worker is `needs_review`; or
 //! - it has no queue row at all and has not changed for
 //!   [`ENQUEUE_GRACE_MINUTES`](crate::bulk::reconcile::ENQUEUE_GRACE_MINUTES). The row is committed before its job is queued,
 //!   so a young job with no queue row may simply be mid-request. An old one was
@@ -44,8 +44,8 @@ use crate::workers::bulk_export::{BulkExportArgs, BulkExportWorker};
 const RECONCILE_INTERVAL: Duration = Duration::from_mins(5);
 
 /// How long a job may sit with no queue row before it is called lost. Longer
-/// than the longest request that can be creating it (`IMPORT_TIMEOUT_SECONDS`,
-/// ten minutes, in `src/app.rs`).
+/// than the longest request that can be creating it (`IMPORT_TIMEOUT`,
+/// ten minutes, in `src/bulk/mod.rs`).
 pub const ENQUEUE_GRACE_MINUTES: i32 = 15;
 
 /// The class name `perform_later` records on a native bulk job's queue row.
@@ -104,7 +104,7 @@ pub fn spawn(ctx: &AppContext, serving_queue: bool) {
 #[cfg(test)]
 mod db_tests {
     use super::*;
-    use axa::queue::{Queue, QueueOptions};
+    use axa::queue::{NewJob, Queue, QueueOptions};
     use serial_test::serial;
 
     use crate::models::bulk_jobs::{Model, NATIVE_BULK_TTL_SECS, kind};
@@ -208,15 +208,36 @@ mod db_tests {
         assert_eq!(status_of(&db, id).await, "failed");
     }
 
-    /// A job axa queued again still has attempts, so it stays as it is until
-    /// the last one is used up.
+    /// Attempts alone do not run a lost job again: only a job queued as safe
+    /// to repeat does, and a bulk job is not. So it fails whatever is left.
+    #[tokio::test]
+    #[serial]
+    #[ignore = "requires a running PostgreSQL via DB_URL"]
+    async fn a_lost_job_with_attempts_left_still_fails() {
+        let (db, queue) = connect().await;
+        let id = new_job(&db).await;
+        enqueue(&queue, id, Some(2)).await;
+        age_job(&db, id, "running", 120).await;
+        lose_worker(&db, id).await;
+        queue.requeue_stale().await.expect("axa sweeps");
+
+        assert!(reconcile_lost(&db).await.unwrap().contains(&id));
+        assert_eq!(status_of(&db, id).await, "failed");
+    }
+
+    /// A job axa queued again is alive, so it stays as it is until its last
+    /// attempt is used up.
     #[tokio::test]
     #[serial]
     #[ignore = "requires a running PostgreSQL via DB_URL"]
     async fn a_requeued_job_is_not_failed_while_it_has_attempts() {
         let (db, queue) = connect().await;
         let id = new_job(&db).await;
-        enqueue(&queue, id, Some(2)).await;
+        let args = serde_json::to_value(BulkJobArgs { job_id: id }).expect("args serialize");
+        let job = NewJob::new(job_worker_name(), args)
+            .max_attempts(Some(2))
+            .safe_to_repeat();
+        queue.enqueue_job(&job).await.expect("enqueue");
         age_job(&db, id, "running", 120).await;
         lose_worker(&db, id).await;
         assert!(queue.requeue_stale().await.expect("axa sweeps") >= 1);

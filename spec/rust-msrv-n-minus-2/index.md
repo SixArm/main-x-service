@@ -147,11 +147,11 @@ Our own code compiles far below 1.98. What does not is the dependency
 graph: the axa services transitively require
 
 ```
-axa 0.24                             → rustc 1.98
+axa 0.25                             → rustc 1.98
 sqlx 0.9.0                           → rustc 1.94
 ```
 
-so **axa 0.24's 1.98 is the true floor, which is the MSRV exactly.** This is
+so **axa 0.25's 1.98 is the true floor, which is the MSRV exactly.** This is
 worth watching rather than assuming: a dependency bump can raise the
 floor above N-2 without a single line of our code changing, and the
 `msrv` stage is what turns that into a red build instead of a surprise

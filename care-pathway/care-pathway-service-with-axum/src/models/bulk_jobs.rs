@@ -564,12 +564,12 @@ pub async fn mark_lost(
          WHERE b.status IN ('queued', 'running')
            AND NOT EXISTS (
                SELECT 1 FROM axa_queue q
-               WHERE q.name IN ($1, $2) AND q.args->>'job_id' = b.id::text AND q.status <> 'failed'
+               WHERE q.name IN ($1, $2) AND q.args->>'job_id' = b.id::text AND q.status NOT IN ('failed', 'needs_review')
            )
            AND (
                EXISTS (
                    SELECT 1 FROM axa_queue q
-                   WHERE q.name IN ($1, $2) AND q.args->>'job_id' = b.id::text AND q.status = 'failed'
+                   WHERE q.name IN ($1, $2) AND q.args->>'job_id' = b.id::text AND q.status IN ('failed', 'needs_review')
                )
                OR b.updated_at < $3
            )

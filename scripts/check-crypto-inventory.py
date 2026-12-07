@@ -10,9 +10,9 @@ Three checks, none of which needs a build:
    dependency: `aws-lc-rs` is the family's one provider, and `ring` has no
    post-quantum key exchange while its handshakes still succeed. Dependencies
    that pull `ring` in themselves are not seen here (tasks.md PQC-1, PQC-6).
-3. Every `axa` service binary installs `aws-lc-rs` itself. `axa` 0.21 and
-   later install `ring` when nothing else has, so a missing line would
-   downgrade every connection without any error.
+3. Every `axa` service binary installs `aws-lc-rs` itself. `ring` is still
+   compiled in, so rustls cannot choose alone, and the choice is not left to
+   whichever library opens a connection first.
 
 A name the pattern cannot recognise as cryptographic is not caught.
 
@@ -95,7 +95,7 @@ def silent_ring(root: Path, manifest: Path, files: set[Path]) -> Iterator[str]:
         )
         if not any(INSTALL in line for line in code):
             rel = path.relative_to(root).as_posix()
-            yield f"{rel}: does not install aws-lc-rs, so axa would install ring"
+            yield f"{rel}: does not install aws-lc-rs"
 
 
 def check(root: Path, files: list[Path], inventory: dict[str, Any]) -> list[str]:

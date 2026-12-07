@@ -393,12 +393,12 @@ pub async fn mark_lost(db: &PgPool, worker: &str, grace_minutes: i32) -> Result<
          WHERE b.status IN ('queued', 'running')
            AND NOT EXISTS (
                SELECT 1 FROM axa_queue q
-               WHERE q.name = $1 AND q.args->>'job_id' = b.id::text AND q.status <> 'failed'
+               WHERE q.name = $1 AND q.args->>'job_id' = b.id::text AND q.status NOT IN ('failed', 'needs_review')
            )
            AND (
                EXISTS (
                    SELECT 1 FROM axa_queue q
-                   WHERE q.name = $1 AND q.args->>'job_id' = b.id::text AND q.status = 'failed'
+                   WHERE q.name = $1 AND q.args->>'job_id' = b.id::text AND q.status IN ('failed', 'needs_review')
                )
                OR b.updated_at < $2
            )

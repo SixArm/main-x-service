@@ -450,9 +450,10 @@ async fn list_bulk_jobs(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/organizations")
-        .add(
+        .add_with_timeout(
             "/import",
             axa::middleware::body_limit(post(import_organizations), crate::bulk::IMPORT_BODY_LIMIT),
+            crate::bulk::IMPORT_TIMEOUT,
         )
         .add("/import/{id}", get(get_import_job))
         .add("/export", post(export_organizations))

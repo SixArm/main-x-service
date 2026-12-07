@@ -37,7 +37,7 @@ csv = "1"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "uuid", "chrono", "json"] }
 
 # PostgreSQL persistence is pulled in through axa's postgres-sqlx feature.
-axa = { version = "0.24", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa = { version = "0.25", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 getrandom = "0.4"
 
 # Search Engine
@@ -194,8 +194,8 @@ fluvio = ["dep:fluvio"]
 # A throwaway certificate for the local TLS server that records which key
 # exchange group a client negotiates.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
-axa-test = "0.15"
-axa = { version = "0.24", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa-test = "0.16"
+axa = { version = "0.25", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }

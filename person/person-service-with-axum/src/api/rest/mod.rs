@@ -168,12 +168,13 @@ pub fn persons_routes() -> axa::routes::Routes {
         // Bulk import/export (agents/share/bulk-import-export.md §4). The
         // static bulk paths precede the `{id}` routes so they are not
         // shadowed. `/persons/import` is a declared destructive POST.
-        .add(
+        .add_with_timeout(
             "/persons/import",
             axa::middleware::body_limit(
                 post(crate::bulk::handlers::import_person),
                 crate::bulk::IMPORT_BODY_LIMIT,
             ),
+            crate::bulk::IMPORT_TIMEOUT,
         )
         .add(
             "/persons/export",

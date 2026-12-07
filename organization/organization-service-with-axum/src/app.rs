@@ -7,7 +7,7 @@ use axa::{
     AppContext, Environment, Error, Result,
     boot::{BootResult, TestApp},
     cli::{Cli, Command, DbCommand, parse_vars},
-    config::{Config as ServiceConfig, Defaults, MB, TimeoutOverride},
+    config::{Config as ServiceConfig, Defaults, MB},
     queue::{Queue, QueueOptions, warn_if_unserved},
     routes::AppRoutes,
     server,
@@ -232,21 +232,6 @@ impl App {
     }
 }
 
-/// How long a bulk import may take. A large upload on a slow link legitimately
-/// runs well past the normal request timeout.
-const IMPORT_TIMEOUT_SECONDS: u64 = 600;
-
-/// Service configuration: the defaults below, the environment, and the routes
-/// with their own limits.
-fn service_config(environment: &Environment) -> Result<ServiceConfig> {
-    let mut config = ServiceConfig::from_env(environment, &defaults())?;
-    config.http.timeout_overrides.push(TimeoutOverride {
-        path_suffix: "/import".to_string(),
-        seconds: IMPORT_TIMEOUT_SECONDS,
-    });
-    Ok(config)
-}
-
 /// A failed migration, as axa's error. `MigrateError` has no `From` into
 /// it, so its message is carried instead.
 #[allow(clippy::needless_pass_by_value)]
@@ -360,7 +345,7 @@ impl App {
         if matches!(cli.command, Command::Check) {
             return axa::cli::check(&environment, &defaults());
         }
-        let mut config = service_config(&environment)?;
+        let mut config = ServiceConfig::from_env(&environment, &defaults())?;
         if let Command::Start { binding, port, .. } = &cli.command {
             if let Some(binding) = binding {
                 config.server.binding.clone_from(binding);
@@ -418,7 +403,7 @@ impl App {
 impl TestApp for App {
     async fn boot_test() -> Result<BootResult> {
         let environment = Environment::Test;
-        let config = service_config(&environment)?;
+        let config = ServiceConfig::from_env(&environment, &defaults())?;
         let ctx = Self::context(environment, config).await?;
         // Every boot starts from an empty, freshly migrated schema, so no
         // table can carry rows from an earlier test.

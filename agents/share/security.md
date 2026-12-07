@@ -197,9 +197,8 @@ magic-link issuance is separate and stays on.
 ### Post-quantum key exchange
 
 Outbound TLS prefers the hybrid `X25519MLKEM768` through `rustls` on
-`aws-lc-rs`. Database connections do not yet, because `sqlx` takes `ring`
-while `axa` selects it. Nothing of ours selects `ring`; some dependencies
-still compile it in. Inventory, status and checks:
+`aws-lc-rs`, database connections included since `axa` 0.25. Nothing of ours
+selects `ring`; two dependencies still compile it in for signatures. Inventory, status and checks:
 [spec/post-quantum-cryptography/main-x-service.md](../../spec/post-quantum-cryptography/main-x-service.md).
 No claim of quantum safety is made.
 

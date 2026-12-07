@@ -15,7 +15,7 @@ repo [`tasks.md`](../../tasks.md) Phase 17.
 | S3 artifact store (person, care-pathway) | the same | **Done** in code |
 | Fluvio broker | the same, when TLS is configured | **Done** in code; client handshake measured, no TLS broker run |
 | OTLP export over TLS (`tonic`) | the same (it takes the process default) | **Done** in code |
-| **Service to PostgreSQL** (`sqlx`) | **classical only** | **Not done.** Blocked upstream, below |
+| Service to PostgreSQL (`sqlx`) | the same | **Done** in code with `axa` 0.25; client handshake measured, not on a deployment |
 | Browser or peer to service | set by the ingress; services do not terminate TLS | Deployment |
 | SSH, VPN, disks, backups, key wrapping | set by the host | Deployment |
 
@@ -43,34 +43,31 @@ Neither measures what a real connection negotiates. The verifier's
 server records the group. person and care-pathway do the same for their S3
 store, behind the `s3` feature; `ci-check.sh test` runs those too. So do
 the SMTP, SIEM export, OpenID Connect, Keycloak and service HTTP clients.
-All negotiate the hybrid. Database and OTLP connections are not measured:
-they are known to be classical (PQC-1, PQC-6). The Fluvio client also
+All negotiate the hybrid, and so does the database client (case's
+`tests/post_quantum_database.rs`). OTLP connections are not measured. The Fluvio client also
 negotiates the hybrid, **when TLS is configured**; see
 [event-bus.md](../../agents/share/event-bus.md#fluvio-connection-security).
 
 ## Where `ring` is still compiled in
 
-Nothing in this repository selects it: every `sqlx` line takes
-`tls-rustls-aws-lc-rs`, worker's AES-256-GCM uses `aws-lc-rs`, and the
-verifier's Keycloak client installs `aws-lc-rs`. These dependencies still
-bring it in:
+Nothing in this repository selects it, and since `axa` 0.25 (2026-12-07)
+neither does `axa`. These dependencies still bring it in, for signatures
+and not for TLS key exchange:
 
 | Dependency | How | Used for |
 |---|---|---|
-| `axa` | enables `sqlx/tls-rustls-ring-webpki` | database TLS |
-| `axa-opentelemetry` | enables `opentelemetry-otlp/tls-ring` | OTLP export TLS |
 | `rusty_paseto` 0.10 | a required dependency for `v4_public` | token signatures |
 | `axum-keycloak-auth` 0.8 | through `jsonwebtoken` 9 | Keycloak token signatures |
 
-## The database gap
+## Database connections
 
 `sqlx-core` 0.9.1 builds its TLS client with an explicit provider, and
-picks `ring` whenever any `tls-rustls-ring-*` feature is on, whatever
-the process default is. `axa` 0.24.2
-enables `tls-rustls-ring-webpki`. So no change in this repository alone
-moves database connections off `ring`. Each crate's own `sqlx` line already
-selects `tls-rustls-aws-lc-rs`; `ring` wins while both are on, so database
-connections move when an `axa` release stops selecting it.
+picks `ring` whenever any `tls-rustls-ring-*` feature is on, whatever the
+process default is. Releases of `axa` up to 0.24 turned one on, so database
+connections were classical until 0.25. No crate here has such a feature now
+(`cargo tree -e features -i sqlx-core`, 2026-12-07). A dependency that adds
+one would downgrade database connections without any error, which the
+measured test catches in case.
 
 The server must be set too. PostgreSQL 18 offers `X25519:prime256v1` by
 default. With a server linked to OpenSSL 3.5 or later, a deployment sets:
@@ -79,8 +76,7 @@ default. With a server linked to OpenSSL 3.5 or later, a deployment sets:
 ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
 ```
 
-Setting it before the client change is harmless and changes nothing for
-these services.
+Without it these services still connect, with a classical group.
 
 The example stacks set it, and the
 [first-deployment runbook](../../agents/share/runbooks/first-deployment.md#database-tls-and-key-exchange)

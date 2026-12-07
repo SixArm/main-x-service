@@ -28,7 +28,7 @@ sha3 = { version = "0.12" }
 # Async runtime
 tokio = { version = "1.54", features = ["full"] }
 
-axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa = { version = "0.25", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # Signs page cursors with a random key when `CURSOR_KEY` is unset.
 getrandom = "0.4"
 
@@ -120,8 +120,8 @@ fluvio = ["dep:fluvio"]
 [dev-dependencies]
 # reqwest's `rustls-no-provider` needs a process-default provider in tests.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-axa-test = "0.15"
-axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa-test = "0.16"
+axa = { version = "0.25", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }

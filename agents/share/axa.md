@@ -12,17 +12,19 @@ axa is a library, not a framework. Each service's `src/app.rs` holds ordinary
 functions, and its `main.rs` calls them. axa's own specification is
 [`spec/index.md`](https://github.com/publicprojects-io/axa/blob/main/spec/index.md).
 
-Services take it from crates.io, as `axa = "0.24"`. The request-level test
-helpers are a separate crate, `axa-test = "0.15"`, taken as a dev-dependency:
+Services take it from crates.io, as `axa = "0.25"`. The request-level test
+helpers are a separate crate, `axa-test = "0.16"`, taken as a dev-dependency:
 import `axa_test::prelude::*` in a test, since `axa::prelude` does not bring in
 `request`, `boot_test`, `TestApp`, or `TestServer`.
 
 ## TLS provider
 
-Since 0.21 `axa` installs `ring` as the process's rustls provider when
-nothing else has (`db::connect`, `AppContext::new`, the test helpers). Every
-service binary installs `aws-lc-rs` first, which wins, and
-`scripts/check-crypto-inventory.py` fails a binary that does not.
+Since 0.25 `axa` runs every TLS connection on `aws-lc-rs`, `sqlx` included, and
+installs it as the process default when nothing else has. Every service binary
+still installs it first, so the choice does not wait for `axa`, and
+`scripts/check-crypto-inventory.py` fails a binary that does not. A dependency
+that turns on a `ring` TLS feature of `sqlx` would put database connections back
+on `ring`.
 
 ## Errors
 
@@ -81,8 +83,10 @@ LOCKED`. There is no external broker, and no SQLite.
 `start --worker` separately. Its image uses `start --all`, and it warns at boot
 when nothing here serves the queue.
 
-A job gets one attempt by default, because a retry repeats its work. Raise
-`max_attempts` only for jobs written to be repeated. Finished rows are deleted
+A job gets one attempt by default, because a retry repeats its work. A job lost
+with its worker waits in `needs_review` and is not run again by itself, unless it
+was queued as safe to repeat (`NewJob::safe_to_repeat`); `max_attempts` alone
+does not do that. Finished rows are deleted
 after seven days.
 
 ## Production database
@@ -146,4 +150,6 @@ version with integrity hashes and sends `PAGE_CSP`, because axa's production def
 Keep the service-wide body limit small. A route that needs more, such as a bulk
 import, wraps its method router in `axa::middleware::body_limit(post(h), bytes)`,
 which binds a handler that reads the body itself too, and sets its own timeout
-through `Http::timeout_overrides`.
+on the route with `Routes::add_with_timeout`. Do not use
+`Http::timeout_overrides`: it matches a whole path, and one that matches nothing
+says nothing.

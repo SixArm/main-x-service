@@ -18,7 +18,7 @@ include = ["src/**/*", "README.md"]
 
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
+axa = { version = "0.25", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
 tokio = { version = "1.54", default-features = false, features = [
@@ -82,11 +82,11 @@ opentelemetry-proto = { version = "0.33", default-features = false, features = [
 ] }
 tonic = "0.14"
 tokio-stream = { version = "0.1", features = ["net"] }
-axa-test = "0.15"
+axa-test = "0.16"
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }
-axa = { version = "0.24", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
+axa = { version = "0.25", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
 # Name the `TestServer` type in shared request-test helpers (same
 # version axa's testing feature uses internally).
 axum-test = { version = "21.1.0" }

@@ -9,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — `axa` 0.25.0
+
+- Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections
+  included, runs on `aws-lc-rs`.
+- All 13 axa crates. Database connections now negotiate `X25519MLKEM768`
+  (PQC-1). Bulk-import timeouts and lost bulk jobs needed fixes; see the service
+  changelogs.
+- Operators: a bulk job lost with its worker is left `needs_review` in
+  `axa_queue`. Do not release it with `queue::retry`; submit again.
+
 ### Added — `scripts/ci-container.sh` (LCI-5)
 
 - Runs a CI stage inside the hosted CI image under Podman, on either

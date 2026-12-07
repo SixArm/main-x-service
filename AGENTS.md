@@ -213,7 +213,7 @@ from [`ci/msrv.txt`](ci/msrv.txt), and enforced by the `msrv` stage. The
 deliberately ahead of the MSRV; they are distinct numbers with distinct jobs
 (§3 of the policy doc). `make ci-minimum-supported-rust-version` checks and
 tests both N-2 and N-1. The binding constraint is still
-the dependency graph, not our code: axa 0.24 requires 1.98 (sqlx 0.9
+the dependency graph, not our code: axa 0.25 requires 1.98 (sqlx 0.9
 requires 1.94), which is the MSRV exactly, so an axa release that raises
 its `rust-version` raises ours with it. See
 [`spec/rust-msrv-n-minus-2/index.md`](spec/rust-msrv-n-minus-2/index.md) for the

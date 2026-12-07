@@ -7,7 +7,7 @@
     "aws-lc-rs": "AES-256-GCM column encryption (worker). Symmetric; not used for key exchange.",
     "aws-sdk-s3": "S3 artifact store over TLS (person, care-pathway).",
     "aws-smithy-http-client": "S3 TLS client, rustls on aws-lc-rs.",
-    "axa": "service plumbing; brings sqlx on ring and the OTLP exporter.",
+    "axa": "service plumbing; brings sqlx and the OTLP exporter, both on aws-lc-rs since 0.25.",
     "ed25519-dalek": "PASETO signing key handling and test keys. Signatures: later.",
     "fluvio": "event broker client, rustls on aws-lc-rs.",
     "hkdf": "subkey derivation (integrity-mac, worker). Symmetric.",
@@ -22,7 +22,7 @@
     "rusty_paseto": "PASETO v4.public (Ed25519). Signatures: later; PASETO has no post-quantum version.",
     "sha2": "digests. Not at quantum risk.",
     "sha3": "second record digest. Not at quantum risk.",
-    "sqlx": "PostgreSQL TLS. Our lines select aws-lc-rs; axa also selects ring, which sqlx then uses (classical key exchange).",
+    "sqlx": "PostgreSQL TLS on aws-lc-rs; a ring TLS feature from any dependency would win and make it classical.",
     "tonic": "gRPC and OTLP; TLS uses the process-default provider."
   },
   "npm": {}

@@ -468,9 +468,10 @@ async fn list_bulk_jobs(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/care-pathways")
-        .add(
+        .add_with_timeout(
             "/import",
             axa::middleware::body_limit(post(import_pathways), crate::bulk::IMPORT_BODY_LIMIT),
+            crate::bulk::IMPORT_TIMEOUT,
         )
         .add("/import/{id}", get(get_import_job))
         .add("/export", post(export_pathways))

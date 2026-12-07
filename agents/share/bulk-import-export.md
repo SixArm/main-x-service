@@ -99,8 +99,9 @@ TTL'd (`expires_at`).
 `name` and `args->>'job_id'`. A worker that dies cannot write `failed`, so
 `crate::bulk::reconcile` does, on a timer, in every process serving the queue. A
 `queued` or `running` job moves to `failed` when no queue row for it is alive and
-either one has failed, or it has none and has not changed for 15 minutes. A job
-axa requeued still has a live row, so it is left alone. See
+either one is `failed` or `needs_review`, or it has none and has not changed for
+15 minutes. A bulk job is not queued as safe to repeat, so one lost with its
+worker is `needs_review`. See
 [runbooks/bulk-job-recovery.md](runbooks/bulk-job-recovery.md).
 
 ## 4. API surface (uniform, per entity service)
