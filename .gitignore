@@ -37,3 +37,5 @@ Cargo.lock
 
 # Vibe tool state
 .vibe/
+.pnpm-store/
+scripts/__pycache__/
