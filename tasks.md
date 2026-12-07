@@ -12,6 +12,42 @@
 
 ---
 
+## Handoff — 2026-12-07
+
+**Work in progress: none.** Everything started is committed and pushed to
+`main` on GitHub and Codeberg, and the working copy was clean. The latest
+work was the `axa` 0.25.0 upgrade and a fix that lets event, person and
+worker create their search index directory.
+
+**CI.** All GitHub workflows passed on `4430cc473`. Later commits change only
+`.gitignore` and this file, and their runs were not waited for. Codeberg's CI
+was not checked.
+
+**Open items, by what each waits for.** None can be finished from this
+repository alone.
+
+| Waits for | Items |
+|---|---|
+| An owner's decision | PRO-H6 (thing: gRPC or drop the dependencies), PRO-P20 (field-change and SLE triggers; the code is in the extracted portfolio repository), AUD-M13 (keep a Tantivy writer per write, as recommended, or one long-lived writer), AUD-M30 (how a tax ID names its scheme), LCI-4 (commit statuses or signed notes), PQC-4 (name an owner and a reviewer) |
+| An outside system | NW-2 (a real Entra ID tenant), BUS-5 (a Fluvio cluster with mutual TLS), AUD-G10 (staging restore drills and a named accepter), LCI-7 (a runner machine), TI-1 (T-15g, a deployment) |
+| An upstream change | CUR-2 (`axa`), PQC-6 (`rusty_paseto`, `axum-keycloak-auth`), PQC-5 (a signature standard and library) |
+| Nothing, but not started | LCI-6 (try `woodpecker-cli exec`), LCI-8 (measure and cut hosted CI cost) |
+
+**Not verified.** The Prometheus alert rules have no `promtool` check. The
+post-quantum database handshake is measured in a test, not on a deployment.
+
+**Traps.**
+
+- Local runs can pass where a fresh checkout fails, because ignored `data/`
+  directories already exist. Run the affected stage in a new `git worktree`,
+  and read the hosted run after pushing.
+- Build and test with `SQLX_OFFLINE=true`, so that a crate's `.env` database
+  is never contacted.
+- Two stashes and the unmerged local branches `pr366-check` and
+  `tantivy026-person` are in the original clone. They were left alone.
+
+---
+
 ## Phase 1 — Truth & hygiene
 
 - [x] **H-1 (S)** Pin the Rust toolchain. *(done 2026-07-12)*
