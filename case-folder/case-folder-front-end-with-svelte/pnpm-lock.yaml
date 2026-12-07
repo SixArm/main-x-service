@@ -16,68 +16,68 @@ importers:
         version: 7.3.1
       '@lilydesignsystem/svelte-headless':
         specifier: ^0.13.1
-        version: 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/svelte-locale-picker':
         specifier: ^0.3.3
-        version: 0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/svelte-picker-bar':
         specifier: ^0.11.0
-        version: 0.11.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.11.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/svelte-share-picker':
         specifier: ^0.3.2
-        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/svelte-text-size-picker':
         specifier: ^0.3.2
-        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/svelte-theme-picker':
         specifier: ^0.6.0
-        version: 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@lilydesignsystem/themes':
         specifier: 0.10.0
         version: 0.10.0
       '@svar-ui/svelte-calendar':
         specifier: ^2.7.1
-        version: 2.7.1(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+        version: 2.7.1(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
       '@svar-ui/svelte-filemanager':
         specifier: ^2.6.0
         version: 2.6.0
       '@svar-ui/svelte-filter':
-        specifier: ^2.6.2
-        version: 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        specifier: ^2.6.3
+        version: 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@svar-ui/svelte-gantt':
-        specifier: ^2.8.3
-        version: 2.8.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        specifier: ^2.8.4
+        version: 2.8.4(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@svar-ui/svelte-grid':
-        specifier: ^2.7.6
-        version: 2.7.6(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        specifier: ^2.7.7
+        version: 2.7.7(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@svar-ui/svelte-kanban':
         specifier: ^2.7.0
-        version: 2.7.0(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+        version: 2.7.0(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.1
-        version: 4.14.1(playwright-core@1.65.1)
+        version: 4.14.1(playwright-core@1.65.2)
       '@eslint/js':
         specifier: ^10.0.1
-        version: 10.0.1(eslint@10.15.0(supports-color@10.2.2))
+        version: 10.0.1(eslint@10.16.0(supports-color@10.2.2))
       '@playwright/test':
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.65.2
+        version: 1.65.2
       '@sveltejs/adapter-auto':
         specifier: ^9.0.0
-        version: 9.0.0(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.11)))
+        version: 9.0.0(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)))
       '@sveltejs/kit':
         specifier: ^3.4.1
-        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.11))
+        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11))
       '@sveltejs/vite-plugin-svelte':
-        specifier: ^7.3.2
-        version: 7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11))
+        specifier: ^7.3.3
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
       '@testing-library/jest-dom':
         specifier: ^8.0.0
-        version: 8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)))
+        version: 8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)))
       '@testing-library/svelte':
         specifier: ^5.4.2
-        version: 5.4.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)))
+        version: 5.4.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)))
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -85,14 +85,14 @@ importers:
         specifier: ^4.14.1
         version: 4.14.1
       eslint:
-        specifier: ^10.15.0
-        version: 10.15.0(supports-color@10.2.2)
+        specifier: ^10.16.0
+        version: 10.16.0(supports-color@10.2.2)
       eslint-plugin-svelte:
         specifier: ^3.24.1
-        version: 3.24.1(eslint@10.15.0(supports-color@10.2.2))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 3.24.1(eslint@10.16.0(supports-color@10.2.2))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       globals:
-        specifier: ^17.14.0
-        version: 17.14.0
+        specifier: ^17.15.0
+        version: 17.15.0
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1
@@ -100,32 +100,32 @@ importers:
         specifier: ^7.13.0
         version: 7.13.0(typescript@6.0.3)
       prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
+        specifier: ^3.10.2
+        version: 3.10.2
       prettier-plugin-svelte:
         specifier: ^4.2.0
-        version: 4.2.0(prettier@3.10.1)(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        version: 4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       svelte:
-        specifier: ^5.59.2
-        version: 5.59.2(@typescript-eslint/types@8.74.0)
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
       svelte-check:
-        specifier: ^4.7.8
-        version: 4.7.8(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+        specifier: ^4.7.9
+        version: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
       svelte-eslint-parser:
-        specifier: ^1.12.0
-        version: 1.12.0(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        specifier: ^1.13.0
+        version: 1.13.0(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
       typescript-eslint:
         specifier: ^8.74.0
-        version: 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+        version: 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       vite:
-        specifier: ^8.4.0
-        version: 8.4.0(@types/node@26.6.11)
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
 packages:
 
@@ -166,8 +166,8 @@ packages:
     resolution: {integrity: sha512-R76UKbvsqI68DJJVTVyqFKqU98CN4+B+acxNfEA2IFarSzP0SjtKf/3+fFiXzTyv5Fj3PxLkGHe2wnVWWMxobQ==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
-  '@eslint/config-array@0.23.6':
-    resolution: {integrity: sha512-WrTH7nioI9QPY4NZGnsywmecswJdgeq4BCM76qok9VgjTO29ZgUzUvcuJLVPYVQM4uDbaPBU0M33R9DIxI8X3w==}
+  '@eslint/config-array@0.23.7':
+    resolution: {integrity: sha512-Ix1tmZjA7/OmE7ROAfORe83hVnqlDzLpZVHFjHQt5mvLm1U03qMexpaxKqFIL362QV32SoPaZqmKQr3tdqFY2w==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
   '@eslint/config-helpers@0.7.0':
@@ -333,8 +333,8 @@ packages:
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
 
-  '@playwright/test@1.65.1':
-    resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
+  '@playwright/test@1.65.2':
+    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -476,14 +476,14 @@ packages:
   '@svar-ui/core-locales@2.6.1':
     resolution: {integrity: sha512-18xu7qn8Bxwi2EHguVV3Xya5kS+A+6Gnuo2wl55dofp9y948iZ5z7HIRh1+Mj1BgzbdVt6+B04JOCDMLJXyjtg==}
 
-  '@svar-ui/core-locales@2.6.2':
-    resolution: {integrity: sha512-NbLXLHStZnYETjJx1MgsG2tATmMTsMJzQN0L6omrqmgC8Z0SanGjp6QaOX/2fbZepY+nLjjcGf2He12vKceMbQ==}
+  '@svar-ui/core-locales@2.6.3':
+    resolution: {integrity: sha512-dubWqGc2cTtyTKSR0yLi3xju9sUdNkIPKST4x2G7XTcpLEuMNHB8g3ZIW6E3HO2/86pI5e0J/j7MW4BaV7MyDQ==}
 
   '@svar-ui/editor-locales@2.7.0':
     resolution: {integrity: sha512-Bp3yK6zoUC21ejfbzPclWJylICHrXVhvy/ebXrOJ3rvhEvX1C1lmqe/1rEXqZi4ETUY7/q5AoLRjLgDiTTrw7Q==}
 
-  '@svar-ui/editor-locales@2.7.1':
-    resolution: {integrity: sha512-jt4H2IQlVKc2Qx39AKzjcnl375LTY7XH6lWMBVeum8+JMqPsjRfPRs1QXfiJcCi7C+neDzW1wuS0H2uWoXoKSg==}
+  '@svar-ui/editor-locales@2.7.2':
+    resolution: {integrity: sha512-S4KmrScVeWdp1ubRGqrv8E9MuPUc851ZbdG8mrz7pHj97UYNoiYnVxBTrXYnIVqEbQccjkecJECM1/g7mx/lxQ==}
 
   '@svar-ui/filemanager-data-provider@2.6.0':
     resolution: {integrity: sha512-H0cVpLblqPItF4zLmk1ZetTT7TDvE+sl2TVlQC3Wm3PzZrq32aSYfMDEoqliUWHaBRP2Lt1klSX9rPQGV2k8Sw==}
@@ -494,38 +494,38 @@ packages:
   '@svar-ui/filemanager-store@2.6.0':
     resolution: {integrity: sha512-59fbDTpHDr7DzgXCTw+2aLLkVXR8Yg8Y5nMUImkuNf0ekD5eb0vfthwH8I2FqqhW3bupGfgGEFscRWTupBNq4w==}
 
-  '@svar-ui/filter-locales@2.6.2':
-    resolution: {integrity: sha512-zFHuk3wqroeWaXdH4EFea5jkAWp8foyDqimJERi4GBb7KxvpcNNuuVH/ccwDyBCTJiEh5ESo0psA3T5AVE4wmA==}
+  '@svar-ui/filter-locales@2.6.3':
+    resolution: {integrity: sha512-/iu7dghCTR1j2w2ezuOJzfquGS7oQdZbsaRkgr25VN+NAaMDECUEm7tTUKFVKyAh29RdPgrUeRytsuBa19+HkA==}
 
-  '@svar-ui/filter-store@2.6.2':
-    resolution: {integrity: sha512-w13Fxv2+F6nAd8Xmtt9MOxChACda5amW7Y/0OpsgkuRIXlq1tkPWXCpCa6utLCdK3+wI+6iBnuz9Wo2lAbcXyA==}
+  '@svar-ui/filter-store@2.6.3':
+    resolution: {integrity: sha512-GQL+DxoZh8dye9qmv6xz1ZfeKHZZiVeCHKWuEnnG7NfRSKNtjn1EQhXbZpn2qC/30++HCZQr6nj7lKejW1/k3Q==}
 
-  '@svar-ui/gantt-data-provider@2.8.3':
-    resolution: {integrity: sha512-ObP/6SLoKvZUFoav6HUwwp7UvFogoL3V4BqWGZoQRNUncrVgmGyYlAffPhGsTlGu2mVUVfS5So93h8Uh6UvUEA==}
+  '@svar-ui/gantt-data-provider@2.8.4':
+    resolution: {integrity: sha512-LJNr6fPGjG4h7ecOrrHY8pm3rp5KYaOx1YHA3fCSKMHdc6Y2xOUAVSzSx/eWE99wM/Jifb8NQPk7/mdBX/bNAw==}
 
-  '@svar-ui/gantt-locales@2.8.3':
-    resolution: {integrity: sha512-NjhZZscxo+p1FJ+Gts7NVMLi9wQ5hvRM85nB6R9SG7ARazTT2kgJStfkuoqzvA8tDPrkPUXD3Dp4GeLuk8Rehw==}
+  '@svar-ui/gantt-locales@2.8.4':
+    resolution: {integrity: sha512-6+1B9gGW76PRJIUBD8GMYYcpK09JuziWcwefkd3g+hwXwFYyAfKlZZ+CPu91wrpbGoG0rydKB35yWS51xVIQSA==}
 
-  '@svar-ui/gantt-store@2.8.3':
-    resolution: {integrity: sha512-7qwGQEWoIRSZsN/BnCoujrYZER+gyH6Z+EzexT5O+G4FxjwmsyO1yvUNwaXEe4QZ8GEqNTLuEJ0NIcTpoLF3jw==}
+  '@svar-ui/gantt-store@2.8.4':
+    resolution: {integrity: sha512-3NbJq47phgqa1QyU/AwAusNCcbt58BW0IlfVFrZYD/i+yUGBbYJ+mrgl9vo+fwEyH170qVvgHOtqxU+NgOd+9Q==}
 
   '@svar-ui/grid-data-provider@2.7.0':
     resolution: {integrity: sha512-bLhxYwGVjWnC3NbvGeYoOJ3Kv7/qhbEIJeXZhwGQZLYEYUaYrkgmz2pCVmzSt2EfPLG4YlUMf3y+Afz0EoE86g==}
 
-  '@svar-ui/grid-data-provider@2.7.6':
-    resolution: {integrity: sha512-YUWf7TonqstWsIJr3HPzVR7FNUBEBWgR4fojyKmrSl1Sq4WYJkEw0OkPAN91hqgY1KNOa7alzLlVJXbotYPyXA==}
+  '@svar-ui/grid-data-provider@2.7.7':
+    resolution: {integrity: sha512-8zOhrrlrGNW10TyWQDK6ewNULaNgID0KSdAu/RS2p+otmgsoiJmSTr6+593POJZICm67m+0246U++0FO4DAh+A==}
 
   '@svar-ui/grid-locales@2.7.0':
     resolution: {integrity: sha512-/y4aR6CEbIAsV2YTeLRPfGXTIKYBWqrKc485LN2xkT6jPilT5i1QST1BRn+S2ANC9p83MXCNVLJxAoR+3glsBw==}
 
-  '@svar-ui/grid-locales@2.7.6':
-    resolution: {integrity: sha512-20MxkujBpFB724q9VS+BsUBKFuocqBOgUH5aw6DIL3KP3K6x0jyHE7hCo70qrP/nwoPxjcQOVLRSHmpvDmuwbw==}
+  '@svar-ui/grid-locales@2.7.7':
+    resolution: {integrity: sha512-0GM8hpDRhnSupS5s+rVpUQ/I/ZjmwK+v93MdbVAanPqsxj5MXkyQ72hO9C+/vXW4dyXeKF/6Uyq3mlB3eLHzHg==}
 
   '@svar-ui/grid-store@2.7.0':
     resolution: {integrity: sha512-m23KKQPuEyDfXiD+nLe7LCGX2+zRhbGUxIUzjAnInqhtjAM0HyhWsQpuZzzXhSdUyFYje5haStffUoK6rrpq6Q==}
 
-  '@svar-ui/grid-store@2.7.6':
-    resolution: {integrity: sha512-KEkD6OaStinSH9X/YCHoz22njJ7wLMhDBdkB1kLDJIbVG5hgcqzuLJiSn6Qht/MPO1DjM++5m83kMAjhTHpvzg==}
+  '@svar-ui/grid-store@2.7.7':
+    resolution: {integrity: sha512-uLO+ipcPEXGXBKwvPmuTshvfIZqufrrJrRWilT4gafqb51h/ziNMVquY1V6Xj1pMTV3858FMXTfsSSbVlT76iw==}
 
   '@svar-ui/kanban-locales@2.7.0':
     resolution: {integrity: sha512-EbTv/q7BIHy+0CTaqOQwNxi+FUZeX9maf+nAwJBYVogpgJPpzWL5K13yywOXXjT0qGH8sgM07RG2oZu7AzBIGw==}
@@ -583,8 +583,8 @@ packages:
   '@svar-ui/svelte-core@2.6.1':
     resolution: {integrity: sha512-PDITkUE/D5RfGTYezrzK2U5/uNSW1n/aPJ59VmMPCdrrfKpVvrcPIZrg+O6zlnQHxBP0sMh18AN7iuSR+Y7Sxw==}
 
-  '@svar-ui/svelte-core@2.6.2':
-    resolution: {integrity: sha512-I2fqiky4AfPEapFG2J7h6o+/BDKSOn/xwqKt+gbpmG33qTtlOLsJMrg2CH/GCzaNhT6conHOT6FYAKwzAS+CiQ==}
+  '@svar-ui/svelte-core@2.6.3':
+    resolution: {integrity: sha512-nrQLvmuQbqC2piRE7F4eIT84Yqs08RIJmOMuo5j2ixdEPmY9FuT+8hUwC5yMBY9yQhRbyHQq6mDY+9j+uyvbPw==}
     peerDependencies:
       svelte: ^5.0.0
 
@@ -593,29 +593,29 @@ packages:
     peerDependencies:
       svelte: ^5.54.0
 
-  '@svar-ui/svelte-editor@2.7.1':
-    resolution: {integrity: sha512-LXi9ftfSdZqitTJt+vkTkYNMkXAjkqAqD3W+ReEhWOmyJRlJuUo7VTX9CEGvekcNtwEPfwMnjL3gh0uF1Hk8qA==}
+  '@svar-ui/svelte-editor@2.7.2':
+    resolution: {integrity: sha512-SSgA2zYeMowlV8LkuGgpVky+GyaiwysRjJ89ZSVesnjuQtvuP40PxwYaVs15QziMZhiUMkj/iLO6pT3kOgZ/uQ==}
     peerDependencies:
       svelte: ^5.0.0
 
   '@svar-ui/svelte-filemanager@2.6.0':
     resolution: {integrity: sha512-//RMVYKCdxug3iN3wAlJQcODrbgBZ4/kPd808lRFIj0XQqeen5H/gtBWTrjc1i6kAW+NSO32mb7ncdPcoSkYyA==}
 
-  '@svar-ui/svelte-filter@2.6.2':
-    resolution: {integrity: sha512-rCbcsQM6Gj2a8mxO74NbpVIEzTcrFCulXmNZ9/xqnUjdEe42b+q1JMqUk0S4L7gtq+D7NLPXgljQ020E4S3tWw==}
+  '@svar-ui/svelte-filter@2.6.3':
+    resolution: {integrity: sha512-jerM0cwuQY48jYZPip4T8pok2aQ87fYvDJlK2L+v6/1pjVh0J4HJ7r1+grb6OrflfQgqjbWvDJe2WyobwYWQSg==}
     peerDependencies:
       svelte: ^5.0.0
 
-  '@svar-ui/svelte-gantt@2.8.3':
-    resolution: {integrity: sha512-OOuVxFc/rUJvpzuqf+qUzdoCZAnpyRQeroq44Ruph27RRhob8tqDs0TcDkDbLYOC086ygB5kHVmyenWmKU1wRA==}
+  '@svar-ui/svelte-gantt@2.8.4':
+    resolution: {integrity: sha512-QBH9vI12Kxu2pdgTsEY2NUYKE1cwcNwnNDCTPm7nMLKvA0H44Pq+43s1aXEqfPURY7kEHfdxMt83GErugnK9Fg==}
     peerDependencies:
       svelte: ^5.0.0
 
   '@svar-ui/svelte-grid@2.7.0':
     resolution: {integrity: sha512-kgPIwNi8JxdQRgmgDn5SmfZFGg7kp/L0jQPXpIpsXZ9Yun/E6XeYRpfduG9DRchzP714dHGxJ50UEW4p7+/b9w==}
 
-  '@svar-ui/svelte-grid@2.7.6':
-    resolution: {integrity: sha512-CozxGzbpH3j8I9bbUo2d/1SOUnxwwWI/UjgQsm3HDQ3J/ORTxxPaSwRnGEsLrH9ZIecow7i+/t32/o3qtN/HyQ==}
+  '@svar-ui/svelte-grid@2.7.7':
+    resolution: {integrity: sha512-8QtOCNN3UDbr1TMAu+6bXUfDM2i+uE10U/eXM0CrM78p1PYdx049KBCB7L+i8F0UTP0pP0qw9WBXBIr0XlhXLQ==}
     peerDependencies:
       svelte: ^5.0.0
 
@@ -630,8 +630,8 @@ packages:
   '@svar-ui/svelte-menu@2.6.1':
     resolution: {integrity: sha512-F6CfgKATDZR5Qo0Xs3kLJkiLeNU9CV10NV96IZgKF4Gdz/g1QaaY20KXyyAXYDwgm0RVFzMMy2bBzWLxyuZ9Kg==}
 
-  '@svar-ui/svelte-menu@2.6.2':
-    resolution: {integrity: sha512-w22dgKokB0tsVIEAmGrQVHs4D65AjIub2hz9vgwuV4ZT44W9IePkis2oRx0xWDScWaEVe9HBCax6I6qAOTon0w==}
+  '@svar-ui/svelte-menu@2.6.3':
+    resolution: {integrity: sha512-HrfYe9wBR35NnOzXwjRDjFPNbzW30cepbED6Fef9DSbeQgTvOTUjfkx0+47JasHmYI2ry+31Czifhwzcv0IPSA==}
     peerDependencies:
       svelte: ^5.0.0
 
@@ -641,8 +641,8 @@ packages:
   '@svar-ui/svelte-toolbar@2.6.1':
     resolution: {integrity: sha512-uIaOMBHEZlvu2MX+lPSg0Zl4L/x37b9YcR2A5/uvLF+wO+s7h6lRbX+GHkJAidvsY+H0EcpjltBKo9cm53tgGQ==}
 
-  '@svar-ui/svelte-toolbar@2.6.2':
-    resolution: {integrity: sha512-dD8AvVaGlLqPi8H5tg424Vl46+ls4dQ77YG9SfX5erGPy1B9+R8rS0+E1ACm2T9azqT80/Ljq/EEvWA0dY49XQ==}
+  '@svar-ui/svelte-toolbar@2.6.3':
+    resolution: {integrity: sha512-PG4cNI8VRbc25+q/fiShgjvxwT1vhZr2E5zfSUK56EMnl9jDzq6wbCHSC64OcZhwoS0/TXCGpmIS4T8L9Hv01A==}
     peerDependencies:
       svelte: ^5.0.0
 
@@ -682,8 +682,8 @@ packages:
     resolution: {integrity: sha512-VT3qmUb8pRV2QrZjd8iAmtg8lf4W0TIjZbvXtz5MKei/q96teWZgGJyyidJzOjzZzvdq616eSRVeMYIQChUTAQ==}
     engines: {node: '>= 18.0.0'}
 
-  '@sveltejs/vite-plugin-svelte@7.3.2':
-    resolution: {integrity: sha512-86J4nBLeTqYYIx/paBIRqYJMFYlpTS2sepUdQ6tUyU1jxqRV72ejOrIV2wsqlOsKlkM+h0G1SgwoHI30N+n9CA==}
+  '@sveltejs/vite-plugin-svelte@7.3.3':
+    resolution: {integrity: sha512-DRlbdAR4JPByiz+9MIUCS101Mx5xLHRAdj85qc0QJurwjsaS+0wt+pyDPqi7iN957mo+LqVqgKeN/F9iv7vqeQ==}
     engines: {node: ^20.19 || ^22.12 || >=24}
     peerDependencies:
       svelte: ^5.46.4
@@ -949,10 +949,6 @@ packages:
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
 
-  deepmerge@4.3.1:
-    resolution: {integrity: sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==}
-    engines: {node: '>=0.10.0'}
-
   dequal@2.0.3:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
     engines: {node: '>=6'}
@@ -1015,8 +1011,8 @@ packages:
     resolution: {integrity: sha512-tD40eHxA35h0PEIZNeIjkHoDR4YjjJp34biM0mDvplBe//mB+IHCqHDGV7pxF+7MklTvighcCPPZC7ynWyjdTA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  eslint@10.15.0:
-    resolution: {integrity: sha512-+5Wg4p+ze3sG1WErYgUO/3H1IQIfFBymVUA0Fo/XTeBOLS6UQIUekpSJ8sdRkn7O7wjh84b55w/roqavH2aScg==}
+  eslint@10.16.0:
+    resolution: {integrity: sha512-Xu3PRLG/wCaZWZ20gkExUcNqL2mWWsXTR+Lln3Sof4Y9WuA678fH9hrlQ8B6UNwbTnsKdDdBYOd2jxtycXVTGQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
     hasBin: true
     peerDependencies:
@@ -1111,8 +1107,8 @@ packages:
     resolution: {integrity: sha512-c/c15i26VrJ4IRt5Z89DnIzCGDn9EcebibhAOjw5ibqEHsE1wLUgkPn9RDmNcUKyU87GeaL633nyJ+pplFR2ZQ==}
     engines: {node: '>=18'}
 
-  globals@17.14.0:
-    resolution: {integrity: sha512-UtdkTVyAJePQv0J2M9Xe4L0ruNSDV314XiIJsADI2Zf40bcdAonE/D/OhAU8AT99oij9mhLByb+NvA3QWZYgCg==}
+  globals@17.15.0:
+    resolution: {integrity: sha512-OyBOdPnzu9B2lFpums9/4wcyNHx4haAxY2X5PgO9LqCvXJgKYMMr/1y4TU7om/vTy4eYqRsVes1ZTJEJYKap8Q==}
     engines: {node: '>=18'}
 
   hashery@1.5.1:
@@ -1401,13 +1397,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright@1.65.2:
+    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1447,6 +1443,10 @@ packages:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
     engines: {node: ^10 || ^12 || >=14}
 
+  postcss@8.5.34:
+    resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
+    engines: {node: ^10 || ^12 || >=14}
+
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
@@ -1458,8 +1458,8 @@ packages:
       prettier: ^3.0.0
       svelte: ^5.0.0
 
-  prettier@3.10.1:
-    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -1524,6 +1524,10 @@ packages:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
 
+  source-map-js@1.3.0:
+    resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
+    engines: {node: '>=6.0.0'}
+
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
@@ -1535,25 +1539,25 @@ packages:
     resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
     engines: {node: '>=18'}
 
-  svelte-check@4.7.8:
-    resolution: {integrity: sha512-laZ49GFHZ3b0z2PWinJWL0syehc/PTR8aHaUaTiBkWJ+4Y38nhxjmXsSz7CbGa3VdKopViVbrBH3bGNqIAI0bQ==}
+  svelte-check@4.7.9:
+    resolution: {integrity: sha512-hr1mKIZOdY9JSBt1KC7GoWMJbZr6x95wzdFxMOObACSf+Z8tBEr6dp+xpPuAQm3/YwTXQULUVMKDyyWqR7aPBw==}
     engines: {node: '>= 18.0.0'}
     hasBin: true
     peerDependencies:
-      svelte: ^4.0.0 || ^5.0.0-next.0
+      svelte: ^4.0.0 || ^5.0.0
       typescript: ^5.0.0 || ^6.0.0
 
-  svelte-eslint-parser@1.12.0:
-    resolution: {integrity: sha512-E6CCEapmde0ixoWuPqIWhLkzsZirh3oc3AOsi22HPJI9QwkaOEDcFI+ZjiM25Gl/7cHX7MObZq/4hkgQGI7WIA==}
-    engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0, pnpm: 12.21.0}
+  svelte-eslint-parser@1.13.0:
+    resolution: {integrity: sha512-ddSCCAsa+47Z4zp72x8gN2t/efBS5YJo4rbXvg6hqjIwGMyXCtShqILKF6WWXHtuPk2sHj8wWIJYie1eRb/5og==}
+    engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0, pnpm: 12.23.0}
     peerDependencies:
       svelte: ^3.37.0 || ^4.0.0 || ^5.0.0
     peerDependenciesMeta:
       svelte:
         optional: true
 
-  svelte@5.59.2:
-    resolution: {integrity: sha512-XsSgJYzoRJ1GfD5IOJorwRy77eIEv8I1p+3wDQGkDIEbVd8BFXCy4PTQ8diPtuazRRHq6IWidBg2m3rDrqNtcA==}
+  svelte@5.60.2:
+    resolution: {integrity: sha512-AlsscDbX17QNh1MV4ZO/7a8XpjDrWTDX8Wv3QjHzFATvC7NL+z/PRvu0poBAkVZe8dvpvieGBqcJio7aopkh0A==}
     engines: {node: '>=18'}
 
   tinybench@6.2.3:
@@ -1629,8 +1633,8 @@ packages:
   util-deprecate@1.0.2:
     resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
-  vite@8.4.0:
-    resolution: {integrity: sha512-X2nUJg+9cutlz3hzqyO6p+WTwk9H257DjwAEf9EQYUFrQbDItmetadi9gYmb+l7VDy4r3VXLUnmLTwuPmzejDw==}
+  vite@8.4.1:
+    resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -1780,10 +1784,10 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@axe-core/playwright@4.14.1(playwright-core@1.65.1)':
+  '@axe-core/playwright@4.14.1(playwright-core@1.65.2)':
     dependencies:
       axe-core: 4.14.1
-      playwright-core: 1.65.1
+      playwright-core: 1.65.2
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -1807,14 +1811,14 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
-  '@eslint-community/eslint-utils@4.10.1(eslint@10.15.0(supports-color@10.2.2))':
+  '@eslint-community/eslint-utils@4.10.1(eslint@10.16.0(supports-color@10.2.2))':
     dependencies:
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       eslint-visitor-keys: 3.4.3
 
   '@eslint-community/regexpp@4.12.3': {}
 
-  '@eslint/config-array@0.23.6(supports-color@10.2.2)':
+  '@eslint/config-array@0.23.7(supports-color@10.2.2)':
     dependencies:
       '@eslint/object-schema': 3.0.5
       debug: 4.4.3(supports-color@10.2.2)
@@ -1830,9 +1834,9 @@ snapshots:
     dependencies:
       '@types/json-schema': 7.0.15
 
-  '@eslint/js@10.0.1(eslint@10.15.0(supports-color@10.2.2))':
+  '@eslint/js@10.0.1(eslint@10.16.0(supports-color@10.2.2))':
     optionalDependencies:
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
 
   '@eslint/object-schema@3.0.5': {}
 
@@ -1898,65 +1902,65 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
       aria-query: 5.3.2
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-link-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-link-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-locale-picker@0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-locale-picker@0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-picker-bar@0.11.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-picker-bar@0.11.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-link-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-locale-picker': 0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-search-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-share-picker': 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-text-size-picker': 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-theme-picker': 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@lilydesignsystem/svelte-time-zone-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-link-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-locale-picker': 0.3.3(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-search-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-share-picker': 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-text-size-picker': 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-theme-picker': 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@lilydesignsystem/svelte-time-zone-picker': 0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-search-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-search-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-share-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-share-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-text-size-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-text-size-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-theme-picker@0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-theme-picker@0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@lilydesignsystem/svelte-time-zone-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@lilydesignsystem/svelte-time-zone-picker@0.2.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@lilydesignsystem/themes@0.10.0': {}
 
   '@oxc-project/types@0.160.0': {}
 
-  '@playwright/test@1.65.1':
+  '@playwright/test@1.65.2':
     dependencies:
-      playwright: 1.65.1
+      playwright: 1.65.2
 
   '@polka/url@1.0.0-next.29': {}
 
@@ -2052,11 +2056,11 @@ snapshots:
 
   '@svar-ui/core-locales@2.6.1': {}
 
-  '@svar-ui/core-locales@2.6.2': {}
+  '@svar-ui/core-locales@2.6.3': {}
 
   '@svar-ui/editor-locales@2.7.0': {}
 
-  '@svar-ui/editor-locales@2.7.1': {}
+  '@svar-ui/editor-locales@2.7.2': {}
 
   '@svar-ui/filemanager-data-provider@2.6.0':
     dependencies:
@@ -2068,23 +2072,23 @@ snapshots:
     dependencies:
       '@svar-ui/lib-state': 1.9.7
 
-  '@svar-ui/filter-locales@2.6.2': {}
+  '@svar-ui/filter-locales@2.6.3': {}
 
-  '@svar-ui/filter-store@2.6.2':
+  '@svar-ui/filter-store@2.6.3':
     dependencies:
       '@svar-ui/lib-state': 1.10.1
 
-  '@svar-ui/gantt-data-provider@2.8.3':
+  '@svar-ui/gantt-data-provider@2.8.4':
     dependencies:
-      '@svar-ui/gantt-store': 2.8.3
+      '@svar-ui/gantt-store': 2.8.4
       '@svar-ui/lib-data-provider': 1.7.4
       date-fns: 3.6.0
 
-  '@svar-ui/gantt-locales@2.8.3': {}
+  '@svar-ui/gantt-locales@2.8.4': {}
 
-  '@svar-ui/gantt-store@2.8.3':
+  '@svar-ui/gantt-store@2.8.4':
     dependencies:
-      '@svar-ui/grid-store': 2.7.6
+      '@svar-ui/grid-store': 2.7.7
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
       date-fns: 3.6.0
@@ -2093,20 +2097,20 @@ snapshots:
     dependencies:
       '@svar-ui/lib-data-provider': 1.7.2
 
-  '@svar-ui/grid-data-provider@2.7.6':
+  '@svar-ui/grid-data-provider@2.7.7':
     dependencies:
       '@svar-ui/lib-data-provider': 1.7.4
 
   '@svar-ui/grid-locales@2.7.0': {}
 
-  '@svar-ui/grid-locales@2.7.6': {}
+  '@svar-ui/grid-locales@2.7.7': {}
 
   '@svar-ui/grid-store@2.7.0':
     dependencies:
       '@svar-ui/lib-dom': 0.12.1
       '@svar-ui/lib-state': 1.9.6
 
-  '@svar-ui/grid-store@2.7.6':
+  '@svar-ui/grid-store@2.7.7':
     dependencies:
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
@@ -2154,7 +2158,7 @@ snapshots:
     dependencies:
       '@svar-ui/lib-state': 1.10.1
 
-  '@svar-ui/svelte-calendar@2.7.1(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
+  '@svar-ui/svelte-calendar@2.7.1(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
     dependencies:
       '@svar-ui/calendar-ical': 2.7.0
       '@svar-ui/calendar-locales': 2.7.0
@@ -2164,11 +2168,11 @@ snapshots:
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/lib-state': 1.9.7
       '@svar-ui/svelte-core': 2.6.1
-      '@svar-ui/svelte-editor': 2.7.0(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+      '@svar-ui/svelte-editor': 2.7.0(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
       '@svar-ui/svelte-menu': 2.6.1
       '@svar-ui/svelte-toolbar': 2.6.1
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
-      svelte-check: 4.7.8(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      svelte-check: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
     transitivePeerDependencies:
       - picomatch
       - typescript
@@ -2185,14 +2189,14 @@ snapshots:
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/lib-svelte': 0.5.2
 
-  '@svar-ui/svelte-core@2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-core@2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@svar-ui/core-locales': 2.6.2
+      '@svar-ui/core-locales': 2.6.3
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-svelte': 0.5.3
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@svar-ui/svelte-editor@2.7.0(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
+  '@svar-ui/svelte-editor@2.7.0(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
     dependencies:
       '@svar-ui/core-locales': 2.6.1
       '@svar-ui/editor-locales': 2.7.0
@@ -2200,21 +2204,21 @@ snapshots:
       '@svar-ui/lib-state': 1.9.7
       '@svar-ui/svelte-core': 2.6.1
       '@svar-ui/svelte-toolbar': 2.6.1
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
-      svelte-check: 4.7.8(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      svelte-check: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
     transitivePeerDependencies:
       - picomatch
       - typescript
 
-  '@svar-ui/svelte-editor@2.7.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-editor@2.7.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@svar-ui/core-locales': 2.6.2
-      '@svar-ui/editor-locales': 2.7.1
+      '@svar-ui/core-locales': 2.6.3
+      '@svar-ui/editor-locales': 2.7.2
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-toolbar': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-toolbar': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@svar-ui/svelte-filemanager@2.6.0':
     dependencies:
@@ -2229,33 +2233,33 @@ snapshots:
       '@svar-ui/svelte-menu': 2.6.0
       '@svar-ui/svelte-uploader': 2.6.0
 
-  '@svar-ui/svelte-filter@2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-filter@2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@svar-ui/filter-locales': 2.6.2
-      '@svar-ui/filter-store': 2.6.2
+      '@svar-ui/filter-locales': 2.6.3
+      '@svar-ui/filter-store': 2.6.3
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
       '@svar-ui/lib-svelte': 0.5.3
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-menu': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-menu': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@svar-ui/svelte-gantt@2.8.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-gantt@2.8.4(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@svar-ui/core-locales': 2.6.2
-      '@svar-ui/gantt-data-provider': 2.8.3
-      '@svar-ui/gantt-locales': 2.8.3
-      '@svar-ui/gantt-store': 2.8.3
-      '@svar-ui/grid-store': 2.7.6
+      '@svar-ui/core-locales': 2.6.3
+      '@svar-ui/gantt-data-provider': 2.8.4
+      '@svar-ui/gantt-locales': 2.8.4
+      '@svar-ui/gantt-store': 2.8.4
+      '@svar-ui/grid-store': 2.7.7
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
       '@svar-ui/lib-svelte': 0.5.3
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-editor': 2.7.1(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-grid': 2.7.6(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-menu': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-toolbar': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-editor': 2.7.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-grid': 2.7.7(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-menu': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-toolbar': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@svar-ui/svelte-grid@2.7.0':
     dependencies:
@@ -2269,20 +2273,20 @@ snapshots:
       '@svar-ui/svelte-menu': 2.6.0
       '@svar-ui/svelte-toolbar': 2.6.0
 
-  '@svar-ui/svelte-grid@2.7.6(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-grid@2.7.7(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@svar-ui/grid-data-provider': 2.7.6
-      '@svar-ui/grid-locales': 2.7.6
-      '@svar-ui/grid-store': 2.7.6
+      '@svar-ui/grid-data-provider': 2.7.7
+      '@svar-ui/grid-locales': 2.7.7
+      '@svar-ui/grid-store': 2.7.7
       '@svar-ui/lib-dom': 0.14.2
       '@svar-ui/lib-state': 1.10.1
       '@svar-ui/lib-svelte': 0.5.3
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-menu': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      '@svar-ui/svelte-toolbar': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-menu': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-toolbar': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@svar-ui/svelte-kanban@2.7.0(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
+  '@svar-ui/svelte-kanban@2.7.0(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)':
     dependencies:
       '@svar-ui/core-locales': 2.6.1
       '@svar-ui/kanban-locales': 2.7.0
@@ -2291,11 +2295,11 @@ snapshots:
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/lib-state': 1.9.7
       '@svar-ui/svelte-core': 2.6.1
-      '@svar-ui/svelte-editor': 2.7.0(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+      '@svar-ui/svelte-editor': 2.7.0(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
       '@svar-ui/svelte-menu': 2.6.1
       '@svar-ui/svelte-toolbar': 2.6.1
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
-      svelte-check: 4.7.8(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      svelte-check: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
     transitivePeerDependencies:
       - picomatch
       - typescript
@@ -2310,11 +2314,11 @@ snapshots:
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/svelte-core': 2.6.1
 
-  '@svar-ui/svelte-menu@2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-menu@2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
       '@svar-ui/lib-dom': 0.14.2
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@svar-ui/svelte-toolbar@2.6.0':
     dependencies:
@@ -2326,11 +2330,11 @@ snapshots:
       '@svar-ui/lib-dom': 0.14.0
       '@svar-ui/svelte-core': 2.6.1
 
-  '@svar-ui/svelte-toolbar@2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@svar-ui/svelte-toolbar@2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
       '@svar-ui/lib-dom': 0.14.2
-      '@svar-ui/svelte-core': 2.6.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@svar-ui/svelte-uploader@2.6.0':
     dependencies:
@@ -2344,36 +2348,35 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@sveltejs/adapter-auto@9.0.0(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.11)))':
+  '@sveltejs/adapter-auto@9.0.0(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)))':
     dependencies:
-      '@sveltejs/kit': 3.4.1(@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.11))
+      '@sveltejs/kit': 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11))
 
-  '@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.11))':
+  '@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11)))(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@rolldown/pluginutils': 1.1.1
       '@standard-schema/spec': 1.1.0
-      '@sveltejs/vite-plugin-svelte': 7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11))
+      '@sveltejs/vite-plugin-svelte': 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
       cookie: 2.0.2
       devalue: 5.9.4
       esm-env: 1.2.2
       magic-string: 1.4.5
       mrmime: 2.0.1
       sirv: 3.0.2
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
-      vite: 8.4.0(@types/node@26.6.11)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      vite: 8.4.1(@types/node@26.6.11)
     optionalDependencies:
       typescript: 6.0.3
 
   '@sveltejs/load-config@0.2.3': {}
 
-  '@sveltejs/vite-plugin-svelte@7.3.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11))':
+  '@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))':
     dependencies:
-      deepmerge: 4.3.1
       obug: 3.0.0
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
-      vite: 8.4.0(@types/node@26.6.11)
-      vitefu: 1.1.3(vite@8.4.0(@types/node@26.6.11))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      vite: 8.4.1(@types/node@26.6.11)
+      vitefu: 1.1.3(vite@8.4.1(@types/node@26.6.11))
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -2386,7 +2389,7 @@ snapshots:
       picocolors: 1.1.1
       pretty-format: 27.5.1
 
-  '@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)))':
+  '@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)))':
     dependencies:
       '@adobe/css-tools': 4.5.0
       '@testing-library/dom': 10.4.2
@@ -2396,20 +2399,20 @@ snapshots:
       picocolors: 1.1.1
       redent: 3.0.0
     optionalDependencies:
-      vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11))
+      vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
-  '@testing-library/svelte-core@1.1.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@testing-library/svelte-core@1.1.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  '@testing-library/svelte@5.4.2(svelte@5.59.2(@typescript-eslint/types@8.74.0))(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)))':
+  '@testing-library/svelte@5.4.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)))':
     dependencies:
       '@testing-library/dom': 10.4.2
-      '@testing-library/svelte-core': 1.1.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      '@testing-library/svelte-core': 1.1.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
     optionalDependencies:
-      vite: 8.4.0(@types/node@26.6.11)
-      vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11))
+      vite: 8.4.1(@types/node@26.6.11)
+      vitest: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
   '@types/aria-query@5.0.4': {}
 
@@ -2430,15 +2433,15 @@ snapshots:
     dependencies:
       undici-types: 8.9.0
 
-  '@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
+  '@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
     dependencies:
       '@eslint-community/regexpp': 4.12.3
-      '@typescript-eslint/parser': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/parser': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       '@typescript-eslint/scope-manager': 8.74.0
-      '@typescript-eslint/type-utils': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/type-utils': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       '@typescript-eslint/visitor-keys': 8.74.0
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       ignore: 7.0.14
       natural-compare: 1.4.0
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -2447,14 +2450,14 @@ snapshots:
       - '@typescript/native'
       - supports-color
 
-  '@typescript-eslint/parser@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
+  '@typescript-eslint/parser@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
     dependencies:
       '@typescript-eslint/scope-manager': 8.74.0
       '@typescript-eslint/types': 8.74.0
       '@typescript-eslint/typescript-estree': 8.74.0(supports-color@10.2.2)(typescript@6.0.3)
       '@typescript-eslint/visitor-keys': 8.74.0
       debug: 4.4.3(supports-color@10.2.2)
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       typescript: 6.0.3
     transitivePeerDependencies:
       - '@typescript/native'
@@ -2478,13 +2481,13 @@ snapshots:
     dependencies:
       typescript: 6.0.3
 
-  '@typescript-eslint/type-utils@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
+  '@typescript-eslint/type-utils@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
     dependencies:
       '@typescript-eslint/types': 8.74.0
       '@typescript-eslint/typescript-estree': 8.74.0(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       debug: 4.4.3(supports-color@10.2.2)
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       ts-api-utils: 2.5.0(typescript@6.0.3)
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -2508,13 +2511,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/utils@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
+  '@typescript-eslint/utils@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)':
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.15.0(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@10.2.2))
       '@typescript-eslint/scope-manager': 8.74.0
       '@typescript-eslint/types': 8.74.0
       '@typescript-eslint/typescript-estree': 8.74.0(supports-color@10.2.2)(typescript@6.0.3)
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       typescript: 6.0.3
     transitivePeerDependencies:
       - '@typescript/native'
@@ -2525,14 +2528,14 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       eslint-visitor-keys: 5.0.1
 
-  '@vitest/mocker@5.1.2(vite@8.4.0(@types/node@26.6.11))':
+  '@vitest/mocker@5.1.2(vite@8.4.1(@types/node@26.6.11))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.0(@types/node@26.6.11)
+      vite: 8.4.1(@types/node@26.6.11)
 
   '@vitest/spy@5.1.2': {}
 
@@ -2642,8 +2645,6 @@ snapshots:
 
   deep-is@0.1.4: {}
 
-  deepmerge@4.3.1: {}
-
   dequal@2.0.3: {}
 
   detect-libc@2.1.2: {}
@@ -2662,11 +2663,11 @@ snapshots:
 
   escape-string-regexp@4.0.0: {}
 
-  eslint-plugin-svelte@3.24.1(eslint@10.15.0(supports-color@10.2.2))(svelte@5.59.2(@typescript-eslint/types@8.74.0)):
+  eslint-plugin-svelte@3.24.1(eslint@10.16.0(supports-color@10.2.2))(svelte@5.60.2(@typescript-eslint/types@8.74.0)):
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.15.0(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@10.2.2))
       '@jridgewell/sourcemap-codec': 1.6.0
-      eslint: 10.15.0(supports-color@10.2.2)
+      eslint: 10.16.0(supports-color@10.2.2)
       esutils: 2.0.3
       globals: 16.5.0
       known-css-properties: 0.37.0
@@ -2674,9 +2675,9 @@ snapshots:
       postcss-load-config: 3.1.4(postcss@8.5.33)
       postcss-safe-parser: 7.1.0(postcss@8.5.33)
       semver: 7.8.6
-      svelte-eslint-parser: 1.12.0(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      svelte-eslint-parser: 1.13.0(svelte@5.60.2(@typescript-eslint/types@8.74.0))
     optionalDependencies:
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
     transitivePeerDependencies:
       - ts-node
 
@@ -2698,11 +2699,11 @@ snapshots:
 
   eslint-visitor-keys@5.0.1: {}
 
-  eslint@10.15.0(supports-color@10.2.2):
+  eslint@10.16.0(supports-color@10.2.2):
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.15.0(supports-color@10.2.2))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@10.2.2))
       '@eslint-community/regexpp': 4.12.3
-      '@eslint/config-array': 0.23.6(supports-color@10.2.2)
+      '@eslint/config-array': 0.23.7(supports-color@10.2.2)
       '@eslint/config-helpers': 0.7.0
       '@eslint/core': 1.2.1
       '@eslint/plugin-kit': 0.7.3
@@ -2807,7 +2808,7 @@ snapshots:
 
   globals@16.5.0: {}
 
-  globals@17.14.0: {}
+  globals@17.15.0: {}
 
   hashery@1.5.1:
     dependencies:
@@ -3055,11 +3056,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.65.2: {}
 
-  playwright@1.65.1:
+  playwright@1.65.2:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.65.2
 
   pluralize@8.0.0: {}
 
@@ -3088,14 +3089,20 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
+  postcss@8.5.34:
+    dependencies:
+      nanoid: 3.3.20
+      picocolors: 1.1.1
+      source-map-js: 1.3.0
+
   prelude-ls@1.2.1: {}
 
-  prettier-plugin-svelte@4.2.0(prettier@3.10.1)(svelte@5.59.2(@typescript-eslint/types@8.74.0)):
+  prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.74.0)):
     dependencies:
-      prettier: 3.10.1
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      prettier: 3.10.2
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  prettier@3.10.1: {}
+  prettier@3.10.2: {}
 
   pretty-format@27.5.1:
     dependencies:
@@ -3166,6 +3173,8 @@ snapshots:
 
   source-map-js@1.2.2: {}
 
+  source-map-js@1.3.0: {}
+
   std-env@4.3.0: {}
 
   strip-indent@3.0.0:
@@ -3174,7 +3183,7 @@ snapshots:
 
   supports-color@10.2.2: {}
 
-  svelte-check@4.7.8(picomatch@4.0.7)(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3):
+  svelte-check@4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@sveltejs/load-config': 0.2.3
@@ -3182,12 +3191,12 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picocolors: 1.1.1
       sade: 1.8.1
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
       typescript: 6.0.3
     transitivePeerDependencies:
       - picomatch
 
-  svelte-eslint-parser@1.12.0(svelte@5.59.2(@typescript-eslint/types@8.74.0)):
+  svelte-eslint-parser@1.13.0(svelte@5.60.2(@typescript-eslint/types@8.74.0)):
     dependencies:
       eslint-scope: 8.4.0
       eslint-visitor-keys: 4.2.1
@@ -3197,9 +3206,9 @@ snapshots:
       postcss-selector-parser: 7.2.1
       semver: 7.8.6
     optionalDependencies:
-      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
-  svelte@5.59.2(@typescript-eslint/types@8.74.0):
+  svelte@5.60.2(@typescript-eslint/types@8.74.0):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -3254,13 +3263,13 @@ snapshots:
 
   type-fest@4.41.0: {}
 
-  typescript-eslint@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3):
+  typescript-eslint@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3):
     dependencies:
-      '@typescript-eslint/eslint-plugin': 8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/parser': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/eslint-plugin': 8.74.0(@typescript-eslint/parser@8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/parser': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       '@typescript-eslint/typescript-estree': 8.74.0(supports-color@10.2.2)(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.74.0(eslint@10.15.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
-      eslint: 10.15.0(supports-color@10.2.2)
+      '@typescript-eslint/utils': 8.74.0(eslint@10.16.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
+      eslint: 10.16.0(supports-color@10.2.2)
       typescript: 6.0.3
     transitivePeerDependencies:
       - '@typescript/native'
@@ -3280,11 +3289,11 @@ snapshots:
 
   util-deprecate@1.0.2: {}
 
-  vite@8.4.0(@types/node@26.6.11):
+  vite@8.4.1(@types/node@26.6.11):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
-      postcss: 8.5.33
+      postcss: 8.5.34
       rolldown: 1.3.4
       tinyglobby: 0.2.17
     optionalDependencies:
@@ -3292,14 +3301,14 @@ snapshots:
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  vitefu@1.1.3(vite@8.4.0(@types/node@26.6.11)):
+  vitefu@1.1.3(vite@8.4.1(@types/node@26.6.11)):
     optionalDependencies:
-      vite: 8.4.0(@types/node@26.6.11)
+      vite: 8.4.1(@types/node@26.6.11)
 
-  vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)):
+  vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.0(@types/node@26.6.11))
+      '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@26.6.11))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -3310,7 +3319,7 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.0(@types/node@26.6.11)
+      vite: 8.4.1(@types/node@26.6.11)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.11
