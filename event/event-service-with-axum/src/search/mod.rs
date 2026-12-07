@@ -81,6 +81,8 @@ impl SearchEngine {
     /// Returns an error if the index directory cannot be created or the
     /// index cannot be opened.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
+        std::fs::create_dir_all(index_path.as_ref())
+            .map_err(|e| crate::Error::Search(format!("ensure index dir: {e}")))?;
         let index = EventIndex::create_or_open(index_path.as_ref())?;
         let write_lock = WriteLock::for_directory(index_path.as_ref());
         Ok(Self { write_lock, index })
@@ -957,5 +959,21 @@ mod tests {
             engine.search_by_date_range(Some("[[["), None, 10).is_err(),
             "a malformed bound is an error"
         );
+    }
+}
+
+#[cfg(test)]
+mod index_directory_tests {
+    use super::SearchEngine;
+
+    /// A new install, or a fresh checkout, has no index directory yet.
+    #[test]
+    fn a_missing_index_directory_is_created() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let path = base.path().join("data").join("search_index");
+
+        SearchEngine::new(&path).expect("the engine opens");
+
+        assert!(path.join("meta.json").exists());
     }
 }

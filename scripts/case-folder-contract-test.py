@@ -50,6 +50,8 @@ def main() -> int:
                     {
                         "DB_URL": smoke.postgres_url(database),
                         f"{name.upper()}_SEARCH_INDEX_PATH": str(index),
+                        # event reads the unprefixed name.
+                        "SEARCH_INDEX_PATH": str(index),
                     },
                 )
                 service.migrate()

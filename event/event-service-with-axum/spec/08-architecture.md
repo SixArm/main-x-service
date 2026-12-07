@@ -76,3 +76,5 @@ discarded, and ids carried over by a logical restore are re-stamped. A
 replica with no cursor reads every event. `GET /metrics.prom` reports
 `event_search_index_lag_seconds`, `event_search_index_pending_records`,
 `event_search_index_failures_total` and `event_search_sync_batches_total`.
+
+The service creates the index directory at boot when it is missing.

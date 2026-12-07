@@ -8,6 +8,11 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — a missing search index directory
+
+- The service creates `SEARCH_INDEX_PATH` at boot. It failed to start when the
+  directory did not exist, as on a fresh checkout.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

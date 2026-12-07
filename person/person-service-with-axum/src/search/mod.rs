@@ -90,6 +90,8 @@ impl SearchEngine {
     ///
     /// Returns [`crate::Error::Search`] if the index cannot be opened or created at `index_path`.
     pub fn new<P: AsRef<Path>>(index_path: P) -> Result<Self> {
+        std::fs::create_dir_all(index_path.as_ref())
+            .map_err(|e| crate::Error::Search(format!("ensure index dir: {e}")))?;
         let index = PersonIndex::create_or_open(index_path.as_ref())?;
         let write_lock = WriteLock::for_directory(index_path.as_ref());
         Ok(Self { index, write_lock })
@@ -847,5 +849,21 @@ mod tests {
         assert_eq!(engine.search("Gamma", 10).unwrap(), vec![p1.id.to_string()]);
         assert_eq!(engine.search("Delta", 10).unwrap(), vec![p3.id.to_string()]);
         assert_eq!(engine.stats().unwrap().num_docs, 2);
+    }
+}
+
+#[cfg(test)]
+mod index_directory_tests {
+    use super::SearchEngine;
+
+    /// A new install, or a fresh checkout, has no index directory yet.
+    #[test]
+    fn a_missing_index_directory_is_created() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let path = base.path().join("data").join("search_index");
+
+        SearchEngine::new(&path).expect("the engine opens");
+
+        assert!(path.join("meta.json").exists());
     }
 }

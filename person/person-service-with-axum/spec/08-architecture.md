@@ -113,6 +113,8 @@ persisted per-replica cursor (`.search_sync_watermark.json` inside
 `person_search_index_pending_records`, `person_search_index_failures_total`,
 and `person_search_sync_batches_total` on `GET /metrics.prom`.
 
+The service creates the index directory at boot when it is missing.
+
 The index write runs on a blocking thread (`spawn_blocking`), never on the
 async runtime, so a slow write cannot hold up a request waiting for a
 database connection. Every engine a process opens

@@ -76,6 +76,8 @@ replica with no cursor reads every worker. `GET /metrics.prom` reports
 `worker_search_index_failures_total` and
 `worker_search_sync_batches_total`.
 
+The service creates the index directory at boot when it is missing.
+
 ### 8.6 Cross-service link events
 
 Worker originates cross-service edges (§5.4) and publishes them on the
