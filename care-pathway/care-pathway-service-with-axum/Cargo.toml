@@ -176,7 +176,7 @@ axa = { version = "0.25", features = ["postgres-sqlx", "queue", "openapi", "open
 # the same type for a helper to accept either interchangeably.
 axum-test = "21"
 serial_test = { version = "4.0.1" }
-rstest = { version = "0.28" }
+rstest = { version = "0.29" }
 insta = { version = "1.49", features = ["redactions", "yaml", "filters"] }
 # Mint PASETO v4.public tokens + a matching Ed25519 key set in-process so the extractor.s
 # happy path is verified un-gated (no auth-service / network dependency).
