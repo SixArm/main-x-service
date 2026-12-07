@@ -82,7 +82,7 @@ prometheus = "0.14"
 place-matcher = { path = "../place-matcher-rust-crate" }
 
 # Geo
-geo = "0.33"
+geo = "0.34"
 haversine = "0.2"
 
 # Security
