@@ -10,6 +10,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
 ### Added — the key-set fetch's key exchange is measured (PQC-3)
 
 - `tests/post_quantum_handshake.rs` records, at a local TLS server, that
