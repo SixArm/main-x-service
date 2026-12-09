@@ -119,7 +119,7 @@ serial_test = { version = "4.0.1" }
 # Per-test throwaway index directories, so search unit tests never touch
 # the process-wide index.
 tempfile = { version = "3.27" }
-rstest = { version = "0.28" }
+rstest = { version = "0.29" }
 insta = { version = "1.49", features = ["redactions", "yaml", "filters"] }
 # Mint PASETO v4.public tokens + a matching Ed25519 key set in-process so
 # the extractor's happy path is verified un-gated (no auth-service /
