@@ -11,7 +11,7 @@ description = "Case folder service — NHS paper case-note folder location track
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-NC-SA-4.0"
 
 [dependencies]
-axa = { version = "0.25", features = ["ratelimit"] }
+axa = { version = "0.27", features = ["ratelimit"] }
 
 tokio = { version = "1.54", default-features = false, features = [
     "macros",
@@ -43,7 +43,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 # so `src/auth/crypto.rs` installs a minimal custom `CryptoProvider`
 # (the documented extension point) built on the `hmac`/`sha2` below —
 # see that module's docs for the full reasoning.
-jsonwebtoken = { version = "11", default-features = false }
+jsonwebtoken = { version = "12", default-features = false }
 hmac = "0.13"
 sha2 = "0.11"
 
@@ -56,7 +56,7 @@ required-features = []
 # A throwaway certificate for the local TLS server that records which key
 # exchange group a client negotiates.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
-axa-test = "0.16"
+axa-test = "0.18"
 serial_test = "4.0.1"
 
 # Faster dev builds: line tables are enough for backtraces and panics, and

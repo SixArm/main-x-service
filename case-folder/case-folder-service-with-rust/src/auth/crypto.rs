@@ -159,8 +159,8 @@ mod tests {
     #[test]
     fn hs256_signs_and_verifies_round_trip() {
         install();
-        let encoding = EncodingKey::from_secret(b"a-test-secret");
-        let decoding = DecodingKey::from_secret(b"a-test-secret");
+        let encoding = EncodingKey::from_secret(b"a-test-secret").expect("a non-empty secret");
+        let decoding = DecodingKey::from_secret(b"a-test-secret").expect("a non-empty secret");
         let header = jsonwebtoken::Header::new(Algorithm::HS256);
         let claims = Claims {
             sub: "alice@example.com".to_string(),
@@ -177,8 +177,8 @@ mod tests {
     #[test]
     fn hs256_rejects_a_wrong_secret() {
         install();
-        let encoding = EncodingKey::from_secret(b"right-secret");
-        let wrong_decoding = DecodingKey::from_secret(b"wrong-secret");
+        let encoding = EncodingKey::from_secret(b"right-secret").expect("a non-empty secret");
+        let wrong_decoding = DecodingKey::from_secret(b"wrong-secret").expect("a non-empty secret");
         let header = jsonwebtoken::Header::new(Algorithm::HS256);
         let claims = Claims {
             sub: "alice@example.com".to_string(),

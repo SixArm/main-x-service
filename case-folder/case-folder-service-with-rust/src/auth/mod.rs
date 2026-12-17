@@ -256,14 +256,21 @@ impl AuthState {
     /// # Parameters
     /// - `config`: the authentication settings.
     /// - `mailer`: magic-link delivery backend.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `config.secret` is empty, which jsonwebtoken refuses
+    /// as an HMAC key. [`AuthConfig::from_env`] never returns one.
     #[must_use]
     pub fn new(config: AuthConfig, mailer: Box<dyn Mailer>) -> Self {
         // Idempotent (see `crypto::install`'s docs): required before
         // any `encode`/`decode` call, since `jsonwebtoken` installs a
         // panicking stub by default.
         crypto::install();
-        let encoding = EncodingKey::from_secret(config.secret.as_bytes());
-        let decoding = DecodingKey::from_secret(config.secret.as_bytes());
+        let encoding =
+            EncodingKey::from_secret(config.secret.as_bytes()).expect("AUTH_SECRET is not empty");
+        let decoding =
+            DecodingKey::from_secret(config.secret.as_bytes()).expect("AUTH_SECRET is not empty");
         let allowlist = config
             .allowlist
             .iter()
@@ -511,6 +518,7 @@ mod tests {
     /// TTL yields sessions that are already expired at creation.
     fn state(session_ttl: i64) -> AuthState {
         let config = AuthConfig {
+            secret: "test-secret".to_string(),
             session_ttl_seconds: session_ttl,
             ..AuthConfig::default()
         };

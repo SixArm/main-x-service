@@ -4,10 +4,7 @@
 //! keep work constant across code paths (SEC-A5). Hashes are Argon2id with
 //! the library's default parameters.
 
-use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::{Error, SaltString},
-};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::Error};
 use rand::{Rng, RngExt, distr::Alphanumeric};
 
 /// Hash `password` with a fresh random salt.
@@ -18,9 +15,8 @@ use rand::{Rng, RngExt, distr::Alphanumeric};
 pub fn hash_password(password: &str) -> Result<String, Error> {
     let mut salt = [0_u8; 16];
     rand::rng().fill_bytes(&mut salt);
-    let salt = SaltString::encode_b64(&salt)?;
     Ok(Argon2::default()
-        .hash_password(password.as_bytes(), &salt)?
+        .hash_password_with_salt(password.as_bytes(), &salt)?
         .to_string())
 }
 

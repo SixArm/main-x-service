@@ -52,7 +52,9 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 axum-keycloak-auth = { version = "0.8.4", default-features = false, optional = true }
 keycloak-reqwest = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"], optional = true }
 
-jsonwebtoken = { version = "9.3", optional = true }
+# Signs the `test-idp` tokens. jsonwebtoken 10+ bundles no crypto backend;
+# `aws_lc_rs` is the family's (`rust_crypto` would bring in `rsa`).
+jsonwebtoken = { version = "12.0", features = ["aws_lc_rs"], optional = true }
 tokio = { version = "1", features = ["net", "io-util", "rt"], optional = true }
 
 [dev-dependencies]
