@@ -178,13 +178,24 @@ p {
     margin-bottom: var(--nhs-space-3);
 }
 
+/* Link colours from the active Lily theme (--lily-link and its states,
+   checked at 4.5:1 against the page in every theme), with the NHS
+   palette as the fallback before a theme loads. */
 a {
-    color: var(--nhs-blue);
+    color: var(--lily-link, var(--nhs-blue));
     text-decoration: underline;
 }
 
+a:visited {
+    color: var(--lily-link-visited, var(--lily-link, var(--nhs-blue)));
+}
+
 a:hover {
-    color: var(--nhs-dark-blue);
+    color: var(--lily-link-hover, var(--nhs-dark-blue));
+}
+
+a:active {
+    color: var(--lily-link-active, var(--lily-link, var(--nhs-dark-blue)));
 }
 
 a:focus {
@@ -909,8 +920,28 @@ article[class*='card'] {
     margin-bottom: var(--nhs-space-2);
 }
 
-.field[data-required] > label::after {
+/* Lily Field (0.19): the required words, the error and its visually
+   hidden prefix ("Error:", read with the message). */
+.field-required {
+    font-weight: 400;
+    color: var(--nhs-dark-grey);
+}
+
+.field > .field-error {
     color: var(--nhs-red);
+    font-weight: 700;
+}
+
+.field-error-prefix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
 }
 
 /* fieldset */

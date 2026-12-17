@@ -28,7 +28,7 @@
     import Alert from '#lib/components/Alert/Alert.svelte';
     import Badge from '#lib/components/Badge/Badge.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import UnitedKingdomNationalHealthServiceNumberInput from '#lib/components/UnitedKingdomNationalHealthServiceNumberInput/UnitedKingdomNationalHealthServiceNumberInput.svelte';
     import { t, tf, statusLabel } from '#lib/i18n.svelte.js';
@@ -171,13 +171,24 @@
 
 <div class="split">
     <Form label={t('move.formLabel')} onsubmit={handleSubmit}>
-        <Field label={t('move.patientNhs')} required error={nhsError}>
-            <UnitedKingdomNationalHealthServiceNumberInput
-                label={t('common.nhsNumber')}
-                bind:value={nhsNumber}
-                oninput={onNhsInput}
-                required
-            />
+        <Field
+            label={t('move.patientNhs')}
+            required
+            error={nhsError}
+            requiredText={t('common.required')}
+            errorPrefix={t('common.errorPrefix')}
+        >
+            {#snippet children({ id, describedBy, invalid })}
+                <UnitedKingdomNationalHealthServiceNumberInput
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    label={t('common.nhsNumber')}
+                    bind:value={nhsNumber}
+                    oninput={onNhsInput}
+                    required
+                />
+            {/snippet}
         </Field>
 
         <Field
@@ -187,69 +198,111 @@
             description={patientFolders.length
                 ? t('move.pickFolderDescription')
                 : t('move.enterNhsDescription')}
+            requiredText={t('common.required')}
+            errorPrefix={t('common.errorPrefix')}
         >
-            <select
-                bind:value={folderId}
-                required
-                disabled={patientFolders.length === 0}
-            >
-                <option value="">{t('move.selectFolderOption')}</option>
-                {#each patientFolders as f (f.id)}
-                    <option value={f.id}
-                        >{f.title} — {f.cabinetLabel} · {statusLabel(
-                            f.status,
-                        )}</option
-                    >
-                {/each}
-            </select>
+            {#snippet children({ id, describedBy, invalid })}
+                <select
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    bind:value={folderId}
+                    required
+                    disabled={patientFolders.length === 0}
+                >
+                    <option value="">{t('move.selectFolderOption')}</option>
+                    {#each patientFolders as f (f.id)}
+                        <option value={f.id}>
+                            {f.title} — {f.cabinetLabel} · {statusLabel(
+                                f.status,
+                            )}
+                        </option>
+                    {/each}
+                </select>
+            {/snippet}
         </Field>
 
-        <Field label={t('move.destination')} required error={cabinetError}>
-            <select bind:value={toCabinetId} required>
-                <option value="">{t('common.selectCabinetOption')}</option>
-                <option value="__transit">{t('common.inTransitPorter')}</option>
-                {#each cache.cabinets as c (c.id)}
-                    <option value={c.id}>{c.label} ({c.containerPath})</option>
-                {/each}
-            </select>
+        <Field
+            label={t('move.destination')}
+            required
+            error={cabinetError}
+            requiredText={t('common.required')}
+            errorPrefix={t('common.errorPrefix')}
+        >
+            {#snippet children({ id, describedBy, invalid })}
+                <select
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    bind:value={toCabinetId}
+                    required
+                >
+                    <option value="">{t('common.selectCabinetOption')}</option>
+                    <option value="__transit">
+                        {t('common.inTransitPorter')}
+                    </option>
+                    {#each cache.cabinets as c (c.id)}
+                        <option value={c.id}>
+                            {c.label} ({c.containerPath})
+                        </option>
+                    {/each}
+                </select>
+            {/snippet}
         </Field>
 
         <Field
             label={t('move.workerLabel')}
             description={t('move.workerDescription')}
         >
-            <select bind:value={workerId}>
-                <option value="">{t('move.freeTextOnly')}</option>
-                {#each cache.workers as w (w.id)}
-                    <option value={w.id}
-                        >{w.name}{w.role ? ` — ${w.role}` : ''}</option
-                    >
-                {/each}
-            </select>
+            {#snippet children({ id, describedBy, invalid })}
+                <select
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    bind:value={workerId}
+                >
+                    <option value="">{t('move.freeTextOnly')}</option>
+                    {#each cache.workers as w (w.id)}
+                        <option value={w.id}>
+                            {w.name}{w.role ? ` — ${w.role}` : ''}
+                        </option>
+                    {/each}
+                </select>
+            {/snippet}
         </Field>
 
         <Field
             label={t('move.movedByLabel')}
             description={t('move.movedByDescription')}
         >
-            <input
-                bind:value={movedBy}
-                placeholder={t('move.movedByPlaceholder')}
-            />
+            {#snippet children({ id, describedBy, invalid })}
+                <input
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    bind:value={movedBy}
+                    placeholder={t('move.movedByPlaceholder')}
+                />
+            {/snippet}
         </Field>
 
         <Field label={t('common.reason')}>
-            <input
-                bind:value={reason}
-                placeholder={t('move.reasonPlaceholder')}
-            />
+            {#snippet children({ id, describedBy, invalid })}
+                <input
+                    {id}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    bind:value={reason}
+                    placeholder={t('move.reasonPlaceholder')}
+                />
+            {/snippet}
         </Field>
 
         <div class="actions">
             <a href="/" class="button secondary">{t('common.cancel')}</a>
-            <Button type="submit" disabled={!folderId}
-                >{t('move.recordMove')}</Button
-            >
+            <Button type="submit" disabled={!folderId}>
+                {t('move.recordMove')}
+            </Button>
         </div>
     </Form>
 
@@ -262,9 +315,9 @@
                         style="padding: var(--nhs-space-1) 0; border-bottom: 1px solid var(--nhs-pale-grey);"
                     >
                         <strong>{f.title}</strong>
-                        <Badge type={badgeType(f.status)}
-                            >{statusLabel(f.status)}</Badge
-                        ><br />
+                        <Badge type={badgeType(f.status)}>
+                            {statusLabel(f.status)}
+                        </Badge><br />
                         <small>{f.cabinetLabel}</small>
                     </li>
                 {/each}

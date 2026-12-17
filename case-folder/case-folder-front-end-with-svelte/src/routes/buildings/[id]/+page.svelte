@@ -16,7 +16,7 @@
     import Badge from '#lib/components/Badge/Badge.svelte';
     import Separator from '#lib/components/Separator/Separator.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import DataTable from '#lib/components/DataTable/DataTable.svelte';
     import DataTableHead from '#lib/components/DataTableHead/DataTableHead.svelte';
@@ -82,15 +82,14 @@
                 <DataTableBody>
                     {#each data.rooms as room (room.id)}
                         <DataTableRow>
-                            <DataTableTD
-                                ><a href="/rooms/{room.id}">{room.name}</a
-                                ></DataTableTD
-                            >
-                            <DataTableTD
-                                >{cache.cabinets.filter(
+                            <DataTableTD>
+                                <a href="/rooms/{room.id}">{room.name}</a>
+                            </DataTableTD>
+                            <DataTableTD>
+                                {cache.cabinets.filter(
                                     (c) => c.roomId === room.id,
-                                ).length}</DataTableTD
-                            >
+                                ).length}
+                            </DataTableTD>
                             <DataTableTD>{room.description ?? ''}</DataTableTD>
                         </DataTableRow>
                     {/each}
@@ -108,11 +107,28 @@
                 label={t('buildingDetail.roomName')}
                 required
                 error={roomError}
+                requiredText={t('common.required')}
+                errorPrefix={t('common.errorPrefix')}
             >
-                <input bind:value={newRoomName} required />
+                {#snippet children({ id, describedBy, invalid })}
+                    <input
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={newRoomName}
+                        required
+                    />
+                {/snippet}
             </Field>
             <Field label={t('common.description')}>
-                <textarea bind:value={newRoomDescription} rows="2"></textarea>
+                {#snippet children({ id, describedBy, invalid })}
+                    <textarea
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={newRoomDescription}
+                        rows="2"></textarea>
+                {/snippet}
             </Field>
             <div class="actions">
                 <Button type="submit">{t('buildingDetail.saveRoom')}</Button>
@@ -142,36 +158,34 @@
         <DataTableBody>
             {#each data.presences as p (p.cabinetId + p.folderId + p.enteredAt)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/folders/{p.folderId}">{p.folderTitle}</a
-                        ></DataTableTD
-                    >
                     <DataTableTD>
-                        <a href="/patients/{p.nhsNumber.replaceAll(' ', '')}"
-                            >{p.patientName}</a
-                        >
+                        <a href="/folders/{p.folderId}">{p.folderTitle}</a>
+                    </DataTableTD>
+                    <DataTableTD>
+                        <a href="/patients/{p.nhsNumber.replaceAll(' ', '')}">
+                            {p.patientName}
+                        </a>
                     </DataTableTD>
                     <DataTableTD>{p.cabinetLabel}</DataTableTD>
-                    <DataTableTD
-                        >{new Date(p.enteredAt).toLocaleString(
-                            'en-GB',
-                        )}</DataTableTD
-                    >
+                    <DataTableTD>
+                        {new Date(p.enteredAt).toLocaleString('en-GB')}
+                    </DataTableTD>
                     <DataTableTD>
                         {#if p.leftAt}
                             {new Date(p.leftAt).toLocaleString('en-GB')}
                         {:else}
-                            <Badge type="success">{t('common.stillHere')}</Badge
-                            >
+                            <Badge type="success">
+                                {t('common.stillHere')}
+                            </Badge>
                         {/if}
                     </DataTableTD>
                 </DataTableRow>
             {/each}
             {#if data.presences.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={5}
-                        >{t('buildingDetail.noPresence')}</DataTableTD
-                    >
+                    <DataTableTD colspan={5}>
+                        {t('buildingDetail.noPresence')}
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

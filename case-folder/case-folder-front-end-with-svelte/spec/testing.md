@@ -92,8 +92,10 @@ Helpers in `tests/e2e/helpers/`:
 - `nhs.ts` — Modulus-11-valid NHS Number generator + seed-data constants.
 - `seed.ts` — names of records the axa seed task creates.
 - `unique.ts` — unique-name generator so multiple runs don't collide.
-- `forms.ts` — `fieldControl(page, labelText)` because Lily's `Field`
-  component doesn't wire its `<label for>` to the child input.
+- `forms.ts` — `fieldControl(page, labelText)`, which finds a field's
+  control by its label text. It predates Lily's `Field` linking its
+  `<label for>` to the control (svelte-headless 0.18), so
+  `page.getByLabel(...)` also works now.
 
 ```bash
 npm run test:e2e                # headless

@@ -162,13 +162,14 @@ const STRINGS = {
         'common.inTransitPorter': 'قيد النقل (يحمله الحامل)',
         'common.selectCabinetOption': '— اختر خزانة —',
         'common.inTransitOption': '— قيد النقل —',
+        'common.required': '(مطلوب)',
+        'common.errorPrefix': 'خطأ:',
         'status.inCabinet': 'في-الخزانة',
         'status.inTransit': 'قيد-النقل',
         'badge.located': 'محدد الموقع',
         'badge.porterInMotion': 'الحامل في حركة',
         'dashboard.welcomePrefix': 'مرحباً.',
-        'dashboard.inTransit.one':
-            'لديك {n} مجلد قيد النقل حالياً. استخدم صفحة',
+        'dashboard.inTransit.one': 'لديك {n} مجلد قيد النقل حالياً. استخدم صفحة',
         'dashboard.inTransit.other':
             'لديك {n} مجلدات قيد النقل حالياً. استخدم صفحة',
         'dashboard.moveFolderPage': 'نقل مجلد',
@@ -345,8 +346,7 @@ const STRINGS = {
             'المجلدات التي كانت في أي خزانة في هذا المبنى، الأحدث أولاً.',
         'buildingDetail.presenceTable': 'سجل وجود مجلدات المبنى',
         'buildingDetail.presenceCaption': 'مجمّع عبر خزائن هذا المبنى',
-        'buildingDetail.noPresence':
-            'لم يُسجَّل وجود أي مجلد في هذا المبنى بعد.',
+        'buildingDetail.noPresence': 'لم يُسجَّل وجود أي مجلد في هذا المبنى بعد.',
         'cabinets.heading': 'خزائن الملفات',
         'cabinets.addCabinet': 'إضافة خزانة',
         'cabinets.tableLabel': 'الخزائن',
@@ -749,7 +749,7 @@ const STRINGS = {
         'common.role': 'Rôl',
         'common.reason': 'Rheswm',
         'common.historyTruncated':
-            'Nid yw rhai symudiadau hŷn yn cael eu dangos. Gall y cyfrifon, y llinellau amser a\'r rhybuddion ar y dudalen hon fod yn anghyflawn.',
+            "Nid yw rhai symudiadau hŷn yn cael eu dangos. Gall y cyfrifon, y llinellau amser a'r rhybuddion ar y dudalen hon fod yn anghyflawn.",
         'common.movedBy': 'Symudwyd gan',
         'common.lastMoved': 'Symudwyd ddiwethaf',
         'common.nhsNumber': 'Rhif GIG',
@@ -768,6 +768,8 @@ const STRINGS = {
         'common.inTransitPorter': 'Ar daith (porthor yn cario)',
         'common.selectCabinetOption': '— Dewis cabinet —',
         'common.inTransitOption': '— Ar daith —',
+        'common.required': '(gofynnol)',
+        'common.errorPrefix': 'Gwall:',
         'status.inCabinet': 'yn-y-cabinet',
         'status.inTransit': 'ar-daith',
         'badge.located': "Wedi'i leoli",
@@ -1401,6 +1403,8 @@ const STRINGS = {
         'common.inTransitPorter': 'Im Transit (vom Pförtner getragen)',
         'common.selectCabinetOption': '— Aktenschrank wählen —',
         'common.inTransitOption': '— Im Transit —',
+        'common.required': '(erforderlich)',
+        'common.errorPrefix': 'Fehler:',
         'status.inCabinet': 'im-schrank',
         'status.inTransit': 'im-transit',
         'badge.located': 'Lokalisiert',
@@ -2043,6 +2047,8 @@ const STRINGS = {
         'common.inTransitPorter': 'In transit (porter carrying)',
         'common.selectCabinetOption': '— Select cabinet —',
         'common.inTransitOption': '— In transit —',
+        'common.required': '(required)',
+        'common.errorPrefix': 'Error:',
         'status.inCabinet': 'in-cabinet',
         'status.inTransit': 'in-transit',
         // Folder status badges (display labels)
@@ -2699,6 +2705,8 @@ const STRINGS = {
         'common.inTransitPorter': 'En tránsito (transportado por celador)',
         'common.selectCabinetOption': '— Seleccionar archivador —',
         'common.inTransitOption': '— En tránsito —',
+        'common.required': '(obligatorio)',
+        'common.errorPrefix': 'Error:',
         'status.inCabinet': 'en-archivador',
         'status.inTransit': 'en-tránsito',
         'badge.located': 'Localizado',
@@ -3345,6 +3353,8 @@ const STRINGS = {
         'common.inTransitPorter': 'En transit (porté par un brancardier)',
         'common.selectCabinetOption': '— Sélectionner une armoire —',
         'common.inTransitOption': '— En transit —',
+        'common.required': '(obligatoire)',
+        'common.errorPrefix': 'Erreur :',
         'status.inCabinet': 'en-armoire',
         'status.inTransit': 'en-transit',
         'badge.located': 'Localisé',
@@ -3987,6 +3997,8 @@ const STRINGS = {
         'common.inTransitPorter': 'स्थानांतरण में (पोर्टर ले जा रहा है)',
         'common.selectCabinetOption': '— अलमारी चुनें —',
         'common.inTransitOption': '— स्थानांतरण में —',
+        'common.required': '(आवश्यक)',
+        'common.errorPrefix': 'त्रुटि:',
         'status.inCabinet': 'अलमारी-में',
         'status.inTransit': 'स्थानांतरण-में',
         'badge.located': 'स्थित',
@@ -4055,8 +4067,7 @@ const STRINGS = {
         'move.patientNhs': 'मरीज़ का NHS नंबर',
         'move.invalidNhs': 'एक मान्य 10-अंकीय NHS नंबर दर्ज करें।',
         'move.folder': 'फ़ोल्डर',
-        'move.selectFolderError':
-            'चुनें कि कौन-सा फ़ोल्डर स्थानांतरित करना है।',
+        'move.selectFolderError': 'चुनें कि कौन-सा फ़ोल्डर स्थानांतरित करना है।',
         'move.pickFolderDescription':
             'चुनें कि इस मरीज़ के किस फ़ोल्डर को स्थानांतरित करना है।',
         'move.enterNhsDescription': 'फ़ोल्डर देखने के लिए NHS नंबर दर्ज करें।',
@@ -4084,8 +4095,7 @@ const STRINGS = {
         'folders.searchLabel': 'फ़ोल्डर खोजें',
         'folders.addFolder': 'फ़ोल्डर जोड़ें',
         'folders.tableLabel': 'फ़ोल्डर',
-        'folders.tableCaption':
-            'सिस्टम द्वारा ट्रैक किए गए सभी कागज़ी केस-नोट फ़ोल्डर',
+        'folders.tableCaption': 'सिस्टम द्वारा ट्रैक किए गए सभी कागज़ी केस-नोट फ़ोल्डर',
         'folders.colNhsNumber': 'NHS नंबर',
         'folders.colPatient': 'मरीज़',
         'folders.colFolder': 'फ़ोल्डर',
@@ -4138,11 +4148,9 @@ const STRINGS = {
         'patientDetail.patientFoldersTable': 'मरीज़ के फ़ोल्डर',
         'patientDetail.colVolume': 'खंड',
         'patientDetail.noFoldersYet': 'अभी तक कोई फ़ोल्डर नहीं।',
-        'patientDetail.addFolderForPatient':
-            'इस मरीज़ के लिए एक फ़ोल्डर जोड़ें',
+        'patientDetail.addFolderForPatient': 'इस मरीज़ के लिए एक फ़ोल्डर जोड़ें',
         'patientDetail.moveHistoryForPatient': 'इस मरीज़ का स्थानांतरण इतिहास',
-        'patientDetail.demoUnavailable':
-            '“{action}” इस डेमो में उपलब्ध नहीं है।',
+        'patientDetail.demoUnavailable': '“{action}” इस डेमो में उपलब्ध नहीं है।',
         'buildings.heading': 'इमारतें',
         'buildings.addBuilding': 'इमारत जोड़ें',
         'buildings.tableLabel': 'इमारतें',
@@ -4238,10 +4246,8 @@ const STRINGS = {
         'volumes.noVolumes':
             'अभी तक कोई खंड नहीं। मरीज़ के फ़ोल्डर बंडल करने के लिए एक बनाएँ।',
         'volumes.noLabelsSelected': 'कोई लेबल चयनित नहीं।',
-        'volumes.queued.one':
-            'प्रिंट के लिए {n} लेबल × {copies} {copy} कतार में।',
-        'volumes.queued.other':
-            'प्रिंट के लिए {n} लेबल × {copies} {copy} कतार में।',
+        'volumes.queued.one': 'प्रिंट के लिए {n} लेबल × {copies} {copy} कतार में।',
+        'volumes.queued.other': 'प्रिंट के लिए {n} लेबल × {copies} {copy} कतार में।',
         'volumes.copy': 'प्रति',
         'volumes.copies': 'प्रतियाँ',
         'volumeNew.backToVolumes': 'खंडों पर वापस',
@@ -4273,8 +4279,7 @@ const STRINGS = {
         'volumeDetail.renameVolume': 'खंड का नाम बदलें',
         'volumeDetail.rename': 'नाम बदलें',
         'volumeDetail.moveVolume': 'इस खंड को स्थानांतरित करें',
-        'volumeDetail.moveIntro':
-            'खंड के सभी फ़ोल्डरों को एक साथ स्थानांतरित करता है।',
+        'volumeDetail.moveIntro': 'खंड के सभी फ़ोल्डरों को एक साथ स्थानांतरित करता है।',
         'volumeDetail.moveFormLabel': 'खंड स्थानांतरित करें',
         'volumeDetail.destinationCabinet': 'गंतव्य अलमारी',
         'volumeDetail.moveReasonPlaceholder': 'उदा. बाह्य रोगी क्लिनिक',
@@ -4287,17 +4292,14 @@ const STRINGS = {
         'workers.tableCaption': 'मुख्य कर्मचारी सेवा से कर्मचारी',
         'workers.noWorkers': 'कोई कर्मचारी नहीं मिला।',
         'workerDetail.backToWorkers': 'कर्मचारियों पर वापस',
-        'workerDetail.foldersMoved':
-            'इस कर्मचारी द्वारा स्थानांतरित फ़ोल्डर ({n})',
-        'workerDetail.foldersMovedTable':
-            'इस कर्मचारी द्वारा स्थानांतरित फ़ोल्डर',
+        'workerDetail.foldersMoved': 'इस कर्मचारी द्वारा स्थानांतरित फ़ोल्डर ({n})',
+        'workerDetail.foldersMovedTable': 'इस कर्मचारी द्वारा स्थानांतरित फ़ोल्डर',
         'workerDetail.noMovedFolders':
             'इस कर्मचारी ने अभी तक कोई फ़ोल्डर स्थानांतरित नहीं किया।',
         'workerDetail.patientsFolders': 'उनके मरीज़ों के सभी फ़ोल्डर ({n})',
         'workerDetail.patientsFoldersIntro':
             'इस कर्मचारी द्वारा संभाले गए किसी मरीज़ का प्रत्येक फ़ोल्डर।',
-        'workerDetail.patientsFoldersTable':
-            'इस कर्मचारी के मरीज़ों के फ़ोल्डर',
+        'workerDetail.patientsFoldersTable': 'इस कर्मचारी के मरीज़ों के फ़ोल्डर',
         'workerDetail.noPatientFolders':
             'दिखाने के लिए अभी तक कोई मरीज़ फ़ोल्डर नहीं।',
         'workerDetail.movesByWorker': 'इस कर्मचारी द्वारा स्थानांतरण',
@@ -4307,16 +4309,14 @@ const STRINGS = {
             'मरीज़, NHS नंबर, अलमारी, या पोर्टर से फ़िल्टर करें',
         'history.filterLabel': 'ऑडिट लॉग फ़िल्टर करें',
         'history.tableLabel': 'स्थानांतरण ऑडिट लॉग',
-        'history.tableCaption':
-            'कागज़ी फ़ोल्डर का प्रत्येक दर्ज स्थानांतरण, नवीनतम पहले',
+        'history.tableCaption': 'कागज़ी फ़ोल्डर का प्रत्येक दर्ज स्थानांतरण, नवीनतम पहले',
         'history.noMatch': 'कोई स्थानांतरण आपके फ़िल्टर से मेल नहीं खाता।',
         'historyDetail.backToHistory': 'स्थानांतरण इतिहास पर वापस',
         'historyDetail.heading': 'स्थानांतरण घटना',
         'historyDetail.folderInvolved': 'संबंधित फ़ोल्डर',
         'historyDetail.detailsLabel': 'स्थानांतरण घटना विवरण',
         'historyDetail.otherFolders': '{patient} के लिए अन्य फ़ोल्डर',
-        'historyDetail.noOtherFolders':
-            'इस मरीज़ के लिए कोई अन्य फ़ोल्डर नहीं।',
+        'historyDetail.noOtherFolders': 'इस मरीज़ के लिए कोई अन्य फ़ोल्डर नहीं।',
         'reports.backToDashboard': 'डैशबोर्ड पर वापस',
         'reports.heading': 'रिपोर्ट',
         'reports.atAGlance': 'एक नज़र में',
@@ -4438,8 +4438,7 @@ const STRINGS = {
         'splash.benefits.6.body':
             'देखें कि हर अलमारी कितनी भरी है और कितने फ़ोल्डर स्थानांतरण में हैं।',
         'splash.features.1.title': 'फ़ोल्डर रजिस्टर',
-        'splash.features.1.body':
-            'मरीज़, शीर्षक या NHS नंबर से हर फ़ोल्डर खोजें।',
+        'splash.features.1.body': 'मरीज़, शीर्षक या NHS नंबर से हर फ़ोल्डर खोजें।',
         'splash.features.2.title': 'स्थानांतरण और स्कैन',
         'splash.features.2.body':
             'NHS नंबर स्कैन करके या दर्ज करके कुछ ही सेकंड में स्थानांतरण दर्ज करें।',
@@ -4450,8 +4449,7 @@ const STRINGS = {
         'splash.features.4.body':
             'हर इमारत से लेकर उसकी अलमारियों तक भौतिक क्रम को दर्ज करें।',
         'splash.features.5.title': 'स्थानांतरण इतिहास',
-        'splash.features.5.body':
-            'हर फ़ोल्डर स्थानांतरण के पूरे ऑडिट लॉग में खोजें।',
+        'splash.features.5.body': 'हर फ़ोल्डर स्थानांतरण के पूरे ऑडिट लॉग में खोजें।',
         'splash.features.6.title': 'अलर्ट और रिपोर्ट',
         'splash.features.6.body':
             'इमारतों के बीच अलर्ट, अलमारियों का उपयोग और मुख्य आँकड़े देखें।',
@@ -4464,8 +4462,7 @@ const STRINGS = {
         'tour.start.title': 'शुरू करने से पहले',
         'tour.start.summary':
             'वास्तविक डेटा के साथ काम करने के लिए खाता चाहिए। साइन इन में एक मिनट से कम लगता है और पासवर्ड की ज़रूरत नहीं।',
-        'tour.start.step.1':
-            'ऊपर दाईं ओर साइन इन चुनें और अपना ईमेल पता दर्ज करें।',
+        'tour.start.step.1': 'ऊपर दाईं ओर साइन इन चुनें और अपना ईमेल पता दर्ज करें।',
         'tour.start.step.2':
             'हमारे भेजे मैजिक लिंक को खोलें। यह एक ही बार काम करता है और जल्दी समाप्त हो जाता है।',
         'tour.start.step.3':
@@ -4479,8 +4476,7 @@ const STRINGS = {
             'केस-नोट का हर काग़ज़ी फ़ोल्डर एक मरीज़ का होता है और जोड़े जाने के क्षण से ही उसे ट्रैक किया जाता है।',
         'tour.s1.step.1':
             'फ़ोल्डर खोलें और फ़ोल्डर जोड़ें चुनें, फिर मरीज़ का 10 अंकों का NHS नंबर डालें, जो मॉड्यूलस 11 जाँच में सफल होना चाहिए।',
-        'tour.s1.step.2':
-            'फ़ोल्डर शीर्षक लिखें, जैसे खंड 1 या कार्डियोलॉजी 2023।',
+        'tour.s1.step.2': 'फ़ोल्डर शीर्षक लिखें, जैसे खंड 1 या कार्डियोलॉजी 2023।',
         'tour.s1.step.3':
             'जो मरीज़ अभी पंजीकृत नहीं है, उसके लिए मरीज़ का नाम और जन्म तिथि भी भरें; मौजूदा मरीज़ के लिए इनकी ज़रूरत नहीं है।',
         'tour.s1.step.4':
@@ -4511,10 +4507,8 @@ const STRINGS = {
         'tour.s4.summary':
             'रिकॉर्ड डेस्क के लिए तेज़ रास्ता: हार्डवेयर स्कैनर ज़रूरी नहीं है, हालाँकि कीबोर्ड की तरह टाइप करने वाला स्कैनर भी चलता है।',
         'tour.s4.step.1': 'स्कैन खोलें और स्कैन या खोजें बॉक्स में क्लिक करें।',
-        'tour.s4.step.2':
-            'बारकोड स्कैन करें, या NHS नंबर या फ़ोल्डर आईडी लिखें।',
-        'tour.s4.step.3':
-            'मिलान सूची देखें और फ़ोल्डर खोलकर उसका ब्योरा देखें।',
+        'tour.s4.step.2': 'बारकोड स्कैन करें, या NHS नंबर या फ़ोल्डर आईडी लिखें।',
+        'tour.s4.step.3': 'मिलान सूची देखें और फ़ोल्डर खोलकर उसका ब्योरा देखें।',
         'tour.s4.step.4':
             'इस फ़ोल्डर को स्थानांतरित करें चुनें ताकि फ़ोल्डर पहले से चुने हुए के साथ स्थानांतरण दर्ज हो; कुछ न मिले तो पेज बताता है कि कोई फ़ोल्डर नहीं मिला।',
         'tour.s5.title': 'फ़ोल्डरों को खंडों में बाँधना',
@@ -4522,8 +4516,7 @@ const STRINGS = {
             'खंड एक मरीज़ के फ़ोल्डरों का ऐसा समूह है जिसे साथ ले जाया जा सकता है, इसलिए वे एक साथ चलते हैं।',
         'tour.s5.step.1':
             'खंड खोलें और नया खंड चुनें, फिर मरीज़ का NHS नंबर और खंड शीर्षक डालें; मरीज़ का पहले से कोई फ़ोल्डर होना चाहिए।',
-        'tour.s5.step.2':
-            'खंड खोलें और एक फ़ोल्डर जोड़ें से उस मरीज़ के फ़ोल्डर उसमें बाँधें।',
+        'tour.s5.step.2': 'खंड खोलें और एक फ़ोल्डर जोड़ें से उस मरीज़ के फ़ोल्डर उसमें बाँधें।',
         'tour.s5.step.3':
             'इस खंड को स्थानांतरित करें से उसके भीतर के सभी फ़ोल्डरों को एक ही चरण में एक गंतव्य अलमारी में भेजें।',
         'tour.s5.step.4':
@@ -4611,6 +4604,8 @@ const STRINGS = {
         'common.inTransitPorter': '运送中（搬运员携带）',
         'common.selectCabinetOption': '— 选择档案柜 —',
         'common.inTransitOption': '— 运送中 —',
+        'common.required': '（必填）',
+        'common.errorPrefix': '错误：',
         'status.inCabinet': '在柜中',
         'status.inTransit': '运送中',
         'badge.located': '已定位',

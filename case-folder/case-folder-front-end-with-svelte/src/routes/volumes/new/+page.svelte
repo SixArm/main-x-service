@@ -16,7 +16,7 @@
     import BackLink from '#lib/components/BackLink/BackLink.svelte';
     import Alert from '#lib/components/Alert/Alert.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import UnitedKingdomNationalHealthServiceNumberInput from '#lib/components/UnitedKingdomNationalHealthServiceNumberInput/UnitedKingdomNationalHealthServiceNumberInput.svelte';
     import { t } from '#lib/i18n.svelte.js';
@@ -73,9 +73,9 @@
 <p>{t('volumeNew.intro')}</p>
 
 {#if submitError}
-    <Alert type="error" heading={t('volumeNew.cannotCreate')}
-        >{submitError}</Alert
-    >
+    <Alert type="error" heading={t('volumeNew.cannotCreate')}>
+        {submitError}
+    </Alert>
 {/if}
 
 <Form label={t('volumeNew.formLabel')} onsubmit={handleSubmit}>
@@ -84,31 +84,55 @@
         required
         error={nhsError}
         description={t('volumeNew.nhsDescription')}
+        requiredText={t('common.required')}
+        errorPrefix={t('common.errorPrefix')}
     >
-        <UnitedKingdomNationalHealthServiceNumberInput
-            label={t('common.nhsNumber')}
-            bind:value={nhsNumber}
-            required
-        />
+        {#snippet children({ id, describedBy, invalid })}
+            <UnitedKingdomNationalHealthServiceNumberInput
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                label={t('common.nhsNumber')}
+                bind:value={nhsNumber}
+                required
+            />
+        {/snippet}
     </Field>
     <Field
         label={t('volumeNew.titleLabel')}
         required
         error={titleError}
         description={t('volumeNew.titleDescription')}
+        requiredText={t('common.required')}
+        errorPrefix={t('common.errorPrefix')}
     >
-        <input bind:value={title} required />
+        {#snippet children({ id, describedBy, invalid })}
+            <input
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={title}
+                required
+            />
+        {/snippet}
     </Field>
     <Field
         label={t('volumeNew.initialCabinet')}
         description={t('volumeNew.initialCabinetDescription')}
     >
-        <select bind:value={cabinetId}>
-            <option value="">{t('common.inTransitOption')}</option>
-            {#each cache.cabinets as c (c.id)}
-                <option value={c.id}>{c.label} ({c.containerPath})</option>
-            {/each}
-        </select>
+        {#snippet children({ id, describedBy, invalid })}
+            <select
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={cabinetId}
+            >
+                <option value="">{t('common.inTransitOption')}</option>
+                {#each cache.cabinets as c (c.id)}
+                    <option value={c.id}>{c.label} ({c.containerPath})</option>
+                {/each}
+            </select>
+        {/snippet}
     </Field>
     <div class="actions">
         <a href="/volumes" class="button secondary">{t('common.cancel')}</a>

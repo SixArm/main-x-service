@@ -19,7 +19,7 @@
 
     import Alert from '#lib/components/Alert/Alert.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import { t } from '#lib/i18n.svelte.js';
     import { magicLinkEnabled } from '#lib/magic-link.js';
@@ -84,21 +84,32 @@
              click it without an email server. Never shown in production. -->
         <p class="dev-magic-link">
             {t('login.devShortcut')}
-            <a href={magicLink} data-testid="magic-link"
-                >{t('login.openLink')}</a
-            >
+            <a href={magicLink} data-testid="magic-link">
+                {t('login.openLink')}
+            </a>
         </p>
     {/if}
 {:else}
     {#if emailEnabled}
         <Form label={t('login.formLabel')} onsubmit={handleSubmit}>
-            <Field label={t('login.emailLabel')} required error={emailError}>
-                <input
-                    type="email"
-                    bind:value={email}
-                    required
-                    autocomplete="email"
-                />
+            <Field
+                label={t('login.emailLabel')}
+                required
+                error={emailError}
+                requiredText={t('common.required')}
+                errorPrefix={t('common.errorPrefix')}
+            >
+                {#snippet children({ id, describedBy, invalid })}
+                    <input
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        type="email"
+                        bind:value={email}
+                        required
+                        autocomplete="email"
+                    />
+                {/snippet}
             </Field>
             <div class="actions">
                 <Button type="submit">{t('login.submit')}</Button>
@@ -107,9 +118,9 @@
     {/if}
     {#if ssoEnabled}
         <p>
-            <a class="sso-link" href="/login/sso" data-testid="sso-link"
-                >{t('signin.sso')}</a
-            >
+            <a class="sso-link" href="/login/sso" data-testid="sso-link">
+                {t('signin.sso')}
+            </a>
         </p>
     {/if}
 {/if}

@@ -9,6 +9,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — links use the Lily theme's link colours
+
+Links take `--lily-link` and its `-hover`, `-active` and `-visited` states
+from `@lilydesignsystem/themes` (0.13), which every theme checks at 4.5:1
+against the page, in place of the primary fill colour, which in some themes
+fell below that. The old colour stays as the fallback before a theme loads.
+The two NHS Wales DHCW themes (light and dark) that came with
+`@lilydesignsystem/svelte-picker-bar` 0.12 are now in the theme picker.
+
+The commented Lily `Button` example in the root layout imports from the
+package's own path (`@lilydesignsystem/svelte-headless/Button`), the form
+svelte-headless 0.19 publishes; the old `src/lib/...` path no longer exists.
+
 ### Changed — the list loads further pages (CUR-1)
 
 - `/courses` follows the service's `Link: rel="next"` with a "Load more"

@@ -60,12 +60,21 @@ body {
   min-height: 100vh;
 }
 
+/* Link colours from the active Lily theme (--lily-link and its states,
+   checked at 4.5:1 against the page in every theme). */
 a {
-  color: var(--mxi-color-primary);
+  color: var(--lily-link, var(--mxi-color-primary));
   text-decoration: none;
 }
+a:visited {
+  color: var(--lily-link-visited, var(--lily-link, var(--mxi-color-primary)));
+}
 a:hover {
+  color: var(--lily-link-hover, var(--lily-link, var(--mxi-color-primary)));
   text-decoration: underline;
+}
+a:active {
+  color: var(--lily-link-active, var(--lily-link, var(--mxi-color-primary)));
 }
 
 h1,

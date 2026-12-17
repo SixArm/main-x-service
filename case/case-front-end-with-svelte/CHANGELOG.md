@@ -9,6 +9,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — links use the Lily theme's link colours
+
+Links take `--lily-link` and its `-hover`, `-active` and `-visited` states
+from `@lilydesignsystem/themes` (0.13), which every theme checks at 4.5:1
+against the page, in place of the primary fill colour, which in some themes
+fell below that. The old colour stays as the fallback before a theme loads.
+The two NHS Wales DHCW themes (light and dark) that came with
+`@lilydesignsystem/svelte-picker-bar` 0.12 are now in the theme picker.
+
 ### Security — widget fonts served by this app (AUD-M9)
 
 - The SVAR widgets' icon font and Open Sans are served from `static/svar/`,

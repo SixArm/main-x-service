@@ -15,7 +15,7 @@
     import BackLink from '#lib/components/BackLink/BackLink.svelte';
     import Alert from '#lib/components/Alert/Alert.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import { t } from '#lib/i18n.svelte.js';
 
@@ -82,40 +82,81 @@
 {/if}
 
 {#if submitError}
-    <Alert type="error" heading={t('cabinetNew.cannotSave')}
-        >{submitError}</Alert
-    >
+    <Alert type="error" heading={t('cabinetNew.cannotSave')}>
+        {submitError}
+    </Alert>
 {/if}
 
 <Form label={t('cabinetNew.formLabel')} onsubmit={handleSubmit}>
-    <Field label={t('cabinetNew.labelLabel')} required error={labelError}>
-        <input
-            bind:value={label}
-            required
-            placeholder={t('cabinetNew.labelPlaceholder')}
-        />
+    <Field
+        label={t('cabinetNew.labelLabel')}
+        required
+        error={labelError}
+        requiredText={t('common.required')}
+        errorPrefix={t('common.errorPrefix')}
+    >
+        {#snippet children({ id, describedBy, invalid })}
+            <input
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={label}
+                required
+                placeholder={t('cabinetNew.labelPlaceholder')}
+            />
+        {/snippet}
     </Field>
-    <Field label={t('cabinetNew.roomLabel')} required error={roomError}>
-        <select bind:value={roomId} required>
-            <option value="">{t('cabinetNew.selectRoomOption')}</option>
-            {#each roomOptions as r (r.id)}
-                <option value={r.id}>{r.label}</option>
-            {/each}
-        </select>
+    <Field
+        label={t('cabinetNew.roomLabel')}
+        required
+        error={roomError}
+        requiredText={t('common.required')}
+        errorPrefix={t('common.errorPrefix')}
+    >
+        {#snippet children({ id, describedBy, invalid })}
+            <select
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={roomId}
+                required
+            >
+                <option value="">{t('cabinetNew.selectRoomOption')}</option>
+                {#each roomOptions as r (r.id)}
+                    <option value={r.id}>{r.label}</option>
+                {/each}
+            </select>
+        {/snippet}
     </Field>
     <Field
         label={t('cabinetNew.capacityLabel')}
         description={t('cabinetNew.capacityDescription')}
     >
-        <input type="number" min="1" bind:value={capacity} />
+        {#snippet children({ id, describedBy, invalid })}
+            <input
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                type="number"
+                min="1"
+                bind:value={capacity}
+            />
+        {/snippet}
     </Field>
     <Field label={t('common.description')}>
-        <textarea bind:value={description} rows="2"></textarea>
+        {#snippet children({ id, describedBy, invalid })}
+            <textarea
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={description}
+                rows="2"></textarea>
+        {/snippet}
     </Field>
     <div class="actions">
         <a href="/cabinets" class="button secondary">{t('common.cancel')}</a>
-        <Button type="submit" disabled={cache.rooms.length === 0}
-            >{t('cabinetNew.saveCabinet')}</Button
-        >
+        <Button type="submit" disabled={cache.rooms.length === 0}>
+            {t('cabinetNew.saveCabinet')}
+        </Button>
     </div>
 </Form>

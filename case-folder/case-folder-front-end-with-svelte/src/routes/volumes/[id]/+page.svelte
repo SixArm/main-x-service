@@ -19,7 +19,7 @@
     import Badge from '#lib/components/Badge/Badge.svelte';
     import Separator from '#lib/components/Separator/Separator.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import DataTable from '#lib/components/DataTable/DataTable.svelte';
     import DataTableHead from '#lib/components/DataTableHead/DataTableHead.svelte';
@@ -98,15 +98,16 @@
 <h2>{volume.title}</h2>
 <p>
     <a href="/patients/{nhsSlug(volume.nhsNumber)}">{volume.patientName}</a>
-    · <Badge type={badgeType(volume.status)}>{statusLabel(volume.status)}</Badge
-    >
+    · <Badge type={badgeType(volume.status)}>
+        {statusLabel(volume.status)}
+    </Badge>
     · {volume.cabinetLabel}
 </p>
 
 {#if pageError}
-    <Alert type="error" heading={t('volumeDetail.somethingWrong')}
-        >{pageError}</Alert
-    >
+    <Alert type="error" heading={t('volumeDetail.somethingWrong')}>
+        {pageError}
+    </Alert>
 {/if}
 
 <div class="panel">
@@ -124,15 +125,14 @@
             <DataTableBody>
                 {#each folders as folder (folder.id)}
                     <DataTableRow>
-                        <DataTableTD
-                            ><a href="/folders/{folder.id}">{folder.title}</a
-                            ></DataTableTD
-                        >
+                        <DataTableTD>
+                            <a href="/folders/{folder.id}">{folder.title}</a>
+                        </DataTableTD>
                         <DataTableTD>{folder.cabinetLabel}</DataTableTD>
                         <DataTableTD>
-                            <Badge type={badgeType(folder.status)}
-                                >{statusLabel(folder.status)}</Badge
-                            >
+                            <Badge type={badgeType(folder.status)}>
+                                {statusLabel(folder.status)}
+                            </Badge>
                         </DataTableTD>
                         <DataTableTD>
                             <button
@@ -158,12 +158,21 @@
                     patient: volume.patientName,
                 })}
             >
-                <select bind:value={addFolderId}>
-                    <option value="">{t('volumeDetail.chooseFolder')}</option>
-                    {#each data.candidates as f (f.id)}
-                        <option value={f.id}>{f.title}</option>
-                    {/each}
-                </select>
+                {#snippet children({ id, describedBy, invalid })}
+                    <select
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={addFolderId}
+                    >
+                        <option value="">
+                            {t('volumeDetail.chooseFolder')}
+                        </option>
+                        {#each data.candidates as f (f.id)}
+                            <option value={f.id}>{f.title}</option>
+                        {/each}
+                    </select>
+                {/snippet}
             </Field>
             <div class="actions">
                 <Button type="submit">{t('volumeDetail.addToVolume')}</Button>
@@ -176,8 +185,20 @@
     <div class="panel">
         <h3>{t('volumeDetail.renameVolume')}</h3>
         <Form label={t('volumeDetail.renameVolume')} onsubmit={rename}>
-            <Field label={t('volumeNew.titleLabel')} required>
-                <input bind:value={title} required />
+            <Field
+                label={t('volumeNew.titleLabel')}
+                required
+                requiredText={t('common.required')}
+            >
+                {#snippet children({ id, describedBy, invalid })}
+                    <input
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={title}
+                        required
+                    />
+                {/snippet}
             </Field>
             <div class="actions">
                 <Button type="submit">{t('volumeDetail.rename')}</Button>
@@ -190,25 +211,37 @@
         <p>{t('volumeDetail.moveIntro')}</p>
         <Form label={t('volumeDetail.moveFormLabel')} onsubmit={moveVolume}>
             <Field label={t('volumeDetail.destinationCabinet')}>
-                <select bind:value={moveCabinetId}>
-                    <option value="">{t('common.inTransitOption')}</option>
-                    {#each cache.cabinets as c (c.id)}
-                        <option value={c.id}
-                            >{c.label} ({c.containerPath})</option
-                        >
-                    {/each}
-                </select>
+                {#snippet children({ id, describedBy, invalid })}
+                    <select
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={moveCabinetId}
+                    >
+                        <option value="">{t('common.inTransitOption')}</option>
+                        {#each cache.cabinets as c (c.id)}
+                            <option value={c.id}>
+                                {c.label} ({c.containerPath})
+                            </option>
+                        {/each}
+                    </select>
+                {/snippet}
             </Field>
             <Field label={t('common.reason')}>
-                <input
-                    bind:value={moveReason}
-                    placeholder={t('volumeDetail.moveReasonPlaceholder')}
-                />
+                {#snippet children({ id, describedBy, invalid })}
+                    <input
+                        {id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        bind:value={moveReason}
+                        placeholder={t('volumeDetail.moveReasonPlaceholder')}
+                    />
+                {/snippet}
             </Field>
             <div class="actions">
-                <Button type="submit"
-                    >{t('volumeDetail.moveVolumeButton')}</Button
-                >
+                <Button type="submit">
+                    {t('volumeDetail.moveVolumeButton')}
+                </Button>
             </div>
         </Form>
     </div>
@@ -221,9 +254,9 @@
     {#each history as move (move.id)}
         <article class="move-card">
             <div class="move-route">
-                <a href="/history/{move.id}"
-                    ><strong>{move.folderTitle}</strong></a
-                >:
+                <a href="/history/{move.id}">
+                    <strong>{move.folderTitle}</strong>
+                </a>:
                 <span>{move.fromCabinetLabel}</span>
                 <span class="move-arrow" aria-hidden="true">→</span>
                 <span>{move.toCabinetLabel}</span>

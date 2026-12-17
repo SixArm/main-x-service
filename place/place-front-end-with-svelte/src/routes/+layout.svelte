@@ -67,9 +67,9 @@
         document.documentElement.dir = isRtl(i18n.locale) ? "rtl" : "ltr";
     });
 
-    // Lily headless example — uncomment after `pnpm install` resolves the
-    // file: dependency to use Lily's accessibility-primitive Button:
-    // import Button from "@lilydesignsystem/svelte-headless/src/lib/components/Button/Button.svelte";
+    // Lily headless components import one at a time from their own path,
+    // for example Lily's accessibility-primitive Button:
+    // import Button from "@lilydesignsystem/svelte-headless/Button";
 
     // `data.signedIn` is resolved server-side from the httpOnly session
     // cookie (`+layout.server.ts`).

@@ -10,6 +10,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed — form fields use Lily's `Field` (svelte-headless 0.19)
+
+The app's own copy of `Field` is gone; every form uses
+`@lilydesignsystem/svelte-headless/Field`. Its label is now linked to its
+control (the copy rendered `<label for>` with an id no control carried), and
+the control is described by the field's hint and error and marked
+`aria-invalid` while an error shows. A required field says "(required)" in
+the reader's language instead of a visual-only asterisk. An error starts with
+a visually hidden "Error:" prefix, also translated. The error is no longer a
+`role="alert"` live region, following Lily, so several failing fields do not
+each interrupt a screen reader. New strings: `common.required` and
+`common.errorPrefix`, in all eight locales.
+
+### Changed — links use the Lily theme's link colours
+
+Links take `--lily-link` and its `-hover`, `-active` and `-visited` states
+from `@lilydesignsystem/themes` (0.13), which every theme checks at 4.5:1
+against the page, in place of the primary fill colour, which in some themes
+fell below that. The old colour stays as the fallback before a theme loads.
+The two NHS Wales DHCW themes (light and dark) that came with
+`@lilydesignsystem/svelte-picker-bar` 0.12 are now in the theme picker.
+
 ### Security — widget fonts served by this app (AUD-M9)
 
 - The SVAR widgets' icon font and Open Sans are served from `static/svar/`,

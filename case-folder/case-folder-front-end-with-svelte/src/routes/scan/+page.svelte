@@ -23,7 +23,7 @@
     import Badge from '#lib/components/Badge/Badge.svelte';
     import Icon from '#lib/components/Icon/Icon.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import TextInput from '#lib/components/TextInput/TextInput.svelte';
     import { t, tf, statusLabel } from '#lib/i18n.svelte.js';
@@ -87,11 +87,16 @@
         label={t('scan.fieldLabel')}
         description={t('scan.fieldDescription')}
     >
-        <TextInput
-            label={t('scan.fieldLabel')}
-            bind:value={term}
-            placeholder={t('scan.placeholder')}
-        />
+        {#snippet children({ id, describedBy, invalid })}
+            <TextInput
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                label={t('scan.fieldLabel')}
+                bind:value={term}
+                placeholder={t('scan.placeholder')}
+            />
+        {/snippet}
     </Field>
     <div class="actions">
         <Button type="submit">{t('scan.formLabel')}</Button>
@@ -107,12 +112,12 @@
                     <li>
                         <a href="/folders/{folder.id}">{folder.title}</a>
                         — {folder.patientName}
-                        <Badge type={badgeType(folder.status)}
-                            >{statusLabel(folder.status)}</Badge
-                        >
-                        <a href="/move?folder={folder.id}" class="button"
-                            >{t('scan.moveThisFolder')}</a
-                        >
+                        <Badge type={badgeType(folder.status)}>
+                            {statusLabel(folder.status)}
+                        </Badge>
+                        <a href="/move?folder={folder.id}" class="button">
+                            {t('scan.moveThisFolder')}
+                        </a>
                     </li>
                 {/each}
             </ul>

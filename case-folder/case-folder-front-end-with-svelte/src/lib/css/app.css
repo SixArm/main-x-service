@@ -340,12 +340,12 @@
     font-weight: 600;
 }
 
-.form .field p[role='alert'] {
+.form .field .field-error {
     color: var(--nhs-red);
     margin: 0;
 }
 
-.form .field p:not([role='alert']) {
+.form .field .field-description {
     color: var(--nhs-dark-grey);
     margin: 0;
     font-size: var(--nhs-font-size-14);

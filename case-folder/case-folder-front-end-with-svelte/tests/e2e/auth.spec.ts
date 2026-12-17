@@ -29,7 +29,8 @@ test('a protected route redirects to /login when signed out', async ({
 test('sign in via magic link, then sign out', async ({ page }) => {
     await page.goto('/login');
 
-    // Lily's Field doesn't wire <label for>, so target the input directly.
+    // Targets the input directly. Lily's Field links its label to the
+    // control since 0.18, so getByLabel would also work.
     await page.locator('input[type="email"]').fill(LOGIN_EMAIL);
     await page.getByRole('button', { name: /sign-in link/i }).click();
 

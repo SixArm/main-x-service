@@ -14,7 +14,7 @@
     import BackLink from '#lib/components/BackLink/BackLink.svelte';
     import Alert from '#lib/components/Alert/Alert.svelte';
     import Form from '#lib/components/Form/Form.svelte';
-    import Field from '#lib/components/Field/Field.svelte';
+    import Field from '@lilydesignsystem/svelte-headless/Field';
     import Button from '#lib/components/Button/Button.svelte';
     import { t } from '#lib/i18n.svelte.js';
 
@@ -56,17 +56,38 @@
 <p>{t('buildingNew.intro')}</p>
 
 {#if submitError}
-    <Alert type="error" heading={t('buildingNew.cannotSave')}
-        >{submitError}</Alert
-    >
+    <Alert type="error" heading={t('buildingNew.cannotSave')}>
+        {submitError}
+    </Alert>
 {/if}
 
 <Form label={t('buildingNew.formLabel')} onsubmit={handleSubmit}>
-    <Field label={t('buildingNew.nameLabel')} required error={nameError}>
-        <input bind:value={name} required />
+    <Field
+        label={t('buildingNew.nameLabel')}
+        required
+        error={nameError}
+        requiredText={t('common.required')}
+        errorPrefix={t('common.errorPrefix')}
+    >
+        {#snippet children({ id, describedBy, invalid })}
+            <input
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={name}
+                required
+            />
+        {/snippet}
     </Field>
     <Field label={t('common.description')}>
-        <textarea bind:value={description} rows="2"></textarea>
+        {#snippet children({ id, describedBy, invalid })}
+            <textarea
+                {id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                bind:value={description}
+                rows="2"></textarea>
+        {/snippet}
     </Field>
     <div class="actions">
         <a href="/buildings" class="button secondary">{t('common.cancel')}</a>
