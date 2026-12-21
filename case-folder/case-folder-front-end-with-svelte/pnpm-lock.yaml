@@ -15,26 +15,26 @@ importers:
         specifier: ^7.3.1
         version: 7.3.1
       '@lilydesignsystem/svelte-headless':
-        specifier: ^0.19.0
-        version: 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        specifier: ^0.22.0
+        version: 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/svelte-locale-picker':
         specifier: ^0.4.1
-        version: 0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        version: 0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/svelte-picker-bar':
         specifier: ^0.12.0
-        version: 0.12.0(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        version: 0.12.0(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/svelte-share-picker':
         specifier: ^0.3.3
-        version: 0.3.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        version: 0.3.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/svelte-text-size-picker':
         specifier: ^0.4.1
-        version: 0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        version: 0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/svelte-theme-picker':
         specifier: ^0.6.1
-        version: 0.6.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+        version: 0.6.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       '@lilydesignsystem/themes':
-        specifier: 0.13.0
-        version: 0.13.0
+        specifier: 0.15.0
+        version: 0.15.0
       '@svar-ui/svelte-calendar':
         specifier: ^2.7.1
         version: 2.7.1(picomatch@4.0.7)(svelte@5.61.1(@typescript-eslint/types@8.76.0))(typescript@6.0.3)
@@ -56,13 +56,13 @@ importers:
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.1
-        version: 4.14.1(playwright-core@1.66.0)
+        version: 4.14.1(playwright-core@1.66.1)
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(supports-color@10.2.2))
       '@playwright/test':
-        specifier: ^1.66.0
-        version: 1.66.0
+        specifier: ^1.66.1
+        version: 1.66.1
       '@sveltejs/adapter-auto':
         specifier: ^10.0.0
         version: 10.0.0(@sveltejs/kit@3.5.3(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.61.1(@typescript-eslint/types@8.76.0))(vite@8.4.4(@types/node@26.6.12)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))(typescript@6.0.3)(vite@8.4.4(@types/node@26.6.12)))
@@ -264,8 +264,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@lilydesignsystem/svelte-headless@0.19.0':
-    resolution: {integrity: sha512-t+zm29g+r4FLJ/MQFo9qCSUgaVnr0YWLgt/il8Jj6pzOcJqOYPBapo7ojC+ecmXxCDX4f0uNTiA4ehjkCtepEQ==}
+  '@lilydesignsystem/svelte-headless@0.22.0':
+    resolution: {integrity: sha512-3YnXm4ZJqGZ2HQjb7Xk8IB0RvW5ni1gCQcda0EX/hj72XsiG8Ewd2tHDYBQcSaNfJ2feLxrvhRfgJgtFHwm+Zw==}
     engines: {node: '>=26'}
     peerDependencies:
       svelte: ^5.29.0
@@ -326,15 +326,15 @@ packages:
       '@lilydesignsystem/svelte-headless': '>=0.4.0 <1.0.0'
       svelte: ^5.0.0
 
-  '@lilydesignsystem/themes@0.13.0':
-    resolution: {integrity: sha512-VyoA7wDo1WPURq4bbKcMhVzSEAg+1ljls33SxO30MO5MJqMT+ZDzgXVwdCqJOI9m96AoKFfH+r0DYLIS6QVoPg==}
+  '@lilydesignsystem/themes@0.15.0':
+    resolution: {integrity: sha512-be+KOEnuFygTz6Vy6w9byK/Jgml5zGT38F056cjoTTZ6clZ6r3wfwRswnqUk6zbIx95AfXG3JsUKsuRRg6dWXg==}
     engines: {node: '>=26'}
 
   '@oxc-project/types@0.162.0':
     resolution: {integrity: sha512-SVukuGasuFVkkizEZzNKauDslMfxkN7zxH/62XF81EBwOutSbuiR+ZfhUNB5ub3qPou2Wdr0Pho2Q5fGal2hLQ==}
 
-  '@playwright/test@1.66.0':
-    resolution: {integrity: sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==}
+  '@playwright/test@1.66.1':
+    resolution: {integrity: sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1397,13 +1397,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.66.0:
-    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.66.0:
-    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1776,10 +1776,10 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@axe-core/playwright@4.14.1(playwright-core@1.66.0)':
+  '@axe-core/playwright@4.14.1(playwright-core@1.66.1)':
     dependencies:
       axe-core: 4.14.1
-      playwright-core: 1.66.0
+      playwright-core: 1.66.1
 
   '@babel/code-frame@7.29.20':
     dependencies:
@@ -1894,64 +1894,64 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-link-picker@0.2.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-link-picker@0.2.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-locale-picker@0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-locale-picker@0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-picker-bar@0.12.0(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-picker-bar@0.12.0(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-link-picker': 0.2.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-locale-picker': 0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-search-picker': 0.2.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-share-picker': 0.3.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-text-size-picker': 0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-theme-picker': 0.6.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
-      '@lilydesignsystem/svelte-time-zone-picker': 0.3.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-link-picker': 0.2.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-locale-picker': 0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-search-picker': 0.2.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-share-picker': 0.3.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-text-size-picker': 0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-theme-picker': 0.6.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-time-zone-picker': 0.3.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-search-picker@0.2.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-search-picker@0.2.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-share-picker@0.3.3(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-share-picker@0.3.3(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-text-size-picker@0.4.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-text-size-picker@0.4.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-theme-picker@0.6.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-theme-picker@0.6.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/svelte-time-zone-picker@0.3.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
+  '@lilydesignsystem/svelte-time-zone-picker@0.3.1(@lilydesignsystem/svelte-headless@0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0)))(svelte@5.61.1(@typescript-eslint/types@8.76.0))':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
+      '@lilydesignsystem/svelte-headless': 0.22.0(svelte@5.61.1(@typescript-eslint/types@8.76.0))
       svelte: 5.61.1(@typescript-eslint/types@8.76.0)
 
-  '@lilydesignsystem/themes@0.13.0': {}
+  '@lilydesignsystem/themes@0.15.0': {}
 
   '@oxc-project/types@0.162.0': {}
 
-  '@playwright/test@1.66.0':
+  '@playwright/test@1.66.1':
     dependencies:
-      playwright: 1.66.0
+      playwright: 1.66.1
 
   '@polka/url@1.0.0-next.29': {}
 
@@ -3048,11 +3048,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.66.0: {}
+  playwright-core@1.66.1: {}
 
-  playwright@1.66.0:
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.66.0
+      playwright-core: 1.66.1
 
   pluralize@8.0.0: {}
 
