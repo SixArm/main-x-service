@@ -18,8 +18,8 @@ importers:
         specifier: ^0.6.1
         version: 0.6.1(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.61.1))(svelte@5.61.1)
       '@lilydesignsystem/themes':
-        specifier: 0.13.0
-        version: 0.13.0
+        specifier: 0.15.0
+        version: 0.15.0
     devDependencies:
       '@sveltejs/adapter-static':
         specifier: ^4.0.1
@@ -123,8 +123,8 @@ packages:
       '@lilydesignsystem/svelte-headless': '>=0.4.0 <1.0.0'
       svelte: ^5.0.0
 
-  '@lilydesignsystem/themes@0.13.0':
-    resolution: {integrity: sha512-VyoA7wDo1WPURq4bbKcMhVzSEAg+1ljls33SxO30MO5MJqMT+ZDzgXVwdCqJOI9m96AoKFfH+r0DYLIS6QVoPg==}
+  '@lilydesignsystem/themes@0.15.0':
+    resolution: {integrity: sha512-be+KOEnuFygTz6Vy6w9byK/Jgml5zGT38F056cjoTTZ6clZ6r3wfwRswnqUk6zbIx95AfXG3JsUKsuRRg6dWXg==}
     engines: {node: '>=26'}
 
   '@oxc-project/types@0.162.0':
@@ -630,7 +630,7 @@ snapshots:
       '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.61.1)
       svelte: 5.61.1
 
-  '@lilydesignsystem/themes@0.13.0': {}
+  '@lilydesignsystem/themes@0.15.0': {}
 
   '@oxc-project/types@0.162.0': {}
 
