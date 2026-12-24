@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE edges\n             SET source_entity = CASE\n                 WHEN directed THEN split_part(from_ref, ':', 1)\n                 WHEN edge_id = ANY($2) THEN $1\n                 WHEN split_part(from_ref, ':', 1) = $1 THEN split_part(to_ref, ':', 1)\n                 ELSE split_part(from_ref, ':', 1)\n             END\n             WHERE source_entity IS NULL\n               AND $1 IN (split_part(from_ref, ':', 1), split_part(to_ref, ':', 1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5cfd2e42bc2d2ab0ac36aa000f84e748ead400cd3d52e5b86e9ecd6224e6667"
+}

@@ -2,6 +2,9 @@
 //! (spec §6 FR-4/5/6/7). All writes here are event-driven; there is no
 //! world-facing edge write path.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use axa::postgres_sqlx::Db;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -93,6 +96,36 @@ fn require_updated(done: &sqlx::postgres::PgQueryResult) -> ModelResult<()> {
         return Err(ModelError::Any("edge not updated: no such row".into()));
     }
     Ok(())
+}
+
+/// Both person and worker may assert one `same_identity` pair, and each
+/// assertion is its own row, so withdrawing one leaves the other. Readers
+/// are given the pair once (spec §6 FR-6): a confirmed assertion before a
+/// suggested one, then the smaller `edge_id`.
+fn once_per_pair(rows: Vec<Model>) -> Vec<Model> {
+    let rank = |r: &Model| (r.provenance == "matcher_suggested", r.edge_id);
+    let mut out: Vec<Model> = Vec::with_capacity(rows.len());
+    let mut position: HashMap<(String, String, String), usize> = HashMap::new();
+    for row in rows {
+        if row.directed {
+            out.push(row);
+            continue;
+        }
+        let pair = (row.from_ref.clone(), row.to_ref.clone(), row.kind.clone());
+        match position.entry(pair) {
+            Entry::Vacant(slot) => {
+                slot.insert(out.len());
+                out.push(row);
+            }
+            Entry::Occupied(slot) => {
+                let kept = &mut out[*slot.get()];
+                if rank(&row) < rank(kept) {
+                    *kept = row;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Every edge with `urn` as either endpoint, on `conn`.
@@ -191,8 +224,9 @@ impl Model {
         sqlx::query!(
             "INSERT INTO edges
                  (edge_id, from_ref, to_ref, kind, directed, role, confidence,
-                  provenance, valid_from, valid_to, status, observed_at, source_event_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                  provenance, valid_from, valid_to, status, observed_at, source_event_id,
+                  source_entity)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
              ON CONFLICT (edge_id) DO UPDATE
                  SET from_ref = excluded.from_ref,
                      to_ref = excluded.to_ref,
@@ -205,7 +239,8 @@ impl Model {
                      valid_to = excluded.valid_to,
                      status = excluded.status,
                      observed_at = excluded.observed_at,
-                     source_event_id = excluded.source_event_id",
+                     source_event_id = excluded.source_event_id,
+                     source_entity = excluded.source_entity",
             ev.edge_id,
             from.to_string(),
             to.to_string(),
@@ -219,6 +254,9 @@ impl Model {
             status.as_str(),
             observed_at,
             source_event_id,
+            // The asserting side, which `from` no longer says once a
+            // symmetric pair is ordered.
+            ev.from_ref.entity_type.as_str(),
         )
         .execute(&mut *conn)
         .await?;
@@ -248,7 +286,8 @@ impl Model {
     /// endpoint for `survivor`, re-canonicalise ([`graph::repoint`]), then
     /// - **drop** it if it collapsed to a self-loop, or
     /// - **drop** it if the repointed (from, to, kind) already exists on
-    ///   another edge (de-duplication), or
+    ///   another edge the same service asserted (de-duplication; another
+    ///   service's assertion of the pair stands on its own), or
     /// - otherwise **update** its endpoints, `directed`, and status.
     ///
     /// Returns the number of edges changed (updated or dropped).
@@ -285,11 +324,13 @@ impl Model {
                 Some((new_from, new_to, directed)) => {
                     let from_urn = new_from.to_string();
                     let to_urn = new_to.to_string();
-                    // De-dup: a different edge already holds this canonical
-                    // (from, to, kind) ⇒ drop this one rather than collide.
+                    // De-dup: a different edge from the same source already
+                    // holds this canonical (from, to, kind) ⇒ drop this one.
                     let duplicate = sqlx::query_scalar!(
                         "SELECT edge_id FROM edges
                          WHERE from_ref = $1 AND to_ref = $2 AND kind = $3 AND edge_id <> $4
+                           AND source_entity IS NOT DISTINCT FROM
+                               (SELECT source_entity FROM edges WHERE edge_id = $4)
                          LIMIT 1",
                         from_urn,
                         to_urn,
@@ -391,7 +432,7 @@ impl Model {
         )
         .fetch_all(&mut *conn)
         .await?;
-        Ok(rows)
+        Ok(once_per_pair(rows))
     }
 
     /// Filtered edge list for `GET /api/edges` (spec §6 FR-14). Any
@@ -425,7 +466,7 @@ impl Model {
         )
         .fetch_all(&mut *conn)
         .await?;
-        Ok(rows)
+        Ok(once_per_pair(rows))
     }
 
     /// Load every edge in the read-model, as pure [`EdgeView`]s, for the
@@ -466,23 +507,15 @@ impl Model {
         Ok(ids.into_iter().collect())
     }
 
-    /// The `edge_id` of every stored edge **originating from** `entity`
-    /// (its canonical `from_ref` is a `<entity>:…` URN), for **entity-
-    /// scoped** reconciliation (SEC-B1 / design §8).
+    /// The `edge_id` of every stored edge **asserted by** `entity`'s
+    /// service, for **entity-scoped** reconciliation (SEC-B1 / design §8).
     ///
     /// Reconciliation diffs one service's authoritative edges against the
-    /// read-model; it must only ever consider the edges that service is
-    /// authoritative for. Diffing against the *global* set makes every
-    /// other entity's edges look "extra" and deletes them (a per-entity
-    /// pass wipes the graph). Because a directed edge's owner is its
-    /// from-side, and a symmetric `same_identity` edge canonicalises its
-    /// `from_ref` to the lexicographically-smaller URN (`person` < `worker`,
-    /// so the person-asserted edge canonicalises to `person:…`), scoping by
-    /// the canonical `from_ref` entity correctly selects exactly the source
-    /// service's edges for the two live sources (`case` `subject_of`,
-    /// `person` `same_identity`). v1 scans the table like `all_edge_ids`,
-    /// and filters in Rust (`from_ref_is_entity`) rather than with SQL
-    /// `LIKE`, whose `_` would be a wildcard in `care_pathway`.
+    /// read-model, so it must only consider the edges that service
+    /// asserted: any other edge would look "extra" and be deleted. The
+    /// asserting entity is `source_entity`, not the type of `from_ref`,
+    /// because a `same_identity` edge is stored person-first even when
+    /// worker asserted it.
     ///
     /// # Errors
     ///
@@ -492,14 +525,48 @@ impl Model {
         entity: EntityType,
     ) -> ModelResult<std::collections::HashSet<Uuid>> {
         let mut conn = db.into().acquire().await?;
-        let rows = sqlx::query!("SELECT edge_id, from_ref FROM edges")
-            .fetch_all(&mut *conn)
-            .await?;
-        Ok(rows
-            .into_iter()
-            .filter(|r| from_ref_is_entity(&r.from_ref, entity))
-            .map(|r| r.edge_id)
-            .collect())
+        let ids = sqlx::query_scalar!(
+            "SELECT edge_id FROM edges WHERE source_entity = $1",
+            entity.as_str(),
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Settle which service asserted the edges that do not say, given every
+    /// edge `entity`'s service asserts. These are symmetric edges stored
+    /// before `source_entity` existed.
+    ///
+    /// Only an edge's two endpoint services can have asserted it. So an
+    /// edge touching `entity` that its service does not claim is the other
+    /// endpoint's, and only that service's own pass may remove it.
+    ///
+    /// # Errors
+    ///
+    /// When the update fails.
+    pub async fn settle_unknown_sources(
+        db: impl Into<Db<'_>>,
+        entity: EntityType,
+        authoritative_ids: &[Uuid],
+    ) -> ModelResult<()> {
+        let mut conn = db.into().acquire().await?;
+        sqlx::query!(
+            "UPDATE edges
+             SET source_entity = CASE
+                 WHEN directed THEN split_part(from_ref, ':', 1)
+                 WHEN edge_id = ANY($2) THEN $1
+                 WHEN split_part(from_ref, ':', 1) = $1 THEN split_part(to_ref, ':', 1)
+                 ELSE split_part(from_ref, ':', 1)
+             END
+             WHERE source_entity IS NULL
+               AND $1 IN (split_part(from_ref, ':', 1), split_part(to_ref, ':', 1))",
+            entity.as_str(),
+            authoritative_ids,
+        )
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
     }
 
     /// Count edges in each integrity [`EdgeStatus`], for the
@@ -528,49 +595,60 @@ impl Model {
     }
 }
 
-/// True when a stored `from_ref` URN (`<type>:<uuid>`) is owned by
-/// `entity` — an exact `"<entity>:"` prefix match. The trailing colon
-/// disambiguates sibling tokens (`course:` vs `courseinstance:`), and an
-/// exact string compare (not SQL `LIKE`) avoids `_` in `care_pathway`
-/// acting as a wildcard. Used to scope reconciliation to one entity (SEC-B1).
-fn from_ref_is_entity(from_ref: &str, entity: EntityType) -> bool {
-    let mut prefix = String::with_capacity(entity.as_str().len() + 1);
-    prefix.push_str(entity.as_str());
-    prefix.push(':');
-    from_ref.starts_with(&prefix)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::from_ref_is_entity;
-    use entity_ref::EntityType;
+    use super::{Model, once_per_pair};
+    use uuid::Uuid;
 
-    #[test]
-    fn from_ref_scoping_matches_only_the_owning_entity() {
-        assert!(from_ref_is_entity("case:0c4f-…", EntityType::Case));
-        assert!(from_ref_is_entity("person:abcd-…", EntityType::Person));
-        // A different entity's URN is not selected — this is the SEC-B1
-        // guarantee: a case reconcile never scoops up person edges.
-        assert!(!from_ref_is_entity("person:abcd-…", EntityType::Case));
-        assert!(!from_ref_is_entity("case:0c4f-…", EntityType::Person));
+    fn row(id: u128, from: &str, to: &str, directed: bool, provenance: &str) -> Model {
+        Model {
+            edge_id: Uuid::from_u128(id),
+            from_ref: from.into(),
+            to_ref: to.into(),
+            kind: if directed {
+                "works_at"
+            } else {
+                "same_identity"
+            }
+            .into(),
+            directed,
+            role: None,
+            confidence: None,
+            provenance: provenance.into(),
+            valid_from: None,
+            valid_to: None,
+            status: "unverified".into(),
+            observed_at: chrono::DateTime::UNIX_EPOCH.fixed_offset(),
+            source_event_id: Uuid::nil(),
+        }
+    }
+
+    fn ids(rows: Vec<Model>) -> Vec<u128> {
+        once_per_pair(rows)
+            .iter()
+            .map(|r| r.edge_id.as_u128())
+            .collect()
     }
 
     #[test]
-    fn from_ref_scoping_disambiguates_sibling_tokens() {
-        // `course:` must not match a `courseinstance:` URN (prefix trap)…
-        assert!(!from_ref_is_entity("courseinstance:x", EntityType::Course));
-        assert!(from_ref_is_entity(
-            "courseinstance:x",
-            EntityType::CourseInstance
-        ));
-        // …and the `_` in `care_pathway` is a literal, not a LIKE wildcard.
-        assert!(from_ref_is_entity(
-            "care_pathway:x",
-            EntityType::CarePathway
-        ));
-        assert!(!from_ref_is_entity(
-            "careXpathway:x",
-            EntityType::CarePathway
-        ));
+    fn a_symmetric_pair_is_served_once_whichever_side_is_read_first() {
+        let one = row(1, "person:a", "worker:b", false, "matcher_suggested");
+        let two = row(2, "person:a", "worker:b", false, "operator");
+        let other = row(3, "person:a", "worker:c", false, "operator");
+        // An operator's assertion stands for the pair over a suggestion.
+        assert_eq!(ids(vec![one.clone(), other.clone(), two.clone()]), [2, 3]);
+        assert_eq!(ids(vec![two, other, one]), [2, 3]);
+        // Between equals, the smaller id, so repeated reads agree.
+        let three = row(4, "person:a", "worker:b", false, "import");
+        let four = row(5, "person:a", "worker:b", false, "operator");
+        assert_eq!(ids(vec![four, three]), [4]);
+    }
+
+    #[test]
+    fn directed_edges_are_never_collapsed() {
+        // Two spells at one employer are two edges.
+        let first = row(1, "person:a", "organization:b", true, "operator");
+        let second = row(2, "person:a", "organization:b", true, "operator");
+        assert_eq!(ids(vec![first, second]), [1, 2]);
     }
 }

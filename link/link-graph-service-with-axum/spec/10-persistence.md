@@ -17,10 +17,11 @@ axa's `sqlx::PgPool` (axa's `sqlx` feature). Every helper takes an
 `axa::sqlx::Db` (the pool, or a connection the caller holds), and
 `apply_event` runs all the statements of one event on one connection.
 
-The schema is the hand-written SQL under `migrations/`, seven
+The schema is the hand-written SQL under `migrations/`, ten
 reversible `<version>_<name>.up.sql` / `.down.sql` pairs (edges, entity
 presence, consumer offsets, audit log, the audit digests and MAC,
-processed events, suggestion runs), embedded by `sqlx::migrate!` and
+processed events, suggestion runs, dead letters, merge redirects, the
+edge source entity), embedded by `sqlx::migrate!` and
 recorded in `_sqlx_migrations`. `db migrate | down [steps] | reset |
 status` run through `axa::sqlx`.
 
@@ -44,16 +45,25 @@ CREATE TABLE edges (
     valid_to     DATE,
     status       TEXT NOT NULL,          -- unverified | verified | dangling
     observed_at  TIMESTAMPTZ NOT NULL,   -- when the linked event was consumed
-    source_event_id UUID NOT NULL
+    source_event_id UUID NOT NULL,
+    source_entity TEXT                   -- entity type that asserted it; NULL = unknown
 );
 CREATE INDEX edges_from ON edges (from_ref, kind);
 CREATE INDEX edges_to   ON edges (to_ref,   kind);   -- inverse lookups
 CREATE INDEX edges_status ON edges (status);          -- /edges?status= + metrics
 ```
 
-- **Symmetric kinds** (`same_identity`) are canonicalised to one row
-  with the lexicographically smaller ref as `from_ref` (§6 FR-6), so the
-  pair is stored once.
+- **Symmetric kinds** (`same_identity`) are stored with the
+  lexicographically smaller ref as `from_ref` (§6 FR-6). A row is one
+  service's assertion, so a pair both sides asserted has two rows. Reads
+  return it once; the edge-count gauge counts both rows.
+- **`source_entity`** is the type of the event's own `from_ref`, taken
+  before canonicalising, and scopes reconciliation (§6 FR-21). It is not
+  on the wire. Directed edges stored before the column existed were
+  backfilled from `from_ref`. Older symmetric edges stay `NULL` until the
+  first pass of either endpoint's service: an edge that service claims is
+  its own, and any other is the other endpoint's, whose own pass removes
+  it if it is stale.
 - **Neighbours** in both directions = an index lookup on `from_ref`
   *and* `to_ref`. **Multi-hop** is a Postgres recursive CTE; v1 caps
   depth (§16).

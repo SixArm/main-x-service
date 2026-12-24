@@ -14,6 +14,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — reconciling person deleted edges worker had asserted (LG-R1)
+
+- A `same_identity` edge is stored person-first whichever side asserted it,
+  and reconciliation read the owner from that. A person pass removed every
+  edge worker had asserted. The asserting service is now recorded in
+  `edges.source_entity` (new migration), and a pass touches only its own.
+- When person and worker both assert one pair, the graph endpoints return it
+  once, and it stays until both withdraw it. Before, it was returned twice.
+- After the upgrade, edges whose source is not known are not deleted. The
+  first pass of either service settles whose they are. Edges already lost
+  come back on worker's next pass, or on a replay of its topic.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

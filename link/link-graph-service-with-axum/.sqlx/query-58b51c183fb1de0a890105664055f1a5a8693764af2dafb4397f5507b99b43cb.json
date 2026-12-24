@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT edge_id FROM edges\n                         WHERE from_ref = $1 AND to_ref = $2 AND kind = $3 AND edge_id <> $4\n                         LIMIT 1",
+  "query": "SELECT edge_id FROM edges\n                         WHERE from_ref = $1 AND to_ref = $2 AND kind = $3 AND edge_id <> $4\n                           AND source_entity IS NOT DISTINCT FROM\n                               (SELECT source_entity FROM edges WHERE edge_id = $4)\n                         LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       false
     ]
   },
-  "hash": "98273dfd6f276763c2fc1d8d5b1ff7312f409f22cfb9242c8fbfc066902d413e"
+  "hash": "58b51c183fb1de0a890105664055f1a5a8693764af2dafb4397f5507b99b43cb"
 }

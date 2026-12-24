@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE edges SET source_entity = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "67b759170595680891d3e1f4265c0285f313e241c2c67606754a9b2f49bfe300"
+}

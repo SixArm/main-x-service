@@ -211,9 +211,11 @@ CREATE TABLE entity_presence (ref TEXT PRIMARY KEY, alive BOOLEAN NOT NULL,
                               last_seq BIGINT NOT NULL);
 ```
 
-- **Symmetric kinds** (`same_identity`) are canonicalised to one row with
-  the lexicographically smaller ref as `from_ref`, so the pair is stored
-  once regardless of which side asserted it.
+- **Symmetric kinds** (`same_identity`) are canonicalised so that the
+  lexicographically smaller ref is `from_ref`. Each side's assertion is its
+  own row, with the asserting entity in `source_entity`: withdrawing one
+  leaves the other, and reconciliation (§8) touches only its own source's
+  rows. Reads return the pair once.
 - **Neighbours** in both directions = index lookup on `from_ref` *and*
   `to_ref`. **Multi-hop** is a Postgres recursive CTE; v1 caps depth (§11).
 

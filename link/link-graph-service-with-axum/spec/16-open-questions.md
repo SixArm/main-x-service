@@ -13,7 +13,7 @@ opens a §13 task.
 - **OQ-2 — Symmetric-write ownership for `same_identity`.** May either
   side assert (person *or* worker), with this aggregator canonicalising
   and deduping on the ordered pair? *(Lean: yes — both emit; dedupe on
-  canonical pair, §6 FR-6.)* Affects how many duplicate `linked` events
+  canonical pair when read, keeping one row per assertion, §6 FR-6.)* Affects how many duplicate `linked` events
   the projector must absorb.
 
 - **OQ-3 — Reconciliation input: bulk-read vs replay.** Diff against a

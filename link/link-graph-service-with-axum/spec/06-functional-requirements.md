@@ -23,12 +23,17 @@ and [`event-bus.md`](../../../agents/share/event-bus.md).
 - **FR-4** — On `linked`, upsert one `edges` row keyed by `edge_id`
   (idempotent), populating `from_ref` / `to_ref` / `kind` / `directed`
   / `role` / `confidence` / `provenance` / `valid_from` / `valid_to` /
-  `observed_at` / `source_event_id`.
+  `observed_at` / `source_event_id`, and `source_entity`, the entity
+  type that asserted the edge.
 - **FR-5** — On `unlinked`, remove (or tombstone) the edge identified by
   `edge_id`.
 - **FR-6** — **Symmetric** kinds (`same_identity`) MUST be canonicalised
-  to one row with the lexicographically smaller ref as `from_ref`, so
-  the pair is stored once regardless of which side emitted the event.
+  with the lexicographically smaller ref as `from_ref`, regardless of
+  which side emitted the event. When both sides assert one pair, each
+  assertion keeps its own row, so that withdrawing one leaves the other;
+  `/edges` and `/neighbors` MUST return the pair **once**, preferring a
+  confirmed assertion over a `matcher_suggested` one, then the smaller
+  `edge_id`.
 - **FR-7** — Neighbour lookups MUST work in **both** directions via the
   `edges_from` (`from_ref`) and `edges_to` (`to_ref`) indexes.
 
@@ -52,7 +57,8 @@ and [`event-bus.md`](../../../agents/share/event-bus.md).
 - **FR-12** — On `merged{pid, merged_from}`, **repoint** every edge
   referencing `merged_from` (as `from_ref` or `to_ref`) to `pid`, in
   one handler. Re-canonicalise symmetric edges after repointing and
-  de-duplicate any edge that collides with an existing one. The merge
+  de-duplicate any edge that collides with an existing one from the same
+  `source_entity`. The merge
   MUST also be remembered (§10.8), and every edge stored later, from a
   topic or a reconciliation pull, MUST name the survivor; one that would
   then link a record to itself is not stored (AUD-M25).
@@ -93,6 +99,10 @@ and [`event-bus.md`](../../../agents/share/event-bus.md).
   `entity_links` (bulk-read endpoint, or topic replay from offset 0),
   diff against the read-model `edges`, **emit a divergence metric**
   (count present in one and not the other), and repair the read-model.
+  A pass MUST compare and remove only edges its own service asserted
+  (`source_entity`), never by the type of `from_ref`, which for a
+  symmetric edge does not say who asserted it. An edge whose source is
+  unknown MUST NOT be removed until a pass has settled it (§10.1).
 - **FR-22** — Expose Prometheus metrics: per-entity consumer lag, edge
   counts by `status`, reconciliation divergence, and `linked` /
   `unlinked` / `merged` processed counters.

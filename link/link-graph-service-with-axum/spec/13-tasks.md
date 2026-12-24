@@ -221,11 +221,10 @@
     only the read-model edges whose canonical `from_ref` is owned by that
     entity (`edges::Model::edge_ids_from_entity`, exact `<entity>:` prefix so
     `course`/`courseinstance` and the `_` in `care_pathway` don't collide).
-    Correct for both live sources: `subject_of` (from=case) and canonical
-    `same_identity` (person < worker ⇒ from=person). DB-gated
+    Correct for `subject_of` (from=case); wrong for a worker-asserted
+    `same_identity`, fixed by LG-R1 below. DB-gated
     `reconcile_is_scoped_to_the_source_entity` proves a case pass leaves a
-    person `same_identity` edge intact; pure `from_ref_scoping_*` unit tests.
-    (Repo tasks.md Phase 5 SEC-B1.)
+    person `same_identity` edge intact. (Repo tasks.md Phase 5 SEC-B1.)
   - [x] **SEC-B7 (security fix): authenticate the source + validate its
     edges.** `HttpAuthoritativeSource::from_env_for` refuses to build an
     **unauthenticated remote** source: a non-loopback URL requires
@@ -776,6 +775,17 @@ unblocked.
   records 12 rows, gives the newest the nil UUID so `id DESC` sorts it
   last, tampers with it in SQL, and asserts `?limit=3` reports it; it
   failed before the fix (`verified: true`, `mismatched: []`).
+- [x] **LG-R1 — a person pass deleted worker's edges.** *(Done
+  2026-12-24.)* Reconciliation took an edge's owner from its `from_ref`,
+  but a `same_identity` edge is stored person-first even when worker
+  asserted it. So a person pass deleted worker's edges as extra: for good
+  when only person was configured, and on every cycle when both were.
+  `edges.source_entity` now records the asserting service, scopes the
+  pass and scopes merge de-duplication, and reads return a pair both
+  sides asserted once (§6 FR-6/12/21, §10.1). The `from_ref_scoping_*`
+  unit tests went with the prefix match they tested; `tests/reconcile.rs`
+  `a_sibling_entity_type_does_not_own_the_edge` keeps that guarantee. Four
+  more tests there failed with the fix undone.
 - [x] **LG-T1 — `db truncate` clears `processed_events`.** *(Done
   2026-11-08.)* `models::delete_all_rows` cleared five tables but not
   the consumer's dedupe table, so a truncated database skipped a

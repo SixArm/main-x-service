@@ -105,10 +105,14 @@ where
     S: AuthoritativeSource + ?Sized,
 {
     let authoritative = source.fetch_all().await?;
-    // Scope the read-model side to THIS source's entity (SEC-B1). Diffing
-    // against `all_edge_ids` would mark every other entity's edges as
-    // "extra" and delete them, so each per-entity pass would wipe the rest
-    // of the graph.
+    // An edge stored before its source was recorded gets one now, so it is
+    // neither kept for ever nor deleted by the wrong service's pass.
+    let ids: Vec<Uuid> = authoritative.iter().map(|e| e.edge_id).collect();
+    edges::Model::settle_unknown_sources(db, source.entity(), &ids).await?;
+    // Scope the read-model side to the edges THIS source asserted (SEC-B1).
+    // Diffing against `all_edge_ids` would mark every other entity's edges
+    // as "extra" and delete them, so each per-entity pass would wipe the
+    // rest of the graph.
     let readmodel_ids = edges::Model::edge_ids_from_entity(db, source.entity()).await?;
     let divergence = diff(&readmodel_ids, &authoritative);
     let count = divergence.count();

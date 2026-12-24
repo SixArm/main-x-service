@@ -12,8 +12,9 @@
   indexed on both `from_ref` and `to_ref`, populated from `linked`
   events and pruned by `unlinked` events.
 - **Symmetric canonicalisation.** `same_identity` (symmetric) is
-  stored as **one** row with the lexicographically smaller ref as
-  `from_ref`, regardless of which side asserted it.
+  stored with the lexicographically smaller ref as `from_ref`,
+  whichever side asserted it, and a pair both sides asserted is served
+  **once** (§6 FR-6).
 - **Presence oracle.** Maintain `entity_presence`, fed by every
   entity's `created` / `deleted` events, as the source for the
   integrity lifecycle.

@@ -78,7 +78,10 @@ in-process SDK state.
   advance + freshness watermark.
 - Reconciliation worker: seed a divergence (drop an edge), run, assert
   the divergence metric reflects it and the read-model is repaired (§6
-  FR-21).
+  FR-21). A pass leaves the other side's `same_identity` edges alone, a
+  pair both sides assert settles at a divergence of 0 (after a merge too),
+  and edges of unknown source are settled, not deleted
+  (`tests/reconcile.rs`).
 - Suggestion job (§6.8): two completed passes accumulate two
   `suggestion_runs` rows (a history, not a last-value slot), and stored
   counts round-trip through Postgres exactly (`tests/suggestion_runs.rs`).

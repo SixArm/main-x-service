@@ -1,0 +1,1 @@
+ALTER TABLE edges DROP COLUMN IF EXISTS source_entity;
