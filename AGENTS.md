@@ -198,7 +198,7 @@ discovers the 25 crates and their 16 `fuzz/` sub-crates and feeds them to each s
 | `test-db` | `cargo test -- --ignored` | only crates enrolled in [`ci/db-suites.txt`](ci/db-suites.txt), against a Postgres service; first runs every down migration, which must leave nothing behind, and migrates up again |
 | `upstream-contract` | `scripts/case-folder-contract-test.py` | case-folder's HTTP clients against live thing and event services |
 | `image-smoke` | `scripts/image-smoke-test.py <crate>` | boots each service image against Postgres, runs its migrations and calls a database route; GitHub only ([container-scan.yml](.github/workflows/container-scan.yml)) |
-| `deny` | `cargo deny check` | advisories + licences, where a `deny.toml` exists |
+| `deny` | `cargo deny --all-features check` | advisories + licences, optional features included, where a `deny.toml` exists |
 | `evidence` | SBOM render | IEC 62304 §8.1.2 / FD&C §524B |
 | `fuzz` | `cargo +nightly fuzz run <target>` | `FUZZ_SECONDS` (default 30) per target, for the `fuzz/` sub-crates; a short smoke, not exhaustive fuzzing |
 | `msrv` | `cargo +<msrv> check --all-targets` | asserts every `rust-version` equals [`ci/msrv.txt`](ci/msrv.txt), then compiles against that toolchain |

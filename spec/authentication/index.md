@@ -5,8 +5,9 @@
 > PASETO v4.public. The migration **landed 2026-07-04** and RS256/JWKS
 > was **fully removed repo-wide 2026-08-21** (see
 > [agents/share/security.md](../../agents/share/security.md) §7 —
-> `cargo deny check` is clean, and the `rsa`/`jsonwebtoken` dependency
-> chain axa's JWT feature pulled in is gone). The **source of truth**
+> the `rsa`/`jsonwebtoken` dependency chain axa's JWT feature pulled in
+> is gone; `rsa` alone is back behind the optional `oidc` feature,
+> through `openidconnect`, under a dated waiver). The **source of truth**
 > for the design is
 > [agents/share/authentication-sessions.md](../../agents/share/authentication-sessions.md)
 > (with the principle in [agents/share/jwt.md](../../agents/share/jwt.md));

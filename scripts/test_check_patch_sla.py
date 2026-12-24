@@ -182,7 +182,7 @@ class PatchSlaTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         parsed = json.loads(out.getvalue())
         self.assertTrue(parsed["passed"])
-        self.assertEqual(len(parsed["advisories"]), 15)
+        self.assertEqual(len(parsed["advisories"]), 18)
 
 
 if __name__ == "__main__":

@@ -135,12 +135,12 @@
       "ecosystem": "crates.io",
       "severity": "medium",
       "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "status": "removed",
+      "status": "waived",
       "published_date": "2023-11-22",
-      "detected_date": "2026-07-13",
-      "resolved_date": "2026-08-21",
-      "remediation_commit": "23aa227f4",
-      "rationale": "Marvin timing side-channel in rsa crate with no upstream patch; eliminated completely by disabling axa default auth/JWT feature across crates (39 days from SEC-I1 gate rollout)."
+      "detected_date": "2026-09-29",
+      "resolved_date": "2026-12-24",
+      "rationale": "Marvin timing side-channel in RSA private-key operations. Removed from every crate on 2026-08-21 (23aa227f4) with axa's JWT feature, then brought back by openidconnect 4.1.0, which needs rsa 0.9, behind authentication-service's optional `oidc` feature. No published image enables that feature. The service only verifies the identity provider's signatures with its public key and holds no RSA private key. Noted in the Keycloak runbook on 2026-09-29 and seen by the deny stage once it audited all features. Fixed in rsa 0.10; remove when openidconnect moves to it.",
+      "review_by": "2027-03-24"
     },
     {
       "id": "RUSTSEC-2026-0195",
@@ -168,7 +168,7 @@
       "resolved_date": "2026-11-03",
       "review_by": "2027-05-02",
       "remediation_commit": "3a8cf36ad",
-      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables."
     },
     {
       "id": "RUSTSEC-2024-0437",
@@ -195,7 +195,7 @@
       "resolved_date": "2026-07-13",
       "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables."
     },
     {
       "id": "RUSTSEC-2024-0384",
@@ -209,7 +209,7 @@
       "resolved_date": "2026-07-13",
       "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables."
     },
     {
       "id": "RUSTSEC-2024-0370",
@@ -223,6 +223,45 @@
       "resolved_date": "2026-07-13",
       "remediation_commit": "79a7f59b4",
       "rationale": "Compile-time macro notice waived on 2026-07-13. No lockfile holds proc-macro-error, and the ignore was deleted on 2026-12-24 after cargo-deny matched nothing in any crate, with all features on."
+    },
+    {
+      "id": "RUSTSEC-2025-0134",
+      "aliases": [],
+      "package": "rustls-pemfile",
+      "ecosystem": "crates.io",
+      "severity": "unmaintained",
+      "status": "waived",
+      "published_date": "2025-11-28",
+      "detected_date": "2026-12-24",
+      "resolved_date": "2026-12-24",
+      "review_by": "2027-06-22",
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. Seen once the deny stage audited all features."
+    },
+    {
+      "id": "RUSTSEC-2026-0441",
+      "aliases": [],
+      "package": "pin-utils",
+      "ecosystem": "crates.io",
+      "severity": "unmaintained",
+      "status": "waived",
+      "published_date": "2026-10-01",
+      "detected_date": "2026-12-24",
+      "resolved_date": "2026-12-24",
+      "review_by": "2027-06-22",
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. Seen once the deny stage audited all features."
+    },
+    {
+      "id": "RUSTSEC-2026-0542",
+      "aliases": [],
+      "package": "humantime",
+      "ecosystem": "crates.io",
+      "severity": "unmaintained",
+      "status": "waived",
+      "published_date": "2026-09-14",
+      "detected_date": "2026-12-24",
+      "resolved_date": "2026-12-24",
+      "review_by": "2027-06-22",
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. Seen once the deny stage audited all features."
     }
   ]
 }

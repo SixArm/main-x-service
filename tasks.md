@@ -9941,11 +9941,13 @@ worker and patient-flow need `destructive` (`access=admin` by default).
 
 **Open.** Found by reading unless it says otherwise; not fixed.
 
-- [ ] **UPD-1 (M) P1** `cargo deny` audits default features only, so it misses
+- [x] **UPD-1 (M) P1** `cargo deny` audited default features only, so it missed
   RUSTSEC-2026-0542, 2026-0441 and 2025-0134 behind `fluvio` (ten services)
-  and RUSTSEC-2023-0071 (`rsa`) behind `oidc` (authentication). **Decision:**
-  audit all features and waive with dates, or drop the features. *Verify:* the
-  `deny` stage names them.
+  and RUSTSEC-2023-0071 (`rsa`) behind `oidc` (authentication). *(done
+  2026-12-24)* The stage runs with `--all-features`, and the four are waived
+  with review dates in `ci/advisory-register.json`. *Verified:* before the
+  waivers the eleven services failed on exactly these; with them all 25 crates
+  pass.
 - [ ] **UPD-2 (M) P1** Organization and care-pathway updates, deletes and FHIR
   writes, care-pathway erase, patient-flow topology create and update, and its
   bed-request list and eligible reads take no record-level decision. The

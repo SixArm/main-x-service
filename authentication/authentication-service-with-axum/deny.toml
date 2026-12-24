@@ -16,6 +16,7 @@ yanked = "warn"
 ignore = [
     "RUSTSEC-2026-0620", # curve25519-dalek 4.x AVX-512 backend bug via rusty_paseto, fixed only in 5.1.0; the backend is opt-in and no build here sets it
     "RUSTSEC-2026-0543", # chrono (unmaintained, no patch), dev-only via axa-test -> axum-test -> expect-json
+    "RUSTSEC-2023-0071", # rsa 0.9 timing leak in private-key operations, only with the optional `oidc` feature, which verifies with the provider's public key and holds no RSA private key
 ]
 
 [licenses]

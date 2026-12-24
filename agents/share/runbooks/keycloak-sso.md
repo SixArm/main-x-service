@@ -60,16 +60,15 @@ certificate store, so a provider with a private CA needs that CA installed
 in the image.
 
 **Know what that build carries.** `--features oidc` brings in
-`openidconnect`, which depends on the `rsa` crate: `cargo deny --features
-oidc check` fails on **RUSTSEC-2023-0071** (the Marvin timing attack, which
-`security.md` §7 records as removed family-wide on 2026-08-21). This is not
-new (it fails at the commit that introduced `oidc`), and CI's `deny` stage
-runs only default features, so it does not show up there. The advisory
-concerns RSA private-key operations, and this service only *verifies* the
-provider's RS256 signatures, so exposure is probably small, but that is a
-judgement, not a verified result: a deployment that enables `oidc` should
-make that call deliberately (or accept it in its own `deny.toml`) rather than
-inherit it silently.
+`openidconnect`, which depends on the `rsa` crate and so on
+**RUSTSEC-2023-0071** (the Marvin timing attack, which `security.md` §7
+records as removed family-wide on 2026-08-21). The `deny` stage audits every
+feature since 2026-12-24, and the advisory is waived until 2027-03-24 in
+`ci/advisory-register.json`. It concerns RSA private-key operations, and this
+service only *verifies* the provider's RS256 signatures and holds no RSA
+private key, so exposure is probably small, but that is a judgement, not a
+verified result: a deployment that enables `oidc` should make that call
+deliberately.
 
 ### 2. Create the Keycloak client
 

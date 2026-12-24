@@ -287,7 +287,10 @@ belongs to whatever terminates TLS.
 > `default-features = false` without `auth`, and the one reference that
 > blocked it — `authentication-service`'s never-called
 > `Model::generate_jwt`, documented as scaffold parity — was
-> deleted. `cargo deny check` is clean across the tree.
+> deleted. `cargo deny check` is clean across the tree. *(2026-12-24:
+> `rsa` is back behind authentication's optional `oidc` feature, through
+> `openidconnect`. The stage now audits every feature, and
+> `ci/advisory-register.json` holds the dated waiver.)*
 >
 > Worth keeping in view: this is what a dependency-driven advisory looks
 > like when the vulnerable code is genuinely unreachable. The temptation

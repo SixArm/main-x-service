@@ -31,7 +31,7 @@
 # A local Postgres for any of this: scripts/test-db.sh up <crate-path>
 # starts the container declared by <crate-path>/compose.test.yaml, with
 # the same user/port CI provides.
-#   deny        cargo deny check      (where a deny.toml exists)
+#   deny        cargo deny --all-features check   (where a deny.toml exists)
 #   evidence    IEC 62304 artefacts: SBOM + requirement->test traceability
 #   fuzz        coverage-guided libFuzzer smoke run, FUZZ_SECONDS (default
 #               30) per target, for crates with a fuzz_targets/ directory
@@ -405,7 +405,9 @@ run_stage() {
         echo "  (no deny.toml)"
         return 0
       fi
-      ( cd "${_crate}" && cargo deny check )
+      # All features: an advisory behind an optional feature must be fixed or
+      # waived with a date (ci/advisory-register.json), not go unseen.
+      ( cd "${_crate}" && cargo deny --all-features check )
       ;;
     evidence)
       # IEC 62304 §8.1.2 / FD&C §524B. Only crates carrying the evidence

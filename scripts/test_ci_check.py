@@ -41,6 +41,29 @@ class CiCheckStageTests(unittest.TestCase):
                         self.assertIn(stage, made)
                         self.assertEqual("--locked" in made, locked, made)
 
+    def test_deny_audits_optional_features(self) -> None:
+        """Advisories behind `fluvio` and `oidc` once went unseen."""
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = Path(tmp) / "calls"
+            stub = Path(tmp) / "cargo"
+            stub.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\n', encoding="utf-8")
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}
+            run = subprocess.run(
+                [
+                    str(ROOT / "scripts" / "ci-check.sh"),
+                    "deny",
+                    "person/person-service-with-axum",
+                ],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            made = calls.read_text(encoding="utf-8").split()
+            self.assertEqual(made, ["deny", "--all-features", "check"])
+
     def test_rustdoc_runs_unless_a_crate_is_exempt(self) -> None:
         """Warnings are errors, and every exempt entry names a real crate."""
         listed = (ROOT / "ci" / "rustdoc-exempt.txt").read_text(encoding="utf-8")

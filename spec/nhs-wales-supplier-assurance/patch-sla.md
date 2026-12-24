@@ -12,7 +12,7 @@ Vulnerability remediation policy and time-to-patch record for the NHS Wales supp
 
 This policy covers all deployable software and build surfaces in this repository:
 
-- **Rust crates** (`cargo-deny` advisory checks in `scripts/ci-check.sh deny`, Dependabot alerts and weekly dependency PRs).
+- **Rust crates** (`cargo-deny` advisory checks in `scripts/ci-check.sh deny`, with every optional feature on since 2026-12-24, Dependabot alerts and weekly dependency PRs).
 - **Front-end SvelteKit applications** (Dependabot npm security updates and license checks via `scripts/check-front-end-licenses.py`).
 - **Container images** (Trivy OS + language-package scans in `.github/workflows/container-scan.yml` and `.woodpecker.yml` via `scripts/scan-container-images.py` and `ci/container-scan-ignore.json`).
 
@@ -58,13 +58,16 @@ Starting with the two advisories flagged open on 2026-11-20 (`RUSTSEC-2026-0543`
 | `RUSTSEC-2026-0382` | `rustls-webpki` | high | 30 d | 2026-10-20 | 2026-10-21 | 1 d | — | `39843368b` | **patched** — upgraded `rustls-webpki` to `0.103.16`. |
 | `RUSTSEC-2026-0285` | `rustls` | medium | 90 d | 2026-09-14 | 2026-09-17 | 3 d | — | `a78db78bc`, `449d276d0` | **patched** — bumped `rustls` to `0.23.45`. |
 | `RUSTSEC-2026-0258` | `h2` | high | 30 d | 2026-08-17 | 2026-08-21 | 4 d | — | `2c9205651` | **patched** — upgraded `h2` to `0.4.16`. |
-| `RUSTSEC-2023-0071` | `rsa` | medium | 90 d | 2026-07-13 | 2026-08-21 | 39 d | — | `23aa227f4` | **removed** — eliminated transitive `rsa` dependency by removing unused `axa` JWT feature rather than suppressing. |
+| `RUSTSEC-2023-0071` | `rsa` | medium | 90 d | 2026-09-29 | 2026-12-24 | 86 d | 2027-03-24 | — | **waived** — removed on 2026-08-21 (`23aa227f4`, 39 d) with axa's JWT feature; `openidconnect` brought it back behind the optional `oidc` feature, which no published image enables. It leaks through private-key operations, and the service only verifies with the provider's public key. |
 | `RUSTSEC-2026-0195` | `quick-xml` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **removed** — left every lockfile on 2026-11-05 with the move to axa; ignore deleted 2026-12-24. |
 | `RUSTSEC-2024-0449` | `unsafe-libyaml` | unmaintained | 180 d | 2026-11-03 | 2026-11-03 | 0 d | 2027-05-02 | `3a8cf36ad` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
 | `RUSTSEC-2024-0437` | `protobuf` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **patched** — every lockfile that holds it has `3.7.2`; ignore deleted 2026-12-24. |
 | `RUSTSEC-2024-0436` | `paste` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
 | `RUSTSEC-2024-0384` | `instant` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
 | `RUSTSEC-2024-0370` | `proc-macro-error` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **removed** — in no lockfile; ignore deleted 2026-12-24. |
+| `RUSTSEC-2025-0134` | `rustls-pemfile` | unmaintained | 180 d | 2026-12-24 | 2026-12-24 | 0 d | 2027-06-22 | — | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
+| `RUSTSEC-2026-0441` | `pin-utils` | unmaintained | 180 d | 2026-12-24 | 2026-12-24 | 0 d | 2027-06-22 | — | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
+| `RUSTSEC-2026-0542` | `humantime` | unmaintained | 180 d | 2026-12-24 | 2026-12-24 | 0 d | 2027-06-22 | — | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
 
 ## 5. Verification
 
