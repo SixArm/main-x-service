@@ -81,10 +81,6 @@ prometheus = "0.14"
 # the evidence API is published.
 place-matcher = { path = "../place-matcher-rust-crate" }
 
-# Geo
-geo = "0.34"
-haversine = "0.2"
-
 # Security
 # Offline PASETO v4.public verification of authentication-service tokens
 # against its published Ed25519 key set (`/.well-known/paseto-keys`) — no

@@ -29,6 +29,10 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-07). The rules, from the
   row commit in the same transaction as the `things` row they describe;
   a merge's survivor update, child replacement, duplicate soft delete
   and both outbox rows commit together.
+- **An update writes only a live row.** Its `UPDATE` has `is_deleted = false` in the
+  `WHERE` clause, because the caller's own check runs before the
+  transaction. A thing deleted or merged away since then is `404`, on
+  `/api/things` and `/fhir/Device`, and stays deleted.
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model. axa enables sqlx's `chrono`, and enabling `time` as
   well makes sqlx 0.9.0's macros warn on every timestamp column. Every

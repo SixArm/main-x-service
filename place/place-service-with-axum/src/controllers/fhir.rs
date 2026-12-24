@@ -233,6 +233,14 @@ async fn update(
     };
     let stored = match state.place_repository.update(&place).await {
         Ok(s) => s,
+        // Deleted or merged away since the read above.
+        Err(crate::Error::NotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("Location/{id} not found"),
+            );
+        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,

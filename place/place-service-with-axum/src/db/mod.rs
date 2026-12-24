@@ -1130,7 +1130,7 @@ async fn update_place_row(conn: &mut PgConnection, row: &PlaceRow) -> Result<()>
              smoking_allowed = $23, maximum_attendee_capacity = $24, is_deleted = $25,
              content_hash = $26, content_hash_sha3 = $27, content_mac = $28,
              deleted_at = $29, updated_at = $30
-         WHERE id = $1",
+         WHERE id = $1 AND is_deleted = false",
         row.id,
         row.name,
         row.alternate_name,
@@ -1164,12 +1164,11 @@ async fn update_place_row(conn: &mut PgConnection, row: &PlaceRow) -> Result<()>
     )
     .execute(conn)
     .await?;
-    // The caller checked the row exists; one that vanished in between is
-    // an error, as it was when the ORM reported "no record updated".
+    // The caller's liveness check ran before its transaction. A place
+    // deleted or merged away since then is not found, rather than brought
+    // back by the deletion columns written above.
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "place not updated: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     Ok(())
 }

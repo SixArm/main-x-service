@@ -8,6 +8,15 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — an update racing a delete restored the record
+
+- A `PUT` on `/api/places` or `/fhir/Location` that ran while the place was being
+  deleted or merged away brought it back. It is now a `404`.
+
+### Removed — unused dependencies
+
+- `geo` and `haversine`, which nothing used. Distances come from `src/models/geo.rs`.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

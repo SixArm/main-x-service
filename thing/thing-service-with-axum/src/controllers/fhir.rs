@@ -219,6 +219,14 @@ async fn update(Path(id): Path<String>, State(state): State<AppState>, body: Byt
     thing.id = uuid;
     let stored = match state.thing_repository.update(&thing).await {
         Ok(s) => s,
+        // Deleted or merged away since the read above.
+        Err(crate::Error::NotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("Device/{id} not found"),
+            );
+        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,

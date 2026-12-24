@@ -22,6 +22,10 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-07). The rules, from the
   `&mut PgConnection` (or `axa::sqlx::Db`), so it runs inside the
   caller's transaction. Each write's child rows and its `event_outbox`
   row commit in the same transaction as the `places` row they describe.
+- **An update writes only a live row.** Its `UPDATE` has `is_deleted = false` in the
+  `WHERE` clause, because the caller's own check runs before the
+  transaction. A place deleted or merged away since then is `404`, on
+  `/api/places` and `/fhir/Location`, and stays deleted.
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model. axa enables sqlx's `chrono`, and enabling `time` as
   well makes sqlx 0.9.0's macros warn on every timestamp column. `NUMERIC`

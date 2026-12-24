@@ -690,7 +690,7 @@ async fn update_thing_row(
              content_hash = $12, content_hash_sha3 = $13, content_mac = $14,
              deleted_at = $15, updated_at = $16,
              created_at = COALESCE($17, created_at)
-         WHERE id = $1",
+         WHERE id = $1 AND is_deleted = false",
         row.id,
         row.name,
         row.description,
@@ -711,12 +711,11 @@ async fn update_thing_row(
     )
     .execute(conn)
     .await?;
-    // A row that vanished is an error, as it was when the ORM reported
-    // "no record updated".
+    // The caller's liveness check ran before its transaction. A thing
+    // deleted or merged away since then is not found, rather than brought
+    // back by the deletion columns written above.
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "thing not updated: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     Ok(())
 }

@@ -8,6 +8,15 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — an update racing a delete restored the record
+
+- A `PUT` on `/api/things` or `/fhir/Device` that ran while the thing was being
+  deleted or merged away brought it back. It is now a `404`.
+
+### Removed — an unused dependency
+
+- `bigdecimal`, which nothing used.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections
