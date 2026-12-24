@@ -15,7 +15,7 @@
 ## Handoff — 2026-12-07
 
 **Later work:** the 2026-12-24 dependency update and review is Phase 21, which
-lists what it left open (UPD-1 to UPD-11). LCI-8 is partly done: the hosted
+lists what is still open (UPD-11 to UPD-16). LCI-8 is partly done: the hosted
 MSRV matrix skips exempt crates.
 
 **Work in progress: none.** Everything started is committed and pushed to
@@ -9948,38 +9948,82 @@ worker and patient-flow need `destructive` (`access=admin` by default).
   with review dates in `ci/advisory-register.json`. *Verified:* before the
   waivers the eleven services failed on exactly these; with them all 25 crates
   pass.
-- [ ] **UPD-2 (M) P1** Organization and care-pathway updates, deletes and FHIR
+- [x] **UPD-2 (M) P1** Organization and care-pathway updates, deletes and FHIR
   writes, care-pathway erase, patient-flow topology create and update, and its
   bed-request list and eligible reads take no record-level decision. The
   per-record audit reads of organization and care-pathway withhold payloads
-  but still list the rows to a denied caller. *Verify:* a `resource.*` deny
-  refuses each.
-- [ ] **UPD-3 (M) P2** A merge reads both records before it locks them, so an
+  but still list the rows to a denied caller. *(done 2026-12-24)* Each now
+  decides on the stored record, writes under its row lock. Three gaps found on
+  the way are closed too: a masked caller could `PUT` the masked view back over
+  the real values, bulk jobs ran with no caller's rights, and any reader could
+  list every bulk job (organization, care-pathway, case, person). *Verified:*
+  request tests that failed before.
+- [x] **UPD-3 (M) P2** A merge reads both records before it locks them, so an
   edit committed in between is overwritten; soft deletes filter on `id` alone
   in several services; the merge-history row is written after the merge
-  commits. *Verify:* two-connection tests.
-- [ ] **UPD-4 (M) P1** Erasure leaves data copied elsewhere: a merge survivor's
-  payload, the survivor's audit rows, and `event_outbox`. *Verify:* a search
-  of every table for the erased value finds nothing.
-- [ ] **UPD-5 (M) P2** Course merge moves neither instances nor syllabus
+  commits. *(done 2026-12-24)* All nine registries now lock, then read, then
+  fold, and commit the history row with the merge; a second delete is `404`
+  and sends no event (`agents/share/merge.md`). Where the batch scan merges a
+  pair itself (course, event), it scores the pair again under the lock. *Verified:* two-connection tests in each service.
+- [x] **UPD-4 (M) P1** Erasure leaves data copied elsewhere: a merge survivor's
+  payload, the survivor's audit rows, and `event_outbox`. *(done 2026-12-24)* Person,
+  worker, case and care-pathway clear the outbox and the review evidence,
+  withdraw the links and announce it. Merged records are not erased: the
+  response names them in `also_held_by` for the caller to act on. *Verified:*
+  a search of every table for the erased value in person, worker and case;
+  care-pathway's test covers its outbox. What is left is UPD-13.
+- [x] **UPD-5 (M) P2** Course merge moves neither instances nor syllabus
   sections (its FR-8), and an automatic merge is not counted in
-  `course_merged_total`.
-- [ ] **UPD-6 (S) P2** Person and worker merge responses are unmasked, and
-  `/audit/disclosures` is `404` for a deleted record.
-- [ ] **UPD-7 (S) P2** Authentication: an OIDC claim map revokes the user's other
+  `course_merged_total`. *(done 2026-12-24)* Live instances, syllabus sections
+  and links move in the merge transaction and are listed in the merge record;
+  automatic merges are counted. *Verified:* `tests/merge_children.rs`.
+- [x] **UPD-6 (S) P2** Person and worker merge responses are unmasked, and
+  `/audit/disclosures` is `404` for a deleted record. *(done 2026-12-24)* The
+  survivor in a merge response follows the caller's read, and is `null` when
+  that is denied; both merge pages handle it. *Verified:* tests that failed
+  before.
+- [x] **UPD-7 (S) P2** Authentication: an OIDC claim map revoked the user's other
   sessions at every sign-in, changed or not; a map whose keys are all invalid
-  clears the user's attributes; `cargo doc --features oidc` fails on two links.
-- [ ] **UPD-8 (S) P2** Case-folder: a Thing Service error on volume create reads
-  as a title `422`; a failed worker lookup falls back to the typed name;
-  `remove_folder` ignores write failures; `rename` turns any error into `404`.
-- [ ] **UPD-9 (S) P3** Front ends: organization's list search filters only the
-  loaded rows; `checkDuplicates()` is mistyped, and unused, in worker, event,
-  place and thing; person and worker review pages offer Load more wrongly; the
-  case board hides custom statuses.
-- [ ] **UPD-10 (S) P2** Patient-flow now refuses a second active stay and a
+  cleared the user's attributes; `cargo doc --features oidc` failed on two
+  links. *(done 2026-12-24)* Sessions are revoked only on a real change, and
+  such a map refuses the sign-in. Account erasure also clears the email and
+  name from attribute-grant text and its audit rows. *Verified:* five new
+  database tests failed before.
+- [x] **UPD-8 (S) P2** Case-folder: a Thing Service error on volume create read
+  as a title `422`; a failed worker lookup fell back to the typed name;
+  `remove_folder` ignored write failures; `rename` turned any error into
+  `404`. *(done 2026-12-24)* Each now answers `503`, as does place create.
+  *Verified:* six new request tests failed before.
+- [x] **UPD-9 (S) P3** Front ends: organization's list search filtered only the
+  loaded rows; `checkDuplicates()` was mistyped, and unused, in worker, event,
+  place and thing; person and worker review pages offered Load more wrongly; the
+  case board hid custom statuses. *(done 2026-12-24)* Care-pathway's search had
+  the same fault. Every review page and paged list also drops an answer to a
+  replaced filter or search. *Verified:* page tests that failed before, and
+  the Playwright suites.
+- [x] **UPD-10 (S) P2** Patient-flow now refuses a second active stay and a
   topology delete that strands beds, but does not repair rows that already
-  exist.
+  exist. *(closed 2026-12-24, no repair written)* At the move to sqlx there was
+  no deployed data to preserve. A deployment with data from before this change
+  should look for both kinds of row; none was checked here.
 - [ ] **UPD-11 (S) P3** The nine matchers use `serde_json` only in tests and doc
   examples. Moving it to dev-dependencies would drop its
   `arbitrary_precision` feature from whatever embeds them, so check number
   round-trips in each service first.
+- [ ] **UPD-12 (S) P2** Patient-flow's site capacity tiles and Prometheus gauges
+  count wards the caller may not read. *Verify:* a `resource.*` deny on a ward
+  leaves it out of the tiles.
+- [ ] **UPD-13 (M) P2** Erasure still leaves: bulk artifact files, until they
+  expire; free text in care-pathway's merge `reason`; the recent-events buffer
+  of other replicas, and of this one when a write's in-memory event is published
+  just after the buffer was cleared. In worker, assessment audit rows are written
+  after their commit, so one can land after the erasure redacted the rest.
+- [ ] **UPD-14 (S) P2** `also_held_by` can miss a record merged before
+  2026-12-24. In case the history row was written after the merge and could
+  fail. In person and worker only the survivor held the merge link, and a `PUT`
+  without it, or an erasure, deleted it.
+- [ ] **UPD-15 (M) P2** Person, worker, place, thing and organization mark a
+  proven pair `automerged` without merging it, and only `pending` rows can be
+  decided, so the pair leaves the queue still duplicated. Either merge it, as
+  course and event do, or leave it `pending`.
+- [ ] **UPD-16 (S) P3** Event keeps no merge-history row.

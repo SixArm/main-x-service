@@ -83,10 +83,16 @@ CREATE TABLE bulk_jobs (
     error_report_url TEXT,              -- downloadable per-row errors (§7)
     created_at    TIMESTAMPTZ NOT NULL,
     updated_at    TIMESTAMPTZ NOT NULL,
-    expires_at    TIMESTAMPTZ,          -- artifact + row TTL
-    UNIQUE (entity, kind, idempotency_key)   -- retried submit ⇒ same job
+    expires_at    TIMESTAMPTZ           -- artifact + row TTL
 );
+-- retried submit ⇒ same job
+CREATE UNIQUE INDEX bulk_jobs_idempotency_idx
+    ON bulk_jobs (entity, kind, actor, idempotency_key) NULLS NOT DISTINCT
+    WHERE idempotency_key IS NOT NULL;
 ```
+
+An idempotency key is its sender's own: an equal key from another caller starts
+another job.
 
 Artifacts (the uploaded file, the export output, the error report) live in an
 object store (S3-compatible in deployment, local fs in dev — config-driven,
@@ -121,6 +127,10 @@ GET    /api/<plural>/bulk-jobs      list (filter by kind/status); GET .../{id} f
   everything matching X"), an optional field projection, an
   `include_soft_deleted` flag (default `false`, gated), and a
   `masking_profile` (§8).
+- **A job is its submitter's.** While enforcement is on, its status, its
+  artifacts and its place in the list are for its submitter, or a caller the
+  policy allows destructive actions on no particular record. Anyone else gets
+  the `404` an unknown id gets.
 
 ## 5. File formats
 
@@ -223,6 +233,12 @@ parse + validate (same validators as single create; §7 on failure)
 - **`provenance = import`** tags review-queue items (and matches the
   cross-service-linking provenance vocabulary) so operators can tell bulk-
   sourced candidates from interactive ones.
+- **A job acts with its submitter's rights.** The submitter's claims are kept in
+  `bulk_jobs.params.caller`, without the session id or display name. A row that
+  would replace a stored record takes the record-level `write` decision on it,
+  and a refusal is an error-report row with code `forbidden`. A job queued
+  before this change has no stored caller, so with enforcement on its updates to
+  stored records are refused.
 - **Dry-run** runs parse + validate + dedupe-classification and returns the
   would-be counts and error report without committing.
 
@@ -244,7 +260,9 @@ parse + validate (same validators as single create; §7 on failure)
 - **Authorisation + masking match the read API** ([privacy.md](privacy.md)).
   A `masking_profile` selects masked (default) vs full output; full /
   unmasked export requires elevated authorisation — a bulk export must never
-  reveal more than the caller could read one record at a time.
+  reveal more than the caller could read one record at a time. So an export
+  leaves out records its submitter may not read, and masks those masked for the
+  submitter whatever profile was asked for.
 - **`include_soft_deleted`** defaults `false` and is gated; soft-deleted rows
   are exported only with explicit authorisation.
 - **Filtered** via the entity's existing list/search query, so exports are

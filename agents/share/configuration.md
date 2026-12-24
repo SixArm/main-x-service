@@ -61,10 +61,10 @@ table).
 | `<P>_AUDIT_ADDRESS_RETENTION_DAYS` | `7` | person, worker, and authentication (`AUTH_`): days a client address stays on an audit row or session before a sweep removes it. `0` keeps nothing past the next hourly sweep. Anything but a whole number stops boot. The row and its hash chain stay. |
 | `PORT` | `8080` (person, worker, place, thing, event) · `8084` (course) · `5150` (organization, care-pathway, case, portfolio, authentication) · `5160` (link-graph) | `server.port` |
 | `HOST` | `http://localhost` | `server.host` |
-| `DB_CONNECT_TIMEOUT` | `500` (ms) | Pool connect timeout — organization, care-pathway, case, portfolio, authentication, link-graph, course only; person/worker/place/thing/event hardcode this |
-| `DB_IDLE_TIMEOUT` | `500` (ms) | Pool idle timeout — same six crates |
-| `DB_MIN_CONNECTIONS` | `2` (course/link-graph: `1`) | Pool floor — same six |
-| `DB_MAX_CONNECTIONS` | `20` (link-graph: `10`) | Pool ceiling — same six |
+| `DB_CONNECT_TIMEOUT` | `5000` (ms) | How long a request waits for a pooled connection before it fails. Every service |
+| `DB_IDLE_TIMEOUT` | `600000` (ms) | How long an idle pooled connection stays open. Every service |
+| `DB_MIN_CONNECTIONS` | `2` in production, `1` elsewhere | Pool floor, never above the ceiling. Every service |
+| `DB_MAX_CONNECTIONS` | `20` in production; elsewhere `5` (person, worker, place, thing, event, course) or `1` | Pool ceiling, per process. Every service |
 | `SMTP_HOST` / `SMTP_PORT` | `localhost` / `587` | Mailer transport — organization, care-pathway, case, portfolio, authentication only (person/worker/place/thing/event/course/link-graph disable mail or have no mailer block at all) |
 | `SMTP_USER` / `SMTP_PASSWORD` | `""` / `""` | Mailer auth — same five crates. |
 
