@@ -122,7 +122,9 @@ pub trait CourseRepository: Send + Sync {
     /// outbox transport this enqueues a `Merged` outbox row for the
     /// survivor (carrying the duplicate's pid via `merged_from`) and a
     /// `Deleted` outbox row for the duplicate on the same transaction.
-    /// Returns the reloaded survivor.
+    /// Returns the reloaded survivor, or [`crate::Error::Conflict`],
+    /// having written nothing, when either course was deleted since the
+    /// caller read it.
     async fn merge(&self, survivor: &Course, duplicate_id: &Uuid) -> Result<Course>;
 
     // Persisted review queue (T-27, `course_match_scores`).
@@ -665,6 +667,13 @@ impl CourseRepository for PgCourseRepository {
         // both outbox rows — commits (or rolls back) under one transaction.
         let mut txn = self.db.begin().await?;
 
+        // SEC-B5: the merge was computed from unlocked reads, so lock both
+        // rows before writing and check under the lock that both are still
+        // active. Otherwise two concurrent merges of one duplicate both
+        // apply, and "B into A" racing "A into B" deletes both. The loser
+        // gets `Conflict` (409) and writes nothing.
+        lock_merge_participants(&mut txn, survivor.id, *duplicate_id).await?;
+
         // Apply the survivor's parent + child rows (shared with `update`).
         apply_course_update(&mut txn, survivor).await?;
 
@@ -885,6 +894,38 @@ pub async fn rows_for_verification(db: &PgPool, limit: u64) -> Result<Vec<Course
     Ok(rows)
 }
 
+/// Lock a merge's two rows `FOR UPDATE`, in id order so two merges of the
+/// same pair in opposite directions cannot deadlock, then require both to
+/// be active. Returns [`crate::Error::Conflict`] when either was deleted
+/// since the caller read it, and the caller's transaction then writes
+/// nothing.
+async fn lock_merge_participants(
+    conn: &mut PgConnection,
+    survivor_id: Uuid,
+    duplicate_id: Uuid,
+) -> Result<()> {
+    let mut ids = [survivor_id, duplicate_id];
+    ids.sort();
+    for id in ids {
+        sqlx::query_scalar!("SELECT id FROM courses WHERE id = $1 FOR UPDATE", id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
+    let active = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "active!" FROM courses WHERE id = ANY($1) AND deleted_at IS NULL"#,
+        &ids[..],
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if active == 2 {
+        Ok(())
+    } else {
+        Err(crate::Error::Conflict(format!(
+            "course {survivor_id} or {duplicate_id} is no longer active (merged or deleted meanwhile)"
+        )))
+    }
+}
+
 /// Apply the merged `course`'s parent-row update + wholesale child-row
 /// replacement on `conn`. Shared by [`CourseRepository::update`] and
 /// [`CourseRepository::merge`]: rewrites every column of the `courses`
@@ -1063,7 +1104,7 @@ async fn update_course_row(conn: &mut PgConnection, row: &CourseRow) -> Result<(
              interactivity_type = $19, course_code = $20, number_of_credits = $21,
              total_historical_enrollment = $22, status = $23, active = $24,
              provider_id = $25, created_at = $26, updated_at = $27, deleted_at = $28
-         WHERE id = $1",
+         WHERE id = $1 AND deleted_at IS NULL",
         row.id,
         row.name,
         row.content_hash,
@@ -1095,12 +1136,11 @@ async fn update_course_row(conn: &mut PgConnection, row: &CourseRow) -> Result<(
     )
     .execute(conn)
     .await?;
-    // A row that vanished is an error, as it was when the ORM reported
-    // "no record updated".
+    // The caller's liveness check ran before its transaction. A course
+    // deleted or merged away since then is not found, rather than brought
+    // back by the `deleted_at` written above.
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "course not updated: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     Ok(())
 }
@@ -1396,7 +1436,7 @@ async fn update_instance_row(conn: &mut PgConnection, row: &CourseInstanceRow) -
              enrollment_opens = $10, enrollment_closes = $11, schedule_start_date = $12,
              schedule_end_date = $13, schedule_time_zone = $14, schedule_recurrence = $15,
              created_at = $16, updated_at = $17, deleted_at = $18
-         WHERE id = $1",
+         WHERE id = $1 AND deleted_at IS NULL",
         row.id,
         row.course_id,
         row.name,
@@ -1418,11 +1458,9 @@ async fn update_instance_row(conn: &mut PgConnection, row: &CourseInstanceRow) -
     )
     .execute(conn)
     .await?;
-    // As under the ORM, an update that touches no row is an error.
+    // Deleted since the caller's check, as in `update_course_row`.
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "course instance not updated: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     Ok(())
 }
@@ -2009,5 +2047,60 @@ mod outbox_atomicity_tests {
             1,
             "one deleted outbox row for duplicate"
         );
+    }
+
+    /// SEC-B5: a merge locks both rows and rechecks them under the lock.
+    /// Here another transaction is soft-deleting the duplicate and holds
+    /// its row; the merge waits for it, then finds the duplicate gone and
+    /// answers `Conflict` without writing the survivor.
+    #[tokio::test]
+    #[ignore = "requires a running PostgreSQL via DB_URL"]
+    async fn a_merge_waits_for_a_concurrent_delete_and_then_refuses() {
+        let db = connect().await;
+        let repo = PgCourseRepository::new(db.clone());
+        let survivor = repo.create(&Course::new("Race Survivor")).await.unwrap();
+        let duplicate = repo.create(&Course::new("Race Duplicate")).await.unwrap();
+
+        let mut other = db.begin().await.unwrap();
+        super::mark_course_deleted(&mut other, duplicate.id)
+            .await
+            .unwrap();
+
+        let mut renamed = survivor.clone();
+        renamed.name = "Race Survivor, merged".into();
+        let merger = PgCourseRepository::new(db.clone());
+        let dup_id = duplicate.id;
+        let merge = tokio::spawn(async move { merger.merge(&renamed, &dup_id).await });
+
+        // Wait, up to ten seconds, until Postgres reports a backend waiting
+        // on a lock held by `other`.
+        let mut blocked = false;
+        for _ in 0..200 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                blocked = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        other.commit().await.unwrap();
+
+        let result = merge.await.unwrap();
+        assert!(
+            blocked,
+            "the merge never waited on the duplicate's row lock"
+        );
+        assert!(
+            matches!(result, Err(crate::Error::Conflict(_))),
+            "expected Conflict, got {result:?}"
+        );
+        let stored = repo.get_by_id(&survivor.id).await.unwrap().unwrap();
+        assert_eq!(stored.name, "Race Survivor", "the survivor was not written");
     }
 }

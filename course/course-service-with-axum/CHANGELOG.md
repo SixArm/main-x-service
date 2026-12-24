@@ -9,6 +9,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — an update racing a delete restored the record
+
+- A `PUT` on a course (`/api/courses` or `/fhir/Basic`) or on an instance
+  that ran while it was being deleted, or the course merged away, brought it
+  back. It is now a `404`.
+
+### Fixed — batch deduplicate lost data when a course had two duplicates
+
+- The second automatic merge overwrote what the first had transferred to the
+  survivor. Both are now kept.
+- An automatic merge is one transaction and emits `merged` under the outbox
+  transport. A pair either side of which was just deleted is skipped.
+
+### Fixed — concurrent merges of one course
+
+- A merge locks both courses and checks that both are still active. When one
+  is not, it writes nothing and answers `409`.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

@@ -1117,7 +1117,7 @@ async fn apply_update_rows(conn: &mut PgConnection, event: &Event) -> Result<()>
              maximum_virtual_attendee_capacity = $24, remaining_attendee_capacity = $25,
              super_event_id = $26, updated_at = $27, updated_by = $28, deleted_at = $29,
              deleted_by = $30
-         WHERE id = $1",
+         WHERE id = $1 AND deleted_at IS NULL",
         row.id,
         row.active,
         row.name,
@@ -1151,10 +1151,11 @@ async fn apply_update_rows(conn: &mut PgConnection, event: &Event) -> Result<()>
     )
     .execute(&mut *conn)
     .await?;
-    // A row that does not exist is an error, worded as the ORM's
-    // "no record updated" was.
+    // The caller's liveness check ran before its transaction. An event
+    // deleted or merged away since then is not found, rather than brought
+    // back by the deletion columns written above.
     if done.rows_affected() == 0 {
-        return Err(not_updated());
+        return Err(crate::Error::EventNotFound(event.id.to_string()));
     }
 
     // Replace child rows wholesale.
@@ -1248,7 +1249,7 @@ async fn apply_soft_delete_row(conn: &mut PgConnection, id: &Uuid) -> Result<()>
     PgEventRepository::stamp_digests(conn, id).await
 }
 
-/// The error an update or soft delete that matched no row returns,
+/// The error a soft delete that matched no row returns,
 /// with the message the ORM used for it.
 fn not_updated() -> crate::Error {
     crate::Error::Database("None of the records are updated".into())

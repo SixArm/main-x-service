@@ -125,3 +125,84 @@ async fn an_update_does_not_bring_a_deleted_record_back() {
     let (status, _) = call(&app, "PUT", &format!("/api/events/{}", uuid::Uuid::new_v4()), Some(&json!({ "id": "00000000-0000-0000-0000-000000000000", "active": true, "name": name, "start_date": "2026-06-01T18:00:00Z", "end_date": "2026-06-01T20:00:00Z", "event_status": "scheduled", "event_attendance_mode": "offline", "event_type": "conference", "all_day": false }))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an unknown id");
 }
+
+/// `PUT` the record at `uri` back while another transaction, which holds its
+/// row, is deleting it: the update's own check still sees it live, then waits
+/// for the row until the delete commits.
+async fn put_racing_a_delete(
+    app: &axum::Router,
+    uri: &str,
+    delete: &'static str,
+    id: uuid::Uuid,
+) -> (StatusCode, Value) {
+    let (status, record) = call(app, "GET", uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    let url = std::env::var("DB_URL").expect("DB_URL");
+    let db = sqlx::PgPool::connect(&url).await.unwrap();
+    let mut deleter = db.begin().await.unwrap();
+    sqlx::query(delete)
+        .bind(id)
+        .execute(&mut *deleter)
+        .await
+        .unwrap();
+
+    let (app, uri) = (app.clone(), uri.to_string());
+    let put = tokio::spawn(async move { call(&app, "PUT", &uri, Some(&record)).await });
+    // Wait, up to ten seconds, until Postgres reports a backend waiting on
+    // a lock.
+    let mut blocked = false;
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    deleter.commit().await.unwrap();
+    let answer = put.await.unwrap();
+    assert!(blocked, "the update never waited on the deleted row's lock");
+    answer
+}
+
+/// The update filtered on the id alone after a check made before its
+/// transaction, so one racing a delete brought the record back.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn an_update_racing_a_delete_does_not_bring_the_record_back() {
+    let app = app().await;
+    for base in ["/api/events", "/fhir/Appointment"] {
+        let name = format!("{} raced", uuid::Uuid::new_v4().simple());
+        let (status, created) = call(
+            &app,
+            "POST",
+            "/api/events",
+            Some(&json!({ "id": "00000000-0000-0000-0000-000000000000", "active": true, "name": name, "start_date": "2026-06-01T18:00:00Z", "end_date": "2026-06-01T20:00:00Z", "event_status": "scheduled", "event_attendance_mode": "offline", "event_type": "conference", "all_day": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let id: uuid::Uuid = created["id"].as_str().unwrap().parse().unwrap();
+        let (status, body) = put_racing_a_delete(
+            &app,
+            &format!("{base}/{id}"),
+            "UPDATE events SET deleted_at = now() WHERE id = $1",
+            id,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{base}: {body}");
+        assert!(deleted_at(id).await.is_some(), "{base}: still deleted");
+        assert_eq!(
+            call(&app, "GET", &format!("/api/events/{id}"), None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND,
+            "{base}: still deleted"
+        );
+    }
+}

@@ -9,8 +9,8 @@
 | FR-5 | `GET /api/courses/search` MUST page by signed cursor (`limit` default 20, at most 500, `cursor`, `Link: rel="next"`; anything else is a `422`) and support `q`, `fuzzy`, `phonetic`, `educational_level`, `language`, `provider_id`, `mask_sensitive`. |
 | FR-6 | `POST /api/courses/match` MUST score the request against blocked candidates and return ranked `MatchResult[]`. |
 | FR-7 | `POST /api/courses/check-duplicates` MUST run the same blocker + scorer as FR-1 but never write. |
-| FR-8 | `POST /api/courses/merge` MUST fold the duplicate into the main course (transfer identifiers, instances, syllabus, links), then soft-delete the duplicate, record a `MergeRecord`. |
-| FR-9 | `POST /api/courses/deduplicate` MUST scan the index in batch, queue uncertain matches, and auto-merge a pair only when its score is at or above `auto_merge_threshold` **and** its evidence is `proven` (§6.1); a `consistent` or `contradicted` pair MUST be queued as `Pending` whatever its score. |
+| FR-8 | `POST /api/courses/merge` MUST fold the duplicate into the main course (transfer identifiers, instances, syllabus, links), then soft-delete the duplicate, record a `MergeRecord`. When either course was deleted or merged meanwhile it MUST write nothing and return `409`. |
+| FR-9 | `POST /api/courses/deduplicate` MUST scan the index in batch, queue uncertain matches, and auto-merge a pair only when its score is at or above `auto_merge_threshold` **and** its evidence is `proven` (§6.1); a `consistent` or `contradicted` pair MUST be queued as `Pending` whatever its score. An auto-merge MUST read both courses afresh, so a survivor keeps what earlier merges in the scan gave it, MUST use FR-8's one-transaction merge, and MUST skip a pair either side of which is no longer active. |
 | FR-10 | `GET /api/courses/{id}/instances` MUST list all instances ordered by `schedule.start_date DESC NULLS LAST`. |
 | FR-11 | `POST /api/courses/{id}/instances` MUST create a new instance, validate FR-26..FR-28. |
 | FR-12 | `PUT /api/courses/{id}/instances/{instance_id}` MUST replace the instance. |

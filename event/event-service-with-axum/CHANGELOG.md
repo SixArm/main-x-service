@@ -8,6 +8,11 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — an update racing a delete restored the record
+
+- A `PUT` on `/api/events` or `/fhir/Appointment` that ran while the event was being
+  deleted or merged away brought it back. It is now a `404`.
+
 ### Fixed — a missing search index directory
 
 - The service creates `SEARCH_INDEX_PATH` at boot. It failed to start when the

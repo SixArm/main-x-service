@@ -38,8 +38,15 @@ The rules, from the family's `spec/tech-stack/index.md` §5.2:
   together.
 - **Full-row updates stay full-row.** A course or instance update
   writes every column, `created_at` included; a soft delete writes only its tombstone
-  columns. An update or soft delete that matches no row is still an
-  error (`Error::Database`, `500`).
+  columns. A soft delete that matches no row is still an error
+  (`Error::Database`, `500`).
+- **An update writes only a live row.** The course and instance `UPDATE`s
+  have `deleted_at IS NULL` in the `WHERE` clause, because the caller's
+  own check runs before the transaction. A record deleted or merged away
+  since then is `404` (`Error::NotFound`) and stays deleted.
+- **A merge locks both rows** `FOR UPDATE`, in id order, and requires both
+  to be active under the lock. Otherwise it writes nothing and is
+  `Error::Conflict` (`409`).
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model, so the persistence boundary no longer converts to
   the `time` crate (only the outbox's pure envelope→row mapping still

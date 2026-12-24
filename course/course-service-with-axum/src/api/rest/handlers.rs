@@ -880,6 +880,7 @@ pub async fn match_course(
     responses(
         (status = 200, body = MergeResponse),
         (status = 404),
+        (status = 409, description = "Either course was merged or deleted meanwhile"),
         (status = 422),
     ),
     tag = "matching",
@@ -1264,16 +1265,17 @@ async fn run_batch_dedup(
                 if disposition == DedupDisposition::Skip {
                     continue;
                 }
-                response.duplicates_found += 1;
-
                 let status = if disposition == DedupDisposition::AutoMerge {
-                    auto_merge(state, probe, &candidate, r.score).await?;
+                    if !auto_merge(state, probe.id, candidate.id, r.score).await? {
+                        continue;
+                    }
                     soft_deleted.insert(candidate.id);
                     response.auto_merged += 1;
                     ReviewStatus::AutoMerged
                 } else {
                     ReviewStatus::Pending
                 };
+                response.duplicates_found += 1;
                 let item = batch_review_item(probe.id, candidate.id, r, status);
                 if status == ReviewStatus::AutoMerged {
                     merged_items.push(item);
@@ -1364,17 +1366,38 @@ fn dedup_disposition(
     }
 }
 
-/// Auto-merge `duplicate` into `main` inside the batch scan. Mirrors
-/// the side effects of `merge_courses` but is awaited inline so the
-/// dedup loop can keep accurate counters.
+/// Auto-merge the course `duplicate_id` into `main_id` inside the batch
+/// scan. Mirrors the side effects of `merge_courses` but is awaited
+/// inline so the dedup loop can keep accurate counters.
+///
+/// Both courses are read fresh here, never taken from the scan's page, so
+/// a survivor that already absorbed one duplicate in this scan keeps what
+/// it absorbed. Returns `false`, having written nothing, when either is no
+/// longer active.
 async fn auto_merge(
     state: &AppState,
-    main: &Course,
-    duplicate: &Course,
+    main_id: Uuid,
+    duplicate_id: Uuid,
     score: f64,
-) -> crate::Result<()> {
-    let (merged, transferred) = fold_duplicate_into_main(main, duplicate);
-    let updated = state.course_repository.update(&merged).await?;
+) -> crate::Result<bool> {
+    let Some(main) = state.course_repository.get_by_id(&main_id).await? else {
+        return Ok(false);
+    };
+    let Some(duplicate) = state.course_repository.get_by_id(&duplicate_id).await? else {
+        return Ok(false);
+    };
+    let (merged, transferred) = fold_duplicate_into_main(&main, &duplicate);
+    // The same one-transaction merge as `merge_courses`, with its row locks
+    // and its `Merged` and `Deleted` outbox rows.
+    let updated = match state.course_repository.merge(&merged, &duplicate.id).await {
+        Ok(updated) => updated,
+        // Deleted or merged by someone else since the reads above.
+        Err(crate::Error::Conflict(why)) => {
+            tracing::warn!("auto_merge skipped: {why}");
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
     if let Err(e) =
         crate::search::delete_off_runtime(&state.search_engine, &main.id.to_string()).await
     {
@@ -1389,7 +1412,6 @@ async fn auto_merge(
             .inc();
         tracing::warn!("auto_merge: reindex main failed: {e}");
     }
-    state.course_repository.soft_delete(&duplicate.id).await?;
     if let Err(e) =
         crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
     {
@@ -1416,7 +1438,7 @@ async fn auto_merge(
         state,
         "Course",
         updated.id,
-        Some(main),
+        Some(&main),
         &updated,
         EventKind::CourseUpdated,
     )
@@ -1425,7 +1447,7 @@ async fn auto_merge(
         state,
         "Course",
         duplicate.id,
-        Some(duplicate),
+        Some(&duplicate),
         EventKind::CourseDeleted,
     )
     .await;
@@ -1437,7 +1459,7 @@ async fn auto_merge(
         EventKind::CourseMerged,
     )
     .await;
-    Ok(())
+    Ok(true)
 }
 
 // ────────────────── Persisted review queue (T-27) ──────────────────

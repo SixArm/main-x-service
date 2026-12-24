@@ -24,8 +24,11 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-07). The rules, from the
   create's or update's child rows and its `event_outbox` row commit in
   the same transaction as the `events` row; a merge's survivor update,
   child replacement, duplicate soft delete and both outbox rows commit
-  together. An update or soft delete that matches no `events` row is an
-  error.
+  together. A soft delete that matches no `events` row is an error.
+- **An update writes only a live row.** Its `UPDATE` has `deleted_at IS NULL` in the
+  `WHERE` clause, because the caller's own check runs before the
+  transaction. An event deleted or merged away since then is `404`, on
+  `/api/events` and `/fhir/Appointment`, and stays deleted.
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model. axa enables sqlx's `chrono`, and enabling `time` as
   well makes sqlx 0.9.0's macros warn on every timestamp column. The

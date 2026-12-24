@@ -220,6 +220,8 @@ async fn update(
             }
             fhir_json(StatusCode::OK, &to_fhir_appointment(&stored))
         }
+        // Deleted or merged away since the read above.
+        Err(crate::Error::EventNotFound(_)) => not_found(&id),
         Err(e) => fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "exception",
