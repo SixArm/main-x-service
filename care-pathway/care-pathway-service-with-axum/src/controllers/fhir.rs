@@ -26,7 +26,7 @@ use axum::{
 use serde::Serialize;
 use sqlx::{Postgres, Transaction};
 
-use crate::auth::MaybeAuthUser;
+use crate::auth::{MaybeAuthUser, may_see_bulk_job};
 use crate::compliance::disclosure::{self, AccessContext};
 use crate::compliance::{bulk, smart};
 use crate::fhir::profile;
@@ -760,9 +760,13 @@ async fn export_kickoff(
 /// `GET /fhir/$export-status/{id}` — Bulk Data status poll.
 ///
 /// `200` with the completion manifest, or `404` when the job is unknown,
-/// expired, or was cancelled.
-async fn export_status(Path(id): Path<String>, State(ctx): State<AppContext>) -> Response {
-    let Some(job) = lookup_job(&ctx, &id).await else {
+/// another caller's, expired, or was cancelled.
+async fn export_status(
+    Path(id): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Response {
+    let Some(job) = lookup_job(&ctx, &caller, &id).await else {
         return fhir_error(
             StatusCode::NOT_FOUND,
             "not-found",
@@ -807,10 +811,14 @@ async fn export_status(Path(id): Path<String>, State(ctx): State<AppContext>) ->
 /// `DELETE /fhir/$export-status/{id}` — cancel an export.
 ///
 /// `202` on success (the IG's response for an accepted cancellation);
-/// `404` when the job is unknown or already expired. Cancelling releases
+/// `404` when the job is unknown, another caller's or already expired. Cancelling releases
 /// the payload immediately rather than waiting for the TTL.
-async fn export_cancel(Path(id): Path<String>, State(ctx): State<AppContext>) -> Response {
-    let Some(job) = lookup_job(&ctx, &id).await else {
+async fn export_cancel(
+    Path(id): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Response {
+    let Some(job) = lookup_job(&ctx, &caller, &id).await else {
         return fhir_error(
             StatusCode::NOT_FOUND,
             "not-found",
@@ -841,8 +849,9 @@ async fn export_cancel(Path(id): Path<String>, State(ctx): State<AppContext>) ->
 async fn export_file(
     Path((id, file)): Path<(String, String)>,
     State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
 ) -> Response {
-    let Some(job) = lookup_job(&ctx, &id).await else {
+    let Some(job) = lookup_job(&ctx, &caller, &id).await else {
         return fhir_error(
             StatusCode::NOT_FOUND,
             "not-found",
@@ -898,15 +907,22 @@ async fn export_file(
     }
 }
 
-/// Look up a live (non-expired) export job by its path segment.
+/// Look up a live (non-expired) export job `caller` may see
+/// ([`may_see_bulk_job`]) by its path segment.
 ///
-/// An unparseable id and an expired job are the same answer — `None` —
-/// because a client should not be able to tell a malformed id from one
-/// that has aged out.
-async fn lookup_job(ctx: &AppContext, id: &str) -> Option<crate::models::bulk_jobs::Model> {
+/// An unparseable id, an expired job and another caller's are the same
+/// answer — `None` — because a client should not be able to tell a
+/// malformed id from one that has aged out, or from one that is not theirs.
+async fn lookup_job(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    id: &str,
+) -> Option<crate::models::bulk_jobs::Model> {
     let uuid = uuid::Uuid::parse_str(id).ok()?;
     let job = JobModel::find_by_id(&ctx.db, uuid).await.ok()??;
-    (!job.is_expired(chrono::Utc::now())).then_some(job)
+    let shown =
+        !job.is_expired(chrono::Utc::now()) && may_see_bulk_job(caller, job.actor.as_deref());
+    shown.then_some(job)
 }
 
 /// The Bulk Data completion manifest for a finished job.

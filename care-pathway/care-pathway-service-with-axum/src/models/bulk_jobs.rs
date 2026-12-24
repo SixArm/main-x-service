@@ -198,10 +198,11 @@ impl Model {
     /// of a new insert ([`NATIVE_BULK_TTL_SECS`] — the native bulk
     /// import/export API, §13 T-10).
     ///
-    /// The `UNIQUE (entity, kind, idempotency_key)` constraint backstops
-    /// the check-then-insert race: on an insert failure with a key
-    /// present, the existing row is re-fetched and returned as the race
-    /// winner rather than propagating a spurious error.
+    /// A key is its `actor`'s own: it never finds another caller's job. The
+    /// unique index on `(entity, kind, actor, idempotency_key)` backstops
+    /// the check-then-insert race: on an insert failure with a key present,
+    /// the existing row is re-fetched and returned as the race winner rather
+    /// than propagating a spurious error.
     ///
     /// # Errors
     ///
@@ -219,7 +220,8 @@ impl Model {
         ttl_secs: i64,
     ) -> ModelResult<(Self, bool)> {
         if let Some(key) = idempotency_key
-            && let Some(existing) = Self::find_by_idempotency_key(db, entity, job_kind, key).await?
+            && let Some(existing) =
+                Self::find_by_idempotency_key(db, entity, job_kind, actor, key).await?
         {
             return Ok((existing, true));
         }
@@ -258,7 +260,7 @@ impl Model {
                 // return the winner instead of the constraint violation.
                 if let Some(key) = idempotency_key
                     && let Some(existing) =
-                        Self::find_by_idempotency_key(db, entity, job_kind, key).await?
+                        Self::find_by_idempotency_key(db, entity, job_kind, actor, key).await?
                 {
                     return Ok((existing, true));
                 }
@@ -267,10 +269,10 @@ impl Model {
         }
     }
 
-    /// Find an existing job for `entity` + `job_kind` bearing
-    /// `idempotency_key`, or `None`. Matches the
-    /// `UNIQUE (entity, kind, idempotency_key)` constraint so a retried
-    /// submit resolves to the original job.
+    /// Find `actor`'s existing job for `entity` + `job_kind` bearing
+    /// `idempotency_key`, or `None`. Matches the unique index on
+    /// `(entity, kind, actor, idempotency_key)` so a retried submit
+    /// resolves to the original job.
     ///
     /// # Errors
     ///
@@ -279,6 +281,7 @@ impl Model {
         db: &PgPool,
         entity: &str,
         job_kind: &str,
+        actor: Option<&str>,
         key: &str,
     ) -> ModelResult<Option<Self>> {
         let row = sqlx::query_as!(
@@ -290,10 +293,12 @@ impl Model {
                          idempotency_key, input_url, result_url, error_report_url, error
                FROM bulk_jobs
                WHERE entity = $1 AND kind = $2 AND idempotency_key = $3
+                 AND actor IS NOT DISTINCT FROM $4
                LIMIT 1"#,
             entity,
             job_kind,
             key,
+            actor,
         )
         .fetch_optional(db)
         .await?;
@@ -503,7 +508,9 @@ impl Model {
 
     /// Recent jobs for this entity, newest first, optionally filtered by
     /// `kind` (`import`/`export`) and/or `status` (shared doc §4: `GET
-    /// /api/care-pathways/bulk-jobs` "list (filter by `kind`/`status`)").
+    /// /api/care-pathways/bulk-jobs` "list (filter by `kind`/`status`)"):
+    /// everyone's when `every_actor`, else only those `actor` submitted
+    /// (none, when there is no actor).
     ///
     /// # Errors
     ///
@@ -513,6 +520,8 @@ impl Model {
         entity: &str,
         kind: Option<&str>,
         status: Option<&str>,
+        every_actor: bool,
+        actor: Option<&str>,
         limit: u64,
     ) -> ModelResult<Vec<Self>> {
         let rows = sqlx::query_as!(
@@ -526,11 +535,14 @@ impl Model {
                WHERE entity = $1
                  AND ($2::text IS NULL OR kind = $2)
                  AND ($3::text IS NULL OR status = $3)
+                 AND ($4 OR actor = $5)
                ORDER BY created_at DESC
-               LIMIT $4"#,
+               LIMIT $6"#,
             entity,
             kind,
             status,
+            every_actor,
+            actor,
             to_i64(limit),
         )
         .fetch_all(db)

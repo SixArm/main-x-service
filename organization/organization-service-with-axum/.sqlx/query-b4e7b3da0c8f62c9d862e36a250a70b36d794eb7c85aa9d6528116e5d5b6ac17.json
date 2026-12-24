@@ -1,43 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         expires_at AS \"expires_at: _\",\n                         id, kind, entity, format, status, params, rows_total, rows_processed,\n                         rows_created, rows_upserted, rows_to_review, rows_errored, actor,\n                         idempotency_key, input_url, result_url, error_report_url, error\n               FROM bulk_jobs\n               WHERE entity = $1\n                 AND ($2::text IS NULL OR kind = $2)\n                 AND ($3::text IS NULL OR status = $3)\n               ORDER BY created_at DESC\n               LIMIT $4",
+  "query": "SELECT id, kind, entity, format, status, params, rows_total,\n                      rows_processed, rows_created, rows_upserted, rows_to_review,\n                      rows_errored, actor, idempotency_key, input_url, result_url,\n                      error_report_url, created_at AS \"created_at: _\",\n                      updated_at AS \"updated_at: _\", expires_at AS \"expires_at: _\"\n               FROM bulk_jobs\n               WHERE entity = $1 AND kind = $2 AND idempotency_key = $3\n                 AND actor IS NOT DISTINCT FROM $4\n               LIMIT 1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "created_at: _",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "bulk_jobs",
-            "name": "created_at"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
-        "name": "updated_at: _",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "bulk_jobs",
-            "name": "updated_at"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
-        "name": "expires_at: _",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "bulk_jobs",
-            "name": "expires_at"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +15,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 1,
         "name": "kind",
         "type_info": "Varchar",
         "origin": {
@@ -59,7 +26,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 2,
         "name": "entity",
         "type_info": "Varchar",
         "origin": {
@@ -70,7 +37,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 3,
         "name": "format",
         "type_info": "Varchar",
         "origin": {
@@ -81,7 +48,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 4,
         "name": "status",
         "type_info": "Varchar",
         "origin": {
@@ -92,7 +59,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 5,
         "name": "params",
         "type_info": "Jsonb",
         "origin": {
@@ -103,7 +70,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 6,
         "name": "rows_total",
         "type_info": "Int8",
         "origin": {
@@ -114,7 +81,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 7,
         "name": "rows_processed",
         "type_info": "Int8",
         "origin": {
@@ -125,7 +92,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 8,
         "name": "rows_created",
         "type_info": "Int8",
         "origin": {
@@ -136,7 +103,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 9,
         "name": "rows_upserted",
         "type_info": "Int8",
         "origin": {
@@ -147,7 +114,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 10,
         "name": "rows_to_review",
         "type_info": "Int8",
         "origin": {
@@ -158,7 +125,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 11,
         "name": "rows_errored",
         "type_info": "Int8",
         "origin": {
@@ -169,7 +136,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 12,
         "name": "actor",
         "type_info": "Varchar",
         "origin": {
@@ -180,7 +147,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 13,
         "name": "idempotency_key",
         "type_info": "Varchar",
         "origin": {
@@ -191,7 +158,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 14,
         "name": "input_url",
         "type_info": "Varchar",
         "origin": {
@@ -202,7 +169,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 15,
         "name": "result_url",
         "type_info": "Varchar",
         "origin": {
@@ -213,7 +180,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 16,
         "name": "error_report_url",
         "type_info": "Varchar",
         "origin": {
@@ -224,13 +191,35 @@
         }
       },
       {
-        "ordinal": 20,
-        "name": "error",
-        "type_info": "Varchar",
+        "ordinal": 17,
+        "name": "created_at: _",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "bulk_jobs",
-            "name": "error"
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "updated_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bulk_jobs",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "expires_at: _",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bulk_jobs",
+            "name": "expires_at"
           }
         }
       }
@@ -240,15 +229,12 @@
         "Text",
         "Text",
         "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
       false,
       false,
-      true,
-      false,
-      false,
       false,
       false,
       false,
@@ -264,8 +250,10 @@
       true,
       true,
       true,
+      false,
+      false,
       true
     ]
   },
-  "hash": "251f8c94460ffc5510a94e8e45b9fd48abbfee3fbb35ccb93d346a7dfb438360"
+  "hash": "b4e7b3da0c8f62c9d862e36a250a70b36d794eb7c85aa9d6528116e5d5b6ac17"
 }

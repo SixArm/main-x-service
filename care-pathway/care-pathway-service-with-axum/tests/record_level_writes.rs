@@ -43,6 +43,11 @@ fn keys_and_kid() -> (Value, String) {
 
 /// Mint a `v4.public` token carrying the given ABAC subject attributes.
 fn mint(kid: &str, attrs: &[(&str, &[&str])]) -> String {
+    mint_as(kid, "11111111-1111-1111-1111-111111111111", attrs)
+}
+
+/// [`mint`], for the user `sub`.
+fn mint_as(kid: &str, sub: &str, attrs: &[(&str, &[&str])]) -> String {
     let attrs_map: serde_json::Map<String, Value> = attrs
         .iter()
         .map(|(k, vs)| {
@@ -54,7 +59,7 @@ fn mint(kid: &str, attrs: &[(&str, &[&str])]) -> String {
         .collect();
     let iat: i64 = 1_700_000_000;
     let payload = json!({
-        "sub": "11111111-1111-1111-1111-111111111111",
+        "sub": sub,
         "email": "alice@example.com", "name": "Alice",
         "iss": ISSUER, "aud": AUDIENCE,
         "exp": iat + 10_000_000_000_i64, "iat": iat,
@@ -93,7 +98,11 @@ fn enforce() -> String {
             { "effect": "deny", "actions": ["write", "destructive"],
               "when": { "resource.care_setting": ["inpatient"] } },
             { "effect": "allow", "actions": ["write", "destructive"],
-              "when": { "access": ["admin"] } }
+              "when": { "access": ["admin"] } },
+            { "effect": "allow", "actions": ["write"],
+              "when": { "access": ["write"] } },
+            { "effect": "allow", "actions": ["delete"],
+              "when": { "access": ["delete"] } }
         ]
     });
     unsafe {
@@ -625,6 +634,241 @@ async fn an_erasure_takes_the_decision_on_the_stored_record() {
             assert_eq!(erase.status_code().as_u16(), expected, "{}", erase.text());
         }
         assert_eq!(audit_rows(&ctx, enrolment).await, 0);
+    })
+    .await;
+}
+
+/// The job a submit answered with.
+fn job_of(accepted: &axum_test::TestResponse) -> String {
+    assert_eq!(accepted.status_code(), 202, "{}", accepted.text());
+    let body: Value = accepted.json();
+    body["job_id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with `cargo test --test record_level_writes -- --ignored`"]
+#[allow(clippy::too_many_lines)] // one set of jobs, every route that shows one
+async fn a_bulk_job_is_its_submitters_own() {
+    let kid = enforce();
+    request::<App, _, _>(|request, ctx| async move {
+        let own = |access: &[&str]| {
+            auth_header(&mint_as(&kid, &uuid::Uuid::new_v4().to_string(), &[("access", access)]))
+        };
+        let (submitter, other) = (own(&["write", "delete"]), own(&["write", "delete"]));
+        let admin = own(&["admin"]);
+        let get = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue), path: &str| {
+            let r = request
+                .get(path)
+                .add_header(auth.0.clone(), auth.1.clone())
+                .await;
+            // Neither the submitter's claims nor where they are kept.
+            for claim in ["alice@example.com", "caller", "params", "attrs"] {
+                assert!(!r.text().contains(claim), "{path} shows {claim}: {}", r.text());
+            }
+            r
+        };
+        let key = format!("key-{}", uuid::Uuid::new_v4().simple());
+        let export = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue)| {
+            let accepted = request
+                .post("/api/care-pathways/export")
+                .add_header(auth.0.clone(), auth.1.clone())
+                .add_header("idempotency-key", key.as_str())
+                .json(&json!({ "format": "jsonl" }))
+                .await;
+            job_of(&accepted)
+        };
+
+        // An idempotency key is its sender's: the same one from another
+        // caller is another job, and a retry is the same job.
+        let job = export(&submitter).await;
+        let others = export(&other).await;
+        assert_ne!(job, others, "another caller's key found this job");
+        assert_eq!(job, export(&submitter).await);
+
+        // An import, submitted by the admin, whose status nobody else sees.
+        let row = payload(&format!("Owned {key}"), "Outpatient");
+        let form = MultipartForm::new().add_part(
+            "file",
+            Part::bytes(row.to_string().into_bytes())
+                .file_name("import.jsonl")
+                .mime_type("application/octet-stream"),
+        );
+        let accepted = request
+            .post("/api/care-pathways/import")
+            .add_header(admin.0.clone(), admin.1.clone())
+            .multipart(form)
+            .await;
+        let imported = job_of(&accepted);
+
+        // A job from before enforcement, with no submitter recorded.
+        let unowned = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO bulk_jobs (id, kind, entity, format, status, params, created_at, updated_at)
+             VALUES ($1, 'export', 'care_pathway', 'jsonl', 'completed', '{}', now(), now())",
+        )
+        .bind(unowned)
+        .execute(&ctx.db)
+        .await
+        .unwrap();
+
+        let export_path = format!("/api/care-pathways/export/{job}");
+        let import_path = format!("/api/care-pathways/import/{imported}");
+        let unowned_path = format!("/api/care-pathways/export/{unowned}");
+        for (who, auth, path, expected) in [
+            ("submitter", &submitter, &export_path, 200),
+            ("other", &other, &export_path, 404),
+            ("admin", &admin, &export_path, 200),
+            ("other", &other, &import_path, 404),
+            ("admin", &admin, &import_path, 200),
+            ("other", &other, &unowned_path, 404),
+            ("admin", &admin, &unowned_path, 200),
+        ] {
+            let status = get(auth, path).await.status_code();
+            assert_eq!(status.as_u16(), expected, "{who} {path}");
+        }
+
+        // The list is the caller's own jobs, and `limit` counts those only:
+        // the newest job of all is the unowned one.
+        let listed = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue), query: &str| {
+            let body: Value = get(auth, &format!("/api/care-pathways/bulk-jobs{query}")).await.json();
+            let ids: Vec<String> = body
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|j| j["id"].as_str().unwrap().to_string())
+                .collect();
+            ids
+        };
+        assert_eq!(listed(&submitter, "?limit=1").await, std::slice::from_ref(&job));
+        assert_eq!(listed(&other, "").await, [others]);
+        assert!(listed(&own(&[]), "").await.is_empty());
+        let all = listed(&admin, "?limit=500").await;
+        for id in [&job, &imported, &unowned.to_string()] {
+            assert!(all.contains(id), "admin list lacks {id}");
+        }
+
+        // The FHIR bulk export: status, file and cancel.
+        let accepted = request
+            .get("/fhir/$export")
+            .add_header(submitter.0.clone(), submitter.1.clone())
+            .await;
+        assert_eq!(accepted.status_code(), 202, "{}", accepted.text());
+        let status = accepted.header("content-location").to_str().unwrap().to_string();
+        let id = status.rsplit('/').next().unwrap().to_string();
+        let file = format!("/fhir/$export-file/{id}/PlanDefinition.ndjson");
+        for path in [&status, &file] {
+            for (who, auth, expected) in [
+                ("submitter", &submitter, 200),
+                ("other", &other, 404),
+                ("admin", &admin, 200),
+            ] {
+                let r = get(auth, path).await;
+                assert_eq!(r.status_code().as_u16(), expected, "{who} {path}");
+                if expected == 404 {
+                    assert_eq!(r.json::<Value>()["resourceType"], "OperationOutcome");
+                }
+            }
+        }
+        sqlx::query("UPDATE bulk_jobs SET status = 'queued' WHERE id = $1::uuid")
+            .bind(&id)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        for (who, auth, expected, left) in [
+            ("other", &other, 404, "queued"),
+            ("submitter", &submitter, 202, "cancelled"),
+        ] {
+            let cancel = request
+                .delete(&status)
+                .add_header(auth.0.clone(), auth.1.clone())
+                .await;
+            assert_eq!(cancel.status_code().as_u16(), expected, "{who}: {}", cancel.text());
+            let now: String = sqlx::query_scalar("SELECT status FROM bulk_jobs WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(now, left, "after {who}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with `cargo test --test record_level_writes -- --ignored`"]
+async fn the_insight_views_cover_only_what_the_caller_may_read() {
+    let kid = enforce();
+    request::<App, _, _>(|request, ctx| async move {
+        let auth = auth_header(&mint(&kid, &[]));
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let body = |what: &str, setting: &str| {
+            json!({
+                "name": format!("{what} {tag}"),
+                "care_setting": setting,
+                "provider_id": format!("{what}-{tag}"),
+                "condition_codes": [
+                    { "system": "Icd10", "code": format!("{what}-{tag}") },
+                    { "system": "Icd10", "code": format!("SHARED-{tag}") }
+                ],
+                "keywords": [format!("specialty:{what}-{tag}")],
+                "in_language": [format!("x-{what}-{tag}")],
+            })
+        };
+        let hidden = seed(&ctx, body("hidden", "MentalHealth")).await;
+        let open = seed(&ctx, body("open", "Outpatient")).await;
+        let masked = seed(&ctx, body("masked", "Palliative")).await;
+
+        for view in [
+            "directory",
+            "coverage",
+            "variants",
+            "providers",
+            "languages",
+        ] {
+            let r = request
+                .get(&format!("/api/care-pathways/insights/{view}"))
+                .add_header(auth.0.clone(), auth.1.clone())
+                .await;
+            assert_eq!(r.status_code(), 200, "{view}: {}", r.text());
+            let text = r.text();
+            let shown: Value = r.json();
+            assert!(text.contains(&format!("open-{tag}")), "{view}: {text}");
+            assert!(!text.contains(&hidden.to_string()), "{view} names it");
+            assert!(!text.contains(&format!("hidden-{tag}")), "{view} counts it");
+            match view {
+                // The total is the pathways shown, not the pathways held.
+                "directory" => {
+                    let listed: usize = shown["by_setting"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .map(|group| group.as_array().unwrap().len())
+                        .sum();
+                    assert_eq!(shown["total"], listed);
+                    assert!(shown["by_setting"]["MentalHealth"].is_null());
+                    assert!(text.contains(&open.to_string()));
+                    assert!(text.contains(&masked.to_string()));
+                }
+                // Two of the three providers of the shared condition, the
+                // masked one under its masked id.
+                "variants" => {
+                    let shared = shown["variants"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| v["condition"] == format!("Icd10:SHARED-{tag}"))
+                        .expect("shared condition");
+                    assert_eq!(shared["providers"], 2, "{shared}");
+                    assert!(shared["by_provider"][format!("masked-{tag}")].is_null());
+                }
+                "providers" => {
+                    assert!(!text.contains(&format!("masked-{tag}")), "{text}");
+                }
+                _ => {}
+            }
+        }
     })
     .await;
 }

@@ -34,7 +34,7 @@ specific condition over a defined episode.
 | GET | `/api/care-pathways/import/{id}` | Import job status + counts + `errors_url` |
 | POST | `/api/care-pathways/export` | Native bulk export: `{format, q, limit, offset, masking_profile, include_soft_deleted}` → `202 {job_id}` |
 | GET | `/api/care-pathways/export/{id}` | Export job status + `download_url` |
-| GET | `/api/care-pathways/bulk-jobs` | Recent bulk jobs (native + FHIR Bulk Data), newest first; filter `?kind=&status=` |
+| GET | `/api/care-pathways/bulk-jobs` | Your recent bulk jobs (native + FHIR Bulk Data), newest first; everyone's for an admin; filter `?kind=&status=` |
 | GET | `/api/care-pathways/review-queue` | Stored duplicate-review queue (written by keyless bulk-import rows, `provenance=import`) |
 | POST | `/api/care-pathways/review-queue/{id}/decision` | Decide a pending review item (`confirmed`/`rejected`) |
 | GET | `/api-docs/openapi.json` · `/swagger-ui` | OpenAPI 3 doc + Swagger UI |

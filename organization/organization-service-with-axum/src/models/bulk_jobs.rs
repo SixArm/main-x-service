@@ -189,10 +189,10 @@ impl Model {
         Ok(row)
     }
 
-    /// Find an existing job for this entity + `kind` bearing
-    /// `idempotency_key` (SEC-B9), or `None`. Matches the `UNIQUE (entity,
-    /// kind, idempotency_key)` constraint so a retried submit resolves to
-    /// the original job.
+    /// Find `actor`'s existing job for this entity + `kind` bearing
+    /// `idempotency_key` (SEC-B9), or `None`. Matches the unique index on
+    /// `(entity, kind, actor, idempotency_key)` so a retried submit resolves
+    /// to the original job, and one caller's key never finds another's.
     ///
     /// # Errors
     ///
@@ -200,6 +200,7 @@ impl Model {
     pub async fn find_by_idempotency_key(
         db: &PgPool,
         kind: BulkKind,
+        actor: Option<&str>,
         key: &str,
     ) -> ModelResult<Option<Self>> {
         let row = sqlx::query_as!(
@@ -211,10 +212,12 @@ impl Model {
                       updated_at AS "updated_at: _", expires_at AS "expires_at: _"
                FROM bulk_jobs
                WHERE entity = $1 AND kind = $2 AND idempotency_key = $3
+                 AND actor IS NOT DISTINCT FROM $4
                LIMIT 1"#,
             crate::streaming::ENTITY,
             kind.as_str(),
             key,
+            actor,
         )
         .fetch_optional(db)
         .await?;
@@ -222,11 +225,11 @@ impl Model {
     }
 
     /// Create a job **idempotently** (SEC-B9): if it carries an
-    /// idempotency key that already names a job (this entity + kind),
+    /// idempotency key that already names a job (this entity, kind and actor),
     /// return that existing job (`reused = true`) instead of inserting a
     /// duplicate — so a retried submit neither re-runs the work nor
-    /// creates a second row. A key-less job always inserts. The `UNIQUE
-    /// (entity, kind, idempotency_key)` constraint backstops the
+    /// creates a second row. A key-less job always inserts. The unique
+    /// index on `(entity, kind, actor, idempotency_key)` backstops the
     /// check-then-insert race: on a unique violation the existing row is
     /// re-fetched and returned.
     ///
@@ -239,16 +242,19 @@ impl Model {
         job: NewBulkJob,
     ) -> ModelResult<(Self, bool)> {
         if let Some(key) = job.idempotency_key.clone() {
-            if let Some(existing) = Self::find_by_idempotency_key(db, job.kind, &key).await? {
+            let kind = job.kind;
+            let actor = job.actor.clone();
+            if let Some(existing) =
+                Self::find_by_idempotency_key(db, kind, actor.as_deref(), &key).await?
+            {
                 return Ok((existing, true));
             }
-            let kind = job.kind;
             return match Self::create(db, job).await {
                 Ok(model) => Ok((model, false)),
                 Err(insert_err) => {
                     // Possible unique-violation race: a concurrent submit
                     // with the same key won. Re-check and return the winner.
-                    match Self::find_by_idempotency_key(db, kind, &key).await? {
+                    match Self::find_by_idempotency_key(db, kind, actor.as_deref(), &key).await? {
                         Some(existing) => Ok((existing, true)),
                         None => Err(insert_err),
                     }
@@ -258,12 +264,19 @@ impl Model {
         Ok((Self::create(db, job).await?, false))
     }
 
-    /// List the most recent bulk jobs (newest first), capped at `limit`.
+    /// List the most recent bulk jobs (newest first), capped at `limit`:
+    /// everyone's when `every_actor`, else only those `actor` submitted
+    /// (none, when there is no actor).
     ///
     /// # Errors
     ///
     /// When the query fails.
-    pub async fn list_recent(db: &PgPool, limit: u64) -> ModelResult<Vec<Self>> {
+    pub async fn list_recent(
+        db: &PgPool,
+        every_actor: bool,
+        actor: Option<&str>,
+        limit: u64,
+    ) -> ModelResult<Vec<Self>> {
         let rows = sqlx::query_as!(
             Self,
             r#"SELECT id, kind, entity, format, status, params, rows_total,
@@ -272,8 +285,11 @@ impl Model {
                       error_report_url, created_at AS "created_at: _",
                       updated_at AS "updated_at: _", expires_at AS "expires_at: _"
                FROM bulk_jobs
+               WHERE $1 OR actor = $2
                ORDER BY created_at DESC
-               LIMIT $1"#,
+               LIMIT $3"#,
+            every_actor,
+            actor,
             i64::try_from(limit).unwrap_or(i64::MAX),
         )
         .fetch_all(db)

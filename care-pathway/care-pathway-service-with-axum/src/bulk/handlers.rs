@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use authentication_verifier::Action;
 
-use crate::auth::{MaybeAuthUser, authorize_record};
+use crate::auth::{MaybeAuthUser, authorize_record, may_see_bulk_job, sees_every_bulk_job};
 use crate::bulk::pipeline::export_requires_elevation;
 use crate::bulk::worker::{BulkJobArgs, BulkJobWorker};
 use crate::bulk::{BulkFormat, MAX_IMPORT_BYTES, MaskingProfile};
@@ -389,9 +389,15 @@ async fn export_pathways(
 
 /// Shared status lookup: load the job, confirming it is of `expect`
 /// kind, is a native-bulk job (not an FHIR Bulk Data one sharing the
-/// table), and has not expired (SEC-B4 TTL). An unknown id, an FHIR job,
-/// or an expired one all return `404`.
-async fn job_status(ctx: &AppContext, id: Uuid, expect: &str) -> Result<Response> {
+/// table), that the caller may see it ([`may_see_bulk_job`]), and that it
+/// has not expired (SEC-B4 TTL). Anything else is the same `404`, so
+/// another caller's job looks like no job.
+async fn job_status(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    id: Uuid,
+    expect: &str,
+) -> Result<Response> {
     let not_found = || {
         Error::CustomError(
             StatusCode::NOT_FOUND,
@@ -405,7 +411,8 @@ async fn job_status(ctx: &AppContext, id: Uuid, expect: &str) -> Result<Response
                 && job.entity == crate::streaming::ENTITY
                 && crate::bulk::BulkFormat::parse(&job.format).is_some() =>
         {
-            if job.is_expired(chrono::Utc::now()) {
+            if job.is_expired(chrono::Utc::now()) || !may_see_bulk_job(caller, job.actor.as_deref())
+            {
                 return Err(not_found());
             }
             format::json(BulkJobView::from(job))
@@ -415,14 +422,22 @@ async fn job_status(ctx: &AppContext, id: Uuid, expect: &str) -> Result<Response
 }
 
 /// `GET /api/care-pathways/import/{id}` — import job status + counts.
-async fn get_import_job(State(ctx): State<AppContext>, Path(id): Path<Uuid>) -> Result<Response> {
-    job_status(&ctx, id, bulk_jobs::kind::IMPORT).await
+async fn get_import_job(
+    State(ctx): State<AppContext>,
+    Path(id): Path<Uuid>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
+    job_status(&ctx, &caller, id, bulk_jobs::kind::IMPORT).await
 }
 
 /// `GET /api/care-pathways/export/{id}` — export job status +
 /// `download_url`.
-async fn get_export_job(State(ctx): State<AppContext>, Path(id): Path<Uuid>) -> Result<Response> {
-    job_status(&ctx, id, bulk_jobs::kind::EXPORT).await
+async fn get_export_job(
+    State(ctx): State<AppContext>,
+    Path(id): Path<Uuid>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
+    job_status(&ctx, &caller, id, bulk_jobs::kind::EXPORT).await
 }
 
 /// Query params for the bulk-jobs list.
@@ -443,9 +458,13 @@ pub struct ListQuery {
 /// first. Lists **both** native-bulk and FHIR Bulk Data jobs (they share
 /// the `bulk_jobs` table); a caller wanting native-bulk jobs only can
 /// filter `?kind=import` or `?kind=export` and inspect `format`.
+///
+/// Only the caller's own jobs, unless they may see everyone's
+/// ([`sees_every_bulk_job`]).
 async fn list_bulk_jobs(
     State(ctx): State<AppContext>,
     Query(q): Query<ListQuery>,
+    caller: MaybeAuthUser,
 ) -> Result<Response> {
     let limit = q.limit.unwrap_or(50).min(500);
     let jobs = bulk_jobs::Model::recent(
@@ -453,6 +472,8 @@ async fn list_bulk_jobs(
         crate::streaming::ENTITY,
         q.kind.as_deref(),
         q.status.as_deref(),
+        sees_every_bulk_job(&caller),
+        caller.actor(),
         limit,
     )
     .await?;

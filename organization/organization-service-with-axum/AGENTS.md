@@ -51,7 +51,7 @@ API URLs are version-free; select the version with the `Accepts-version` header 
 | GET | `/api/organizations/import/{id}` | BLK-5: import job status + counts + `errors_url` |
 | POST | `/api/organizations/export` | BLK-5: `{format, q, limit, offset, masking_profile, include_soft_deleted}` → `202 {job_id}` |
 | GET | `/api/organizations/export/{id}` | BLK-5: export job status + `download_url` |
-| GET | `/api/organizations/bulk-jobs` | BLK-5: recent bulk jobs, newest first |
+| GET | `/api/organizations/bulk-jobs` | BLK-5: recent bulk jobs, newest first; the caller's own unless record-free `destructive` (spec §10.7) |
 | GET | `/api/organizations/whoami` | Verified bearer-token claims (`401` without one) |
 | GET | `/api/organizations/audit/recent` · `/{pid}/audit` | Audit trail |
 | GET | `/api/organizations/events/recent` | In-memory event stream (frozen `EventView {kind,pid,name,seq}` projection of the canonical `Envelope`) |

@@ -34,7 +34,7 @@ API URLs are version-free; select the version with the
 | GET | `/api/organizations/merges/recent` | Merge-history records |
 | POST | `/api/organizations/import` | Bulk import (multipart JSONL/CSV/TSV) → `202 {job_id}` |
 | POST | `/api/organizations/export` | Bulk export → `202 {job_id}` |
-| GET | `/api/organizations/bulk-jobs` | Recent bulk import/export jobs |
+| GET | `/api/organizations/bulk-jobs` | Your recent bulk import/export jobs; everyone's for an admin |
 | GET | `/api/organizations/whoami` | Verified bearer-token claims (`401` without one) |
 | GET | `/api/organizations/audit/recent` · `/{pid}/audit` | Audit trail |
 | GET | `/api/organizations/events/recent` | In-memory event stream (`EventView`) |

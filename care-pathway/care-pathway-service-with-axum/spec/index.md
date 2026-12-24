@@ -186,7 +186,8 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    `GET /fhir/$export-file/{id}/{file}` (NDJSON), with
    `DELETE /fhir/$export-status/{id}` to cancel. The export leaves out a
    pathway the caller may not read and masks one that is masked for it
-   (§6.22). `/fhir/metadata` and
+   (§6.22), and its status, file and cancel answer `404` to anyone the
+   job is not for (§6.22). `/fhir/metadata` and
    `/fhir/.well-known/smart-configuration` are **public** under blanket
    enforcement (discovery must precede the credential).
 15. Bulk import/export (§13 T-10) — **Done**, 2026-09-12 — async,
@@ -207,8 +208,8 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    [§9.4](../../spec/09-api-surface.md) and
    [§10.4](../../spec/10-persistence.md), and implemented in `src/bulk/`
    (§13 T-10 has the full landing detail, including three disclosed
-   scope decisions). A job takes its submitter's record-level decisions
-   (§6.22).
+   scope decisions). A job takes its submitter's record-level decisions,
+   and is shown to its submitter only (§6.22).
 16. `GET /api/care-pathways/{pid}/masked` — the **masked view**:
    `provider_name` and `provider_id` masked to their tail; every clinical
    field (`name`, `condition_codes`, `interventions`, `keywords`,
@@ -808,6 +809,32 @@ read and masks one that is masked for it, whatever `masking_profile` asked
 for. A job queued with no caller recorded, before this was added, is refused
 every such record while enforcement is on.
 
+**A bulk job is its submitter's own** while enforcement is on.
+`GET /import/{id}`, `GET /export/{id}` (and so the `download_url` and
+`errors_url` they carry), and the FHIR `$export-status` (status and cancel)
+and `$export-file` answer `404` to anyone but the job's submitter (its
+`actor`) or a caller allowed a `destructive` action on no particular record,
+which the built-in policy grants `access=admin` and `svc=true`. The answer is
+the one an unknown id gets. `GET /bulk-jobs` lists the caller's own jobs, or
+every job to such a caller; `limit` counts only what is listed. A job with no
+submitter recorded is nobody's own.
+
+**An `Idempotency-Key` is its sender's own**, enforcement on or off. It names a
+job among those the same `actor` submitted, so an equal key from another caller
+starts another job. Submits with no token share one scope.
+
+**The insight views cover what the caller may read.**
+`GET /insights/{directory,coverage,variants,providers,languages}` leave out a
+pathway the caller may not read, before anything is counted, and mask one that
+is masked for them. So every total, count and finding is over the caller's own
+view, not the registry: `directory.total` is the pathways listed in it, a
+`coverage` gap or a single-language condition may be one that a pathway not
+shown would fill, and `variants` counts only the providers shown. A masked
+provider is grouped under its masked value, apart from the same provider's
+unmasked pathways. The views read the newest 1,000 active pathways, those left
+out included. Two callers may be given different numbers, and neither is told
+that anything was left out.
+
 ### 6.x Per-clinician utilisation (permitted, not yet buildable)
 
 **Decision 2026-08-25.** Per-person utilisation — recorded effort
@@ -1002,7 +1029,10 @@ per-access purpose-of-use and standing declarations, `disclosure` for
 the §164.528 access/disclosure split, `redacted_at` for GDPR Art. 17,
 plus an `entity_pid` index), and
 `2026110900000017_review_queue_evidence` (the nullable
-`review_queue.evidence` JSONB column, §6.21). Every added column is nullable or
+`review_queue.evidence` JSONB column, §6.21).
+`2026122400000001_bulk_jobs_key_per_actor` adds `actor` to the unique index on
+`bulk_jobs` idempotency keys (§6.22); going down, the oldest job keeps a key
+several callers used and the others lose theirs. Every added column is nullable or
 defaulted, so rows written before the migration stay valid and are
 reported by chain verification as `unchained` rather than as breaks.
 `auto_migrate` on in development.
@@ -1384,6 +1414,15 @@ the evidence bundle.
 
 ## 13. Tasks (live work queue)
 
+- [x] **2026-12-24 — Bulk jobs belong to their submitter, and the insight
+  views follow the read** (follows UPD-2). Any caller who could read could
+  open, list, download or (with `delete`) cancel another caller's bulk job, and
+  an equal `Idempotency-Key` returned another caller's job. The five insight
+  views listed and counted pathways the caller may not read. §6.22 now says who
+  sees what. Migration `2026122400000001_bulk_jobs_key_per_actor`. Tests:
+  `a_bulk_job_is_its_submitters_own` and
+  `the_insight_views_cover_only_what_the_caller_may_read` in
+  `tests/record_level_writes.rs`; each fails with its fix taken out.
 - [x] **UPD-2, UPD-3 and UPD-4 (2026-12-24) — Record-level decisions on
   writes, merge and delete races, and what an erasure left behind.** Update,
   delete, merge, erase, the review decision, the masked view, FHIR update

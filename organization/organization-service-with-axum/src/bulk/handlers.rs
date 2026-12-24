@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use authentication_verifier::Action;
 
-use crate::auth::{MaybeAuthUser, authorize_record};
+use crate::auth::{MaybeAuthUser, authorize_record, may_see_bulk_job, sees_every_bulk_job};
 use crate::bulk::pipeline::export_requires_elevation;
 use crate::bulk::worker::{BulkJobArgs, BulkJobWorker};
 use crate::bulk::{BulkFormat, BulkKind, MAX_IMPORT_BYTES, MaskingProfile};
@@ -392,9 +392,15 @@ fn job_is_expired(job: &bulk_jobs::Model) -> bool {
 }
 
 /// Shared status lookup: load the job, confirming it is of `expect`
-/// kind and has not expired (SEC-B4 TTL). Both an unknown id and an
-/// expired one return `404`.
-async fn job_status(ctx: &AppContext, id: Uuid, expect: BulkKind) -> Result<Response> {
+/// kind, that the caller may see it ([`may_see_bulk_job`]), and that it
+/// has not expired (SEC-B4 TTL). Anything else is the same `404`, so
+/// another caller's job looks like no job.
+async fn job_status(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    id: Uuid,
+    expect: BulkKind,
+) -> Result<Response> {
     let not_found = || {
         Error::CustomError(
             StatusCode::NOT_FOUND,
@@ -407,7 +413,7 @@ async fn job_status(ctx: &AppContext, id: Uuid, expect: BulkKind) -> Result<Resp
     let job = bulk_jobs::Model::find_by_id(&ctx.db, id).await?;
     match job {
         Some(job) if job.kind == expect.as_str() => {
-            if job_is_expired(&job) {
+            if job_is_expired(&job) || !may_see_bulk_job(caller, job.actor.as_deref()) {
                 return Err(not_found());
             }
             format::json(BulkJobView::from(job))
@@ -417,14 +423,22 @@ async fn job_status(ctx: &AppContext, id: Uuid, expect: BulkKind) -> Result<Resp
 }
 
 /// `GET /api/organizations/import/{id}` — import job status + counts.
-async fn get_import_job(State(ctx): State<AppContext>, Path(id): Path<Uuid>) -> Result<Response> {
-    job_status(&ctx, id, BulkKind::Import).await
+async fn get_import_job(
+    State(ctx): State<AppContext>,
+    Path(id): Path<Uuid>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
+    job_status(&ctx, &caller, id, BulkKind::Import).await
 }
 
 /// `GET /api/organizations/export/{id}` — export job status +
 /// `download_url`.
-async fn get_export_job(State(ctx): State<AppContext>, Path(id): Path<Uuid>) -> Result<Response> {
-    job_status(&ctx, id, BulkKind::Export).await
+async fn get_export_job(
+    State(ctx): State<AppContext>,
+    Path(id): Path<Uuid>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
+    job_status(&ctx, &caller, id, BulkKind::Export).await
 }
 
 /// Query params for the bulk-jobs list.
@@ -436,12 +450,18 @@ pub struct ListQuery {
 }
 
 /// `GET /api/organizations/bulk-jobs` — list recent bulk jobs, newest first.
+///
+/// Only the caller's own jobs, unless they may see everyone's
+/// ([`sees_every_bulk_job`]).
 async fn list_bulk_jobs(
     State(ctx): State<AppContext>,
     Query(q): Query<ListQuery>,
+    caller: MaybeAuthUser,
 ) -> Result<Response> {
     let limit = q.limit.unwrap_or(50).min(500);
-    let jobs = bulk_jobs::Model::list_recent(&ctx.db, limit).await?;
+    let jobs =
+        bulk_jobs::Model::list_recent(&ctx.db, sees_every_bulk_job(&caller), caller.actor(), limit)
+            .await?;
     let views: Vec<BulkJobView> = jobs.into_iter().map(BulkJobView::from).collect();
     format::json(views)
 }

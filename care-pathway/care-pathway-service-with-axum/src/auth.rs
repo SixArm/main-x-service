@@ -615,6 +615,28 @@ pub fn authorize_record(
     }
 }
 
+/// Whether `caller` may see every bulk job, whoever submitted it: a
+/// destructive action on no particular record, which the built-in policy
+/// grants `access=admin` and `svc=true`. Always `true` while
+/// `CARE_PATHWAY_REQUIRE_AUTH` is off.
+#[must_use]
+pub fn sees_every_bulk_job(caller: &MaybeAuthUser) -> bool {
+    authorize_record(
+        caller,
+        Action::Destructive,
+        &std::collections::BTreeMap::new(),
+    )
+    .is_ok()
+}
+
+/// Whether `caller` may see the bulk job `submitter` submitted: their own,
+/// or any with [`sees_every_bulk_job`]. A job with no submitter recorded
+/// is nobody's own.
+#[must_use]
+pub fn may_see_bulk_job(caller: &MaybeAuthUser, submitter: Option<&str>) -> bool {
+    (submitter.is_some() && submitter == caller.actor()) || sees_every_bulk_job(caller)
+}
+
 /// Authorize a **write** to one stored care pathway (UPD-2): `action` on
 /// its resource attributes, for a caller who is not under a `mask`
 /// obligation there, on the write or on the read.

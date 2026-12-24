@@ -41,6 +41,11 @@ fn keys_and_kid() -> (Value, String) {
 
 /// Mint a `v4.public` token carrying the given ABAC subject attributes.
 fn mint(kid: &str, attrs: &[(&str, &[&str])]) -> String {
+    mint_as(kid, "11111111-1111-1111-1111-111111111111", attrs)
+}
+
+/// [`mint`], for the user `sub`.
+fn mint_as(kid: &str, sub: &str, attrs: &[(&str, &[&str])]) -> String {
     let attrs_map: serde_json::Map<String, Value> = attrs
         .iter()
         .map(|(k, vs)| {
@@ -52,7 +57,7 @@ fn mint(kid: &str, attrs: &[(&str, &[&str])]) -> String {
         .collect();
     let iat: i64 = 1_700_000_000;
     let payload = json!({
-        "sub": "11111111-1111-1111-1111-111111111111",
+        "sub": sub,
         "email": "alice@example.com", "name": "Alice",
         "iss": ISSUER, "aud": AUDIENCE,
         "exp": iat + 10_000_000_000_i64, "iat": iat,
@@ -90,7 +95,11 @@ fn enforce() -> String {
             { "effect": "deny", "actions": ["write", "destructive"],
               "when": { "resource.jurisdiction": ["fr"] } },
             { "effect": "allow", "actions": ["write", "destructive"],
-              "when": { "access": ["admin"] } }
+              "when": { "access": ["admin"] } },
+            { "effect": "allow", "actions": ["write"],
+              "when": { "access": ["write"] } },
+            { "effect": "allow", "actions": ["delete"],
+              "when": { "access": ["delete"] } }
         ]
     });
     unsafe {
@@ -482,6 +491,119 @@ async fn bulk_jobs_take_the_submitters_decision_on_each_record() {
             .find(|l| l.contains(&masked.to_string()))
             .expect("masked row exported");
         assert!(!line.contains("555 0199"), "masked under `full`: {line}");
+    })
+    .await;
+}
+
+/// The job a submit answered with.
+fn job_of(accepted: &axum_test::TestResponse) -> String {
+    assert_eq!(accepted.status_code(), 202, "{}", accepted.text());
+    let body: Value = accepted.json();
+    body["job_id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with `cargo test --test record_level_writes -- --ignored`"]
+#[allow(clippy::too_many_lines)] // one set of jobs, every route that shows one
+async fn a_bulk_job_is_its_submitters_own() {
+    let kid = enforce();
+    request::<App, _, _>(|request, ctx| async move {
+        let own = |access: &[&str]| {
+            auth_header(&mint_as(&kid, &uuid::Uuid::new_v4().to_string(), &[("access", access)]))
+        };
+        let (submitter, other) = (own(&["write", "delete"]), own(&["write", "delete"]));
+        let admin = own(&["admin"]);
+        let get = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue), path: &str| {
+            let r = request
+                .get(path)
+                .add_header(auth.0.clone(), auth.1.clone())
+                .await;
+            // Neither the submitter's claims nor where they are kept.
+            for claim in ["alice@example.com", "caller", "params", "attrs"] {
+                assert!(!r.text().contains(claim), "{path} shows {claim}: {}", r.text());
+            }
+            r
+        };
+        let key = format!("key-{}", uuid::Uuid::new_v4().simple());
+        let export = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue)| {
+            let accepted = request
+                .post("/api/organizations/export")
+                .add_header(auth.0.clone(), auth.1.clone())
+                .add_header("idempotency-key", key.as_str())
+                .json(&json!({ "format": "jsonl" }))
+                .await;
+            job_of(&accepted)
+        };
+
+        // An idempotency key is its sender's: the same one from another
+        // caller is another job, and a retry is the same job.
+        let job = export(&submitter).await;
+        let others = export(&other).await;
+        assert_ne!(job, others, "another caller's key found this job");
+        assert_eq!(job, export(&submitter).await);
+
+        // An import, submitted by the admin, whose status nobody else sees.
+        let row = payload(&format!("Owned {key}"), "GB");
+        let form = MultipartForm::new().add_part(
+            "file",
+            Part::bytes(row.to_string().into_bytes())
+                .file_name("import.jsonl")
+                .mime_type("application/octet-stream"),
+        );
+        let accepted = request
+            .post("/api/organizations/import")
+            .add_header(admin.0.clone(), admin.1.clone())
+            .multipart(form)
+            .await;
+        let imported = job_of(&accepted);
+
+        // A job from before enforcement, with no submitter recorded.
+        let unowned = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO bulk_jobs (id, kind, entity, format, status, params, created_at, updated_at)
+             VALUES ($1, 'export', 'organization', 'jsonl', 'completed', '{}', now(), now())",
+        )
+        .bind(unowned)
+        .execute(&ctx.db)
+        .await
+        .unwrap();
+
+        let export_path = format!("/api/organizations/export/{job}");
+        let import_path = format!("/api/organizations/import/{imported}");
+        let unowned_path = format!("/api/organizations/export/{unowned}");
+        for (who, auth, path, expected) in [
+            ("submitter", &submitter, &export_path, 200),
+            ("other", &other, &export_path, 404),
+            ("admin", &admin, &export_path, 200),
+            ("other", &other, &import_path, 404),
+            ("admin", &admin, &import_path, 200),
+            ("other", &other, &unowned_path, 404),
+            ("admin", &admin, &unowned_path, 200),
+        ] {
+            let status = get(auth, path).await.status_code();
+            assert_eq!(status.as_u16(), expected, "{who} {path}");
+        }
+
+        // The list is the caller's own jobs, and `limit` counts those only:
+        // the newest job of all is the unowned one.
+        let listed = async |auth: &(axum::http::HeaderName, axum::http::HeaderValue), query: &str| {
+            let body: Value = get(auth, &format!("/api/organizations/bulk-jobs{query}")).await.json();
+            let ids: Vec<String> = body
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|j| j["id"].as_str().unwrap().to_string())
+                .collect();
+            ids
+        };
+        assert_eq!(listed(&submitter, "?limit=1").await, std::slice::from_ref(&job));
+        assert_eq!(listed(&other, "").await, [others]);
+        assert!(listed(&own(&[]), "").await.is_empty());
+        let all = listed(&admin, "?limit=500").await;
+        for id in [&job, &imported, &unowned.to_string()] {
+            assert!(all.contains(id), "admin list lacks {id}");
+        }
     })
     .await;
 }

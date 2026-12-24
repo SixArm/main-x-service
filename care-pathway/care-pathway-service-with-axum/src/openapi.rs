@@ -248,6 +248,7 @@ fn bulk_paths() -> Value {
                     "tags": ["bulk"],
                     "summary": "Submit an async bulk import job",
                     "description": "multipart/form-data: a 'file' field (JSONL/CSV/TSV, selected by the 'format' field, default jsonl), an optional 'dry_run' field. Stable-keyed upsert (deterministic identifier -> provider-scoped pathway code -> pid); a keyless row runs duplicate detection and queues a likely duplicate on the review queue rather than dropping it. Destructive under ABAC.",
+                    "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string" }, "description": "A retry with the same key by the same caller returns the same job; another caller's equal key does not." }],
                     "security": [{ "bearer": [] }],
                     "responses": { "202": { "description": "Job accepted" }, "413": { "description": "Upload exceeds the byte cap" } }
                 }
@@ -257,7 +258,7 @@ fn bulk_paths() -> Value {
                 "get": {
                     "tags": ["bulk"],
                     "summary": "Import job status: counts + errors_url",
-                    "responses": { "200": { "description": "Job status" }, "404": { "description": "Unknown, foreign-kind, or expired job id" } }
+                    "responses": { "200": { "description": "Job status" }, "404": { "description": "Unknown, foreign-kind, or expired job id, or another caller's job while enforcement is on" } }
                 }
             },
             "/api/care-pathways/export": {
@@ -265,6 +266,7 @@ fn bulk_paths() -> Value {
                     "tags": ["bulk"],
                     "summary": "Submit an async bulk export job",
                     "description": "Body: {format, q, limit, offset, masking_profile, include_soft_deleted}. Defaults to the masked view (jsonl); the unmasked 'full' masking_profile is privileged (destructive under ABAC). include_soft_deleted is not yet supported.",
+                    "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string" }, "description": "A retry with the same key by the same caller returns the same job; another caller's equal key does not." }],
                     "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object" } } } },
                     "responses": { "202": { "description": "Job accepted" }, "403": { "description": "full/soft-deleted requested without elevated authorisation" } }
                 }
@@ -274,14 +276,14 @@ fn bulk_paths() -> Value {
                 "get": {
                     "tags": ["bulk"],
                     "summary": "Export job status: download_url once complete",
-                    "responses": { "200": { "description": "Job status" }, "404": { "description": "Unknown, foreign-kind, or expired job id" } }
+                    "responses": { "200": { "description": "Job status" }, "404": { "description": "Unknown, foreign-kind, or expired job id, or another caller's job while enforcement is on" } }
                 }
             },
             "/api/care-pathways/bulk-jobs": {
                 "get": {
                     "tags": ["bulk"],
                     "summary": "List recent bulk jobs (newest first)",
-                    "description": "Lists both native-bulk and FHIR Bulk Data $export jobs (they share one bulk_jobs table); filter with ?kind= and/or ?status=.",
+                    "description": "Lists both native-bulk and FHIR Bulk Data $export jobs (they share one bulk_jobs table); filter with ?kind= and/or ?status=. While enforcement is on, only the caller's own jobs, unless the policy allows them destructive actions.",
                     "parameters": [
                         { "name": "kind", "in": "query", "required": false, "schema": { "type": "string", "enum": ["import", "export"] } },
                         { "name": "status", "in": "query", "required": false, "schema": { "type": "string" } },
@@ -1050,6 +1052,7 @@ fn insight_paths() -> Value {
             "get": {
                 "tags": ["insights"],
                 "summary": "Pathways faceted by care setting, each with specialty:<x> facet counts",
+                "description": "Covers only the pathways the caller may read, masked where their read is; total counts those, not the registry.",
                 "responses": { "200": { "description": "Directory" } }
             }
         },
@@ -1057,7 +1060,7 @@ fn insight_paths() -> Value {
             "get": {
                 "tags": ["insights"],
                 "summary": "Per condition code, which settings have a pathway; disclosed gap findings",
-                "description": "Names conditions with no primary-care pathway and no emergency pathway.",
+                "description": "Names conditions with no primary-care pathway and no emergency pathway. Covers only the pathways the caller may read, masked where their read is, so a gap may be one that a pathway not shown would fill.",
                 "responses": { "200": { "description": "Coverage" } }
             }
         },
@@ -1065,7 +1068,7 @@ fn insight_paths() -> Value {
             "get": {
                 "tags": ["insights"],
                 "summary": "Conditions offered by 2+ providers, with the jurisdiction:<x> facet",
-                "description": "A comparison directory. Never a matching signal.",
+                "description": "A comparison directory. Never a matching signal. Covers only the pathways the caller may read, masked where their read is.",
                 "responses": { "200": { "description": "Variants" } }
             }
         },
@@ -1073,6 +1076,7 @@ fn insight_paths() -> Value {
             "get": {
                 "tags": ["insights"],
                 "summary": "Pathways per issuing provider, counted by setting",
+                "description": "Covers only the pathways the caller may read, masked where their read is; the counts are of those.",
                 "responses": { "200": { "description": "Providers" } }
             }
         },
@@ -1080,6 +1084,7 @@ fn insight_paths() -> Value {
             "get": {
                 "tags": ["insights"],
                 "summary": "Pathways per BCP-47 language, plus the single-language-condition equity lens",
+                "description": "Covers only the pathways the caller may read, masked where their read is, so a condition may look single-language because a pathway is not shown.",
                 "responses": { "200": { "description": "Languages" } }
             }
         },

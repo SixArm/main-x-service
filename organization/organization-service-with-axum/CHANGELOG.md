@@ -9,6 +9,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — bulk jobs belong to their submitter
+
+- With enforcement on, a bulk job's status and its place in `GET /bulk-jobs` are
+  for its submitter, or a caller the policy allows destructive actions
+  (`access=admin` and `svc=true` under the built-in one). Anyone else gets the
+  `404` an unknown job gets. Any reader used to see every job and its download
+  link.
+- An `Idempotency-Key` finds only the sender's own job. The same key from another
+  caller used to return the first caller's job. Migration
+  `2026122400000001_bulk_jobs_key_per_actor`.
+
 ### Fixed — record-level decisions on writes (UPD-2)
 
 - Update, delete, merge and a review decision, and FHIR update and delete, now

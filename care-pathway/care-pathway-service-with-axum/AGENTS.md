@@ -50,12 +50,12 @@ API URLs are version-free; select the version with the `Accepts-version` header 
 | GET | `/api/care-pathways/import/{id}` | Import job status + counts + `errors_url` |
 | POST | `/api/care-pathways/export` | **Native bulk export**: `{format, q, limit, offset, masking_profile, include_soft_deleted}` → `202 {job_id}`; the unmasked `full` profile is destructive under ABAC |
 | GET | `/api/care-pathways/export/{id}` | Export job status + `download_url` |
-| GET | `/api/care-pathways/bulk-jobs` | Recent bulk jobs (native + FHIR Bulk Data — one shared table), newest first; `?kind=&status=` |
+| GET | `/api/care-pathways/bulk-jobs` | Recent bulk jobs (native + FHIR Bulk Data — one shared table), newest first; `?kind=&status=`; the caller's own unless record-free `destructive` (spec §6.22) |
 | GET | `/api/care-pathways/review-queue` | Stored duplicate-review queue: pairs a keyless bulk-import row queues (`provenance=import`) |
 | POST | `/api/care-pathways/review-queue/{id}/decision` | Decide a pending review item (`confirmed`/`rejected`; first-writer-wins) |
 | GET | `/api/care-pathways/audit/recent` · `/{pid}/audit` | Audit-log query |
 | GET | `/api/care-pathways/events/recent` | In-memory event stream |
-| GET | `/api/care-pathways/insights/{directory,coverage,variants,providers,languages}` | Registry lenses: setting/specialty facets, condition-coverage gaps, cross-provider variants, provider directory, language coverage |
+| GET | `/api/care-pathways/insights/{directory,coverage,variants,providers,languages}` | Registry lenses: setting/specialty facets, condition-coverage gaps, cross-provider variants, provider directory, language coverage; only what the caller may read (spec §6.22) |
 | POST/GET | `/api/care-pathways/{pid}/instances` · `/{pid}/cohort` | Enrol a `person:` URN on a pathway; the chronic cohort view |
 | — | `/api/instances/{pid}` (+ `/status` `/review` `/urgency` `/team` `/events` `/steps/{s}/complete`) | Instance lifecycle, review cadence, urgency, care team, steps |
 | GET | `/api/instances/{caseload,overdue-reviews,stalled,care-team-load}` | Derived operational views; `stalled` (T-14j): `?idle_days=` (default 60), aging-WIP journeys by last recorded activity |

@@ -397,7 +397,7 @@ in-scope services (§13).
 `limit`, `offset`, `masking_profile`, `include_soft_deleted`) → `202
 {job_id}`; `GET /api/organizations/export/{id}` → job status +
 `download_url`; `GET /api/organizations/bulk-jobs[?limit=]` → recent
-jobs, newest first. `import` is a declared destructive POST
+jobs, newest first. A caller sees their own jobs only (§10.7). `import` is a declared destructive POST
 (`auth::DESTRUCTIVE_POST_SUFFIXES`); an elevated (`full` masking or
 soft-deleted) export additionally requires `Action::Destructive` via
 `authorize_record`. `format` accepts `jsonl`/`csv`/`tsv` (`400`
@@ -559,6 +559,22 @@ for it, whatever `masking_profile` asked for. A job queued with no caller
 recorded, before this was added, is refused every such record while
 enforcement is on.
 
+**A bulk job is its submitter's own** while enforcement is on.
+`GET /import/{id}` and `GET /export/{id}`, and so the `download_url` and
+`errors_url` they carry, answer `404` to anyone but the job's submitter
+(its `actor`) or a caller allowed a `destructive` action on no particular
+record, which the built-in policy grants `access=admin` and `svc=true`.
+The answer is the one an unknown id gets. `GET /bulk-jobs` lists the
+caller's own jobs, or every job to such a caller; `limit` counts only
+what is listed. A job with no submitter recorded is nobody's own.
+
+**An `Idempotency-Key` is its sender's own**, enforcement on or off. It
+names a job among those the same `actor` submitted, so an equal key from
+another caller starts another job. Submits with no token share one scope.
+The unique index is on `(entity, kind, actor, idempotency_key)`
+(migration `2026122400000001_bulk_jobs_key_per_actor`); going down, the
+oldest job keeps a key several callers used and the others lose theirs.
+
 **Concurrency (SEC-B3, closed 2026-11-08).** The per-row upsert
 (`bulk::pipeline::import_upsert`) runs on one transaction that first
 takes `pg_advisory_xact_lock(hashtext('organization' || ':' || key))`,
@@ -643,7 +659,8 @@ run with `cargo test --test <name> -- --ignored`):
   obligation branch fails the suite).
 - `tests/record_level_writes.rs` — the §6.16 and §6.18 decisions: update,
   delete, their FHIR twins, merge, a review decision, the masked view, the
-  audit trail, recent events, and bulk import and export.
+  audit trail, recent events, bulk import and export, and who may see a
+  bulk job (§10.7).
 - `tests/outbox_audit.rs` — under the `outbox` transport, `create_and_emit`
   writes the entity, its `event_outbox` row, and its `audit_logs` row in
   one transaction.
@@ -1054,6 +1071,13 @@ organization is not a data subject.
   for consent is worse than none. Tests: 10 DB-free masking/export pins
   + a dedicated `tests/masking.rs` binary proving the obligation
   redacts the ordinary `GET`, carries into the export, and audits both.
+- [x] **2026-12-24 — Bulk jobs belong to their submitter** (follows
+  UPD-2). Any reader could open or list another caller's bulk job, its
+  download link included, and an equal `Idempotency-Key` returned another
+  caller's job; §10.7 now says who sees what. Migration
+  `2026122400000001_bulk_jobs_key_per_actor`. Test:
+  `a_bulk_job_is_its_submitters_own` in `tests/record_level_writes.rs`,
+  which fails with each part of the fix taken out.
 - [x] **UPD-2 and UPD-3 (2026-12-24) — Record-level decisions on writes,
   and merge and delete races.** Update, delete, merge, the review
   decision, the masked view, FHIR update and delete, and bulk import and
