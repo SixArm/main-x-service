@@ -137,9 +137,10 @@ family-wide schema in
 canonical column list lives there and is **not** restated. It tracks each
 import/export job (`kind`, `format`, `status`, `params`, the
 `rows_total`/`rows_created`/`rows_upserted`/`rows_to_review`/`rows_errored`
-counts, `actor`, artifact URLs, and `expires_at` TTL), with
-`UNIQUE (entity, kind, idempotency_key)` so a retried submit maps to the
-same job. Jobs run on the axa `bg_pg` worker; artifacts (uploaded source,
+counts, `actor`, artifact URLs, and `expires_at` TTL), with a unique index
+on `(entity, kind, actor, idempotency_key)` so a caller's retried submit maps
+to the same job (migration `2026122400000001_bulk_jobs_key_per_actor`; going down,
+the oldest job keeps a key several callers used and the others lose theirs). Jobs run on the axa `bg_pg` worker; artifacts (uploaded source,
 export output, error report) live in the config-driven artifact store
 (S3-compatible in deployment, local fs in dev), referenced by short-lived
 access-controlled URLs.

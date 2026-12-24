@@ -591,21 +591,23 @@ fn is_job_owner(caller_sub: &str, job_actor: Option<&str>) -> bool {
     job_actor == Some(caller_sub)
 }
 
-/// Whether `caller` may view `job` (SEC-B4 IDOR/BOLA guard). When auth
-/// enforcement is off there is no caller identity and visibility is
-/// unchanged. When on, a caller may see a job they **own**
-/// ([`is_job_owner`]) or one they are **elevated** enough to reach (an
-/// `access=admin` / `svc=true` token that the ABAC policy would allow a
-/// `destructive` action) — mirroring the export-elevation gate so
-/// operators/service peers keep full visibility.
-fn caller_may_view_job(caller: &MaybeAuthUser, job: &bulk_jobs::Model) -> bool {
-    let Some(claims) = caller.claims() else {
-        // No verified identity (enforcement off, or a public/unauthenticated
-        // read that the blanket guard already permitted) — unchanged.
-        return true;
-    };
-    is_job_owner(&claims.sub, job.actor.as_deref())
+/// Whether `caller` sees every caller's jobs: always when auth enforcement
+/// is off, and otherwise when **elevated** (an `access=admin` / `svc=true`
+/// token that the ABAC policy would allow a `destructive` action), mirroring
+/// the export-elevation gate so operators/service peers keep full visibility.
+fn sees_every_job(caller: &MaybeAuthUser) -> bool {
+    caller.claims().is_none()
         || authorize_record(caller, Action::Destructive, &BTreeMap::new()).is_ok()
+}
+
+/// Whether `caller` may view `job` (SEC-B4 IDOR/BOLA guard): one they
+/// **own** ([`is_job_owner`]), or any if they see every job
+/// ([`sees_every_job`]).
+fn caller_may_view_job(caller: &MaybeAuthUser, job: &bulk_jobs::Model) -> bool {
+    caller
+        .claims()
+        .is_some_and(|claims| is_job_owner(&claims.sub, job.actor.as_deref()))
+        || sees_every_job(caller)
 }
 
 /// Shared status lookup: load the job, confirming it is of `expect` kind,
@@ -648,7 +650,8 @@ pub struct ListQuery {
     pub limit: Option<u64>,
 }
 
-/// `GET /api/persons/bulk-jobs` — list recent bulk jobs, newest first.
+/// `GET /api/persons/bulk-jobs` — list the recent bulk jobs the caller may
+/// view, newest first; `limit` counts only those.
 #[utoipa::path(
     get,
     path = "/api/persons/bulk-jobs",
@@ -657,10 +660,12 @@ pub struct ListQuery {
 )]
 pub async fn list_bulk_jobs(
     State(state): State<AppState>,
+    caller: MaybeAuthUser,
     Query(q): Query<ListQuery>,
 ) -> impl IntoResponse {
     let limit = q.limit.unwrap_or(50).min(500);
-    match bulk_jobs::list_recent(&state.db, limit).await {
+    let actor = caller.claims().map(|claims| claims.sub.as_str());
+    match bulk_jobs::list_recent(&state.db, sees_every_job(&caller), actor, limit).await {
         Ok(jobs) => {
             let views: Vec<BulkJobView> = jobs.into_iter().map(BulkJobView::from).collect();
             ok(StatusCode::OK, views)

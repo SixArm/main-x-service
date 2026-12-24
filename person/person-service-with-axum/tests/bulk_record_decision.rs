@@ -26,6 +26,7 @@ use person_service::models::{Gender, HumanName, Identifier, IdentifierType, Pers
 use rusty_paseto::core::{Footer, Key, Paseto, PasetoAsymmetricPrivateKey, Payload, Public, V4};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -44,10 +45,10 @@ fn keys_and_kid() -> (Value, String) {
     (keys, kid)
 }
 
-fn mint(kid: &str, attrs: &Value) -> String {
+fn mint(kid: &str, sub: &str, attrs: &Value) -> String {
     let iat: i64 = 1_700_000_000;
     let payload = json!({
-        "sub": "77777777-7777-7777-7777-777777777777",
+        "sub": sub,
         "email": "caller@example.test", "name": "Caller",
         "iss": "authentication-service", "aud": "main-x-service",
         "exp": iat + 10_000_000_000_i64, "iat": iat,
@@ -72,10 +73,25 @@ fn policy(closed: Uuid) -> Value {
               "when": { "resource.managing_org": [closed.to_string()] } },
             { "effect": "allow", "actions": ["read"],
               "when": { "resource.deceased": ["true"] }, "obligations": ["mask"] },
-            { "effect": "allow", "actions": ["*"], "when": { "access": ["admin"] } }
+            { "effect": "allow", "actions": ["*"], "when": { "access": ["admin"] } },
+            { "effect": "allow", "actions": ["write"], "when": { "access": ["write"] } }
         ]
     })
 }
+
+/// Enforcement on, once for this binary: the key id tokens name, and the
+/// closed organization.
+static ENFORCED: LazyLock<(String, Uuid)> = LazyLock::new(|| {
+    let (keys, kid) = keys_and_kid();
+    let closed_org = Uuid::new_v4();
+    // SAFETY: every test here starts with this, before anything reads them.
+    unsafe {
+        std::env::set_var("PERSON_REQUIRE_AUTH", "1");
+        std::env::set_var("PERSON_PASETO_KEYS", keys.to_string());
+        std::env::set_var("PERSON_ABAC_POLICY", policy(closed_org).to_string());
+    }
+    (kid, closed_org)
+});
 
 fn a_person(family: &str) -> Person {
     let mut person = Person::new(
@@ -153,17 +169,15 @@ async fn artifact(state: &AppState, url: &Value) -> String {
 #[tokio::test]
 #[ignore = "requires PostgreSQL (DB_URL)"]
 async fn a_bulk_job_takes_the_decision_on_each_record() {
-    let (keys, kid) = keys_and_kid();
-    let closed_org = Uuid::new_v4();
-    // SAFETY: the only test in this binary, before anything reads them.
-    unsafe {
-        std::env::set_var("PERSON_REQUIRE_AUTH", "1");
-        std::env::set_var("PERSON_PASETO_KEYS", keys.to_string());
-        std::env::set_var("PERSON_ABAC_POLICY", policy(closed_org).to_string());
-    }
+    let (kid, closed_org) = &*ENFORCED;
+    let closed_org = *closed_org;
     let state = common::create_test_app_state().await;
     let app = common::create_test_router().await;
-    let admin = mint(&kid, &json!({ "access": ["admin"] }));
+    let admin = mint(
+        kid,
+        "77777777-7777-7777-7777-777777777777",
+        &json!({ "access": ["admin"] }),
+    );
     let repo = &state.person_repository;
     let ctx = AuditContext::default();
     // `managing_organization_id` is a foreign key.
@@ -259,4 +273,94 @@ async fn a_bulk_job_takes_the_decision_on_each_record() {
         .execute(&conn)
         .await
         .unwrap();
+}
+
+/// A job's status, its place in the list and its idempotency key are its
+/// submitter's; a caller allowed destructive actions sees every job.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_bulk_job_is_its_submitters_own() {
+    let (kid, _) = &*ENFORCED;
+    let state = common::create_test_app_state().await;
+    let app = common::create_test_router().await;
+    let own = |access: &[&str]| {
+        mint(
+            kid,
+            &Uuid::new_v4().to_string(),
+            &json!({ "access": access }),
+        )
+    };
+    let (submitter, other, admin) = (own(&["write"]), own(&["write"]), own(&["admin"]));
+    let key = format!("key-{}", Uuid::new_v4().simple());
+    let export = async |token: &str| {
+        let request = Request::post("/api/persons/export")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .header("idempotency-key", &key)
+            .body(Body::from(json!({ "q": key }).to_string()))
+            .unwrap();
+        let (status, accepted) = send(&app, request).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        accepted["job_id"].as_str().unwrap().to_string()
+    };
+
+    // The same key from another caller is another job; a retry is not.
+    let job = export(&submitter).await;
+    let others = export(&other).await;
+    assert_ne!(job, others, "another caller's key found this job");
+    assert_eq!(job, export(&submitter).await);
+
+    // The newest job of all has no submitter recorded.
+    let unowned = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO bulk_jobs (id, kind, entity, format, status, created_at, updated_at)
+         VALUES ($1, 'export', 'person', 'jsonl', 'completed', $2, $2)",
+    )
+    .bind(unowned)
+    .bind(chrono::Utc::now())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let unowned = unowned.to_string();
+
+    let get = async |token: &str, path: &str| {
+        let request = Request::get(format!("/api/persons/{path}"))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        send(&app, request).await
+    };
+    for (who, token, id, expected) in [
+        ("submitter", &submitter, &job, StatusCode::OK),
+        ("other", &other, &job, StatusCode::NOT_FOUND),
+        ("admin", &admin, &job, StatusCode::OK),
+        ("other", &other, &unowned, StatusCode::NOT_FOUND),
+        ("admin", &admin, &unowned, StatusCode::OK),
+    ] {
+        let (status, _) = get(token, &format!("export/{id}")).await;
+        assert_eq!(status, expected, "{who} {id}");
+    }
+
+    // `limit` counts the caller's own jobs, not the newer ones of others.
+    let listed = async |token: &str, query: &str| {
+        let (status, jobs) = get(token, &format!("bulk-jobs{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{jobs}");
+        let ids: Vec<String> = jobs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| j["id"].as_str().unwrap().to_string())
+            .collect();
+        ids
+    };
+    assert_eq!(
+        listed(&submitter, "?limit=1").await,
+        std::slice::from_ref(&job)
+    );
+    assert_eq!(listed(&other, "").await, std::slice::from_ref(&others));
+    assert!(listed(&own(&[]), "").await.is_empty());
+    let all = listed(&admin, "").await;
+    for id in [&job, &others, &unowned] {
+        assert!(all.contains(id), "admin list lacks {id}");
+    }
 }

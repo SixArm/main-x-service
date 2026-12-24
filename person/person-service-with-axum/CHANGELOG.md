@@ -8,6 +8,15 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — bulk jobs belong to their submitter
+
+- With enforcement on, `GET /api/persons/bulk-jobs` lists the caller's own jobs,
+  or every job for a caller the policy allows destructive actions, as the status
+  of one job already did. Any reader used to see every job and its download link.
+- An `Idempotency-Key` finds only the sender's own job. The same key from another
+  caller used to return the first caller's job. Migration
+  `2026122400000001_bulk_jobs_key_per_actor`.
+
 ### Fixed — a merge kept an old copy of both records (UPD-3)
 
 - A merge read both records before it locked them, so an edit committed in

@@ -137,9 +137,11 @@ pub async fn find_by_id(db: &PgPool, id: Uuid) -> Result<Option<Model>> {
     Ok(row.map(Into::into))
 }
 
-/// Find an existing job for this entity + `kind` bearing `idempotency_key`
-/// (SEC-B9), or `None`. Matches the `UNIQUE (entity, kind, idempotency_key)`
-/// constraint so a retried submit resolves to the original job.
+/// Find an existing job for this entity + `kind` that `actor` submitted with
+/// `idempotency_key` (SEC-B9), or `None`. Matches the unique index on
+/// `(entity, kind, actor, idempotency_key)`, so a retried submit resolves to the
+/// original job and another caller's equal key does not. Submits with no token
+/// (`actor` `None`) share one scope.
 ///
 /// # Errors
 ///
@@ -147,6 +149,7 @@ pub async fn find_by_id(db: &PgPool, id: Uuid) -> Result<Option<Model>> {
 pub async fn find_by_idempotency_key(
     db: &PgPool,
     kind: BulkKind,
+    actor: Option<&str>,
     key: &str,
 ) -> Result<Option<Model>> {
     let row = sqlx::query_as!(
@@ -157,10 +160,12 @@ pub async fn find_by_idempotency_key(
                 updated_at, expires_at, artifact_deleted_at
          FROM bulk_jobs
          WHERE entity = $1 AND kind = $2 AND idempotency_key = $3
+           AND actor IS NOT DISTINCT FROM $4
          LIMIT 1",
         crate::streaming::ENTITY,
         kind.as_str(),
         key,
+        actor,
     )
     .fetch_optional(db)
     .await?;
@@ -168,12 +173,12 @@ pub async fn find_by_idempotency_key(
 }
 
 /// Create a job **idempotently** (SEC-B9): if it carries an idempotency key
-/// that already names a job (this entity + kind), return that existing job
-/// (`reused = true`) instead of inserting a duplicate — so a retried submit
+/// that already names a job of the same actor (this entity + kind), return that
+/// existing job (`reused = true`) instead of inserting a duplicate — so a retried submit
 /// neither re-runs the work nor creates a second row. A key-less job always
-/// inserts. The `UNIQUE (entity, kind, idempotency_key)` constraint backstops
-/// the check-then-insert race: on a unique violation the existing row is
-/// re-fetched and returned.
+/// inserts. The unique index on `(entity, kind, actor, idempotency_key)`
+/// backstops the check-then-insert race: on a unique violation the existing row
+/// is re-fetched and returned.
 ///
 /// # Errors
 ///
@@ -181,16 +186,18 @@ pub async fn find_by_idempotency_key(
 /// other than a losing idempotency race.
 pub async fn create_or_get_idempotent(db: &PgPool, job: NewBulkJob) -> Result<(Model, bool)> {
     if let Some(key) = job.idempotency_key.clone() {
-        if let Some(existing) = find_by_idempotency_key(db, job.kind, &key).await? {
+        let (kind, actor) = (job.kind, job.actor.clone());
+        if let Some(existing) = find_by_idempotency_key(db, kind, actor.as_deref(), &key).await? {
             return Ok((existing, true));
         }
-        let kind = job.kind;
         return match create(db, job).await {
             Ok(model) => Ok((model, false)),
             Err(insert_err) => {
                 // Possible unique-violation race: a concurrent submit with
                 // the same key won. Re-check and return the winner.
-                if let Some(existing) = find_by_idempotency_key(db, kind, &key).await? {
+                if let Some(existing) =
+                    find_by_idempotency_key(db, kind, actor.as_deref(), &key).await?
+                {
                     Ok((existing, true))
                 } else {
                     Err(insert_err)
@@ -201,12 +208,18 @@ pub async fn create_or_get_idempotent(db: &PgPool, job: NewBulkJob) -> Result<(M
     Ok((create(db, job).await?, false))
 }
 
-/// List the most recent bulk jobs (newest first), capped at `limit`.
+/// List the most recent bulk jobs (newest first), capped at `limit`: every job
+/// when `every_actor`, else only those `actor` submitted.
 ///
 /// # Errors
 ///
 /// Returns [`crate::Error::Database`] if the query fails.
-pub async fn list_recent(db: &PgPool, limit: u64) -> Result<Vec<Model>> {
+pub async fn list_recent(
+    db: &PgPool,
+    every_actor: bool,
+    actor: Option<&str>,
+    limit: u64,
+) -> Result<Vec<Model>> {
     let rows = sqlx::query_as!(
         BulkJobRaw,
         "SELECT id, kind, entity, format, status, params, rows_total, rows_processed,
@@ -214,8 +227,11 @@ pub async fn list_recent(db: &PgPool, limit: u64) -> Result<Vec<Model>> {
                 idempotency_key, input_url, result_url, error_report_url, created_at,
                 updated_at, expires_at, artifact_deleted_at
          FROM bulk_jobs
+         WHERE $1 OR actor = $2
          ORDER BY created_at DESC
-         LIMIT $1",
+         LIMIT $3",
+        every_actor,
+        actor,
         to_i64(limit),
     )
     .fetch_all(db)

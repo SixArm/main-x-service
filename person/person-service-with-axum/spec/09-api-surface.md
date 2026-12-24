@@ -87,7 +87,7 @@ The five endpoints (shared doc §4) mount under the person resource:
 | `GET` | `/api/persons/import/{id}` | Job status + counts + `errors_url` + `review_url` |
 | `POST` | `/api/persons/export` | `202 {job_id}` — body: `format`, `filter`, `fields`, `include_soft_deleted`, `masking_profile` |
 | `GET` | `/api/persons/export/{id}` | Job status + `download_url` |
-| `GET` | `/api/persons/bulk-jobs` | List (filter by `kind`/`status`); `GET .../{id}` for one |
+| `GET` | `/api/persons/bulk-jobs` | Recent jobs, newest first (`limit`, default 50, max 500); who sees which is below |
 
 **Stable key(s) for upsert** (shared doc §6, §10). A row upserts in place
 when it carries either:
@@ -144,6 +144,18 @@ its submitter's rights on each record, no more:
   without the session id or display name. No job response returns `params`. A
   job stored without them has no rights: it may create people, but replaces
   and exports none.
+
+**A bulk job is its submitter's own** while `PERSON_REQUIRE_AUTH` is on.
+`GET /import/{id}` and `GET /export/{id}` answer `404` to anyone but the
+job's submitter (its `actor`) or a caller allowed a `destructive` action on
+no particular record, which the built-in policy grants `access=admin` and
+`svc=true`. `GET /bulk-jobs` lists the caller's own jobs, or every job to
+such a caller; `limit` counts only what is listed. A job with no submitter
+recorded is nobody's own.
+
+**An `Idempotency-Key` is its sender's own**, enforcement on or off. It
+names a job among those the same `actor` submitted, so an equal key from
+another caller starts another job. Submits with no token share one scope.
 
 
 > **2026-07-19 — stored review queue + decision endpoints.** The batch

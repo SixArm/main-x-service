@@ -1464,6 +1464,11 @@ PR; split larger tasks (`T-12a`, `T-12b`).
       racing an erasure can enter the buffer after it was cleared. Publishing
       earlier would announce writes that roll back.
 
+- [x] **Bulk jobs belong to their submitter (2026-12-24).** The job list
+      showed every caller's jobs to any reader, and an equal
+      `Idempotency-Key` returned another caller's job. See §9.2 and §10.5.
+      `a_bulk_job_is_its_submitters_own` in `tests/bulk_record_decision.rs`
+      fails without each part.
 - [x] **Bulk jobs take the record-level decision (2026-12-24; repo
       `tasks.md` UPD-2).** See §9.2. `tests/bulk_record_decision.rs` (DB, its
       own binary) fails with the import, dry-run, export or masking decision

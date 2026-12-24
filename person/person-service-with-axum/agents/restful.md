@@ -230,7 +230,7 @@ destructive POST.
 | GET | `/api/persons/import/{id}` | Import job status + counts + `errors_url` |
 | POST | `/api/persons/export` | Submit a bulk export (JSON filter body; `202 {job_id}`) — JSONL, CSV, or `parquet` (feature-gated) |
 | GET | `/api/persons/export/{id}` | Export job status + `download_url` |
-| GET | `/api/persons/bulk-jobs` | List recent import/export jobs |
+| GET | `/api/persons/bulk-jobs` | List recent import/export jobs: the caller's own, or everyone's with record-free `destructive` |
 
 ### Privacy
 
