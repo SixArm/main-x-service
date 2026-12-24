@@ -564,8 +564,10 @@ impl MaskPlan {
             let token = raw.trim();
             if token.eq_ignore_ascii_case("mask") {
                 plan.mask_all = true;
-            } else if token.len() >= 5 && token[..5].eq_ignore_ascii_case("mask:") {
-                let group = token[5..].trim().to_ascii_lowercase();
+            } else if let Some((prefix, group)) = token.split_once(':')
+                && prefix.eq_ignore_ascii_case("mask")
+            {
+                let group = group.trim().to_ascii_lowercase();
                 if group.is_empty() {
                     plan.mask_all = true;
                 } else {
@@ -1486,6 +1488,18 @@ mod tests {
             assert!(plan.mask_all, "{bad:?} must escalate to mask_all");
             assert!(plan.masks_group("anything"));
         }
+    }
+
+    /// An obligation is text a policy author wrote, so any of it may be
+    /// multi-byte, at any offset; none of it may panic.
+    #[test]
+    fn mask_plan_reads_multibyte_obligations() {
+        for other in ["audié", "é", "日本語", "maské", "masé:x"] {
+            let plan = MaskPlan::from_obligations(&[other.to_string()]);
+            assert!(plan.is_empty(), "{other}");
+        }
+        let plan = MaskPlan::from_obligations(&["MASK: identité ".to_string()]);
+        assert!(!plan.mask_all && plan.masks_group("identité"));
     }
 
     #[test]

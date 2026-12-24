@@ -10,6 +10,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — a multi-byte obligation could panic a decision
+
+- `MaskPlan::from_obligations` cut each obligation at its fifth byte, so one
+  such as `audié` in a policy panicked wherever its mask plan was read.
+
 ## [0.10.0] - 2026-12-09
 
 ### Added — the key-set fetch's key exchange is measured (PQC-3)
