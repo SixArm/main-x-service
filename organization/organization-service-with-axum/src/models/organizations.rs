@@ -8,7 +8,7 @@ use axa::postgres_sqlx::Db;
 use chrono::{DateTime, FixedOffset};
 use organization_matcher::Organization as MatchOrg;
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{ModelError, ModelResult};
@@ -218,6 +218,30 @@ impl Model {
         Ok(ordered)
     }
 
+    /// The rows for a list of public ids, **deleted ones included**, in no
+    /// particular order: what a read of the audit trail or the merge
+    /// history decides visibility on, since both keep naming a record after
+    /// it is deleted.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn find_by_pids_with_deleted(db: &PgPool, pids: &[Uuid]) -> ModelResult<Vec<Self>> {
+        let rows = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM organizations
+               WHERE pid = ANY($1)"#,
+            pids,
+        )
+        .fetch_all(db)
+        .await?;
+        Ok(rows)
+    }
+
     /// The active organization owning an identifier, if any: a JSONB
     /// containment match of `needle` (a one-element array of
     /// `{"scheme": …, "value": …}`) against `data->'identifiers'`.
@@ -410,15 +434,52 @@ impl Model {
         Ok(u64::try_from(n).unwrap_or(0))
     }
 
+    /// Lock one row `FOR UPDATE` until the caller's transaction ends — the
+    /// SEC-B5 merge guard. A missing row locks nothing and is not an
+    /// error; the caller re-checks liveness with [`Self::is_active`].
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_for_update(conn: &mut PgConnection, pid: Uuid) -> ModelResult<()> {
+        sqlx::query_scalar!(
+            "SELECT id FROM organizations WHERE pid = $1 LIMIT 1 FOR UPDATE",
+            pid
+        )
+        .fetch_optional(conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether an active (not soft-deleted) row carries `pid`.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn is_active(conn: &mut PgConnection, pid: Uuid) -> ModelResult<bool> {
+        let hit = sqlx::query_scalar!(
+            "SELECT id FROM organizations WHERE pid = $1 AND deleted_at IS NULL LIMIT 1",
+            pid
+        )
+        .fetch_optional(conn)
+        .await?;
+        Ok(hit.is_some())
+    }
+
     /// Replace the payload of this organization, returning the updated
     /// row.
+    ///
+    /// Writes only a live row: the caller read it before this ran, so a
+    /// delete may have committed in between, and an update must not write
+    /// onto a deleted record.
     ///
     /// Takes a [`Db`], so the update can run on a transaction alongside
     /// the outbox insert (see [`Model::create`]).
     ///
     /// # Errors
     ///
-    /// When serialization or the update fails.
+    /// [`ModelError::EntityNotFound`] when the row is gone or
+    /// soft-deleted; otherwise when serialization or the update fails.
     pub async fn update_data(self, db: impl Into<Db<'_>>, org: &MatchOrg) -> ModelResult<Self> {
         let data = serde_json::to_value(org).map_err(|e| ModelError::Any(e.into()))?;
         // Re-digest over the *new* content. Leaving the old digests would
@@ -439,7 +500,7 @@ impl Model {
             r#"UPDATE organizations
                SET name = $2, data = $3,
                    content_hash = $4, content_hash_sha3 = $5, content_mac = $6
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, name, data, active,
                          deleted_at AS "deleted_at: _",
@@ -451,9 +512,9 @@ impl Model {
             d.sha3,
             d.mac,
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        Ok(row)
+        row.ok_or(ModelError::EntityNotFound)
     }
 
     /// Soft-delete: mark inactive and stamp `deleted_at`.

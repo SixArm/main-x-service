@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::ModelResult;
@@ -18,7 +18,8 @@ use super::ModelResult;
 pub struct Model {
     /// Row insert time (UTC) — when the merge happened.
     pub created_at: DateTime<FixedOffset>,
-    /// Row last-modification time (UTC); merge rows are append-only.
+    /// Row last-modification time (UTC); only an erasure
+    /// ([`Model::clear_transferred`]) ever changes a merge row.
     pub updated_at: DateTime<FixedOffset>,
     /// Auto-increment surrogate primary key; also the recency order key.
     pub id: i64,
@@ -31,7 +32,8 @@ pub struct Model {
     /// The actor that performed the merge (bearer `sub`), else `None`.
     pub actor: Option<String>,
     /// JSON snapshot of the duplicate's payload at merge time, so the
-    /// merged-away data is recoverable from the history.
+    /// merged-away data is recoverable from the history. `None` once
+    /// either record has been erased.
     pub transferred: Option<serde_json::Value>,
 }
 
@@ -74,6 +76,29 @@ impl Model {
         .fetch_one(db)
         .await?;
         Ok(row)
+    }
+
+    /// GDPR Art. 17: destroy the payload snapshot of every merge that
+    /// names `pid`, as survivor or as duplicate, returning how many were
+    /// destroyed. The row itself stays: that the merge happened, when and
+    /// by whom. Nothing computes a digest over this table.
+    ///
+    /// Takes a connection because it belongs in the erasure's own
+    /// transaction ([`crate::compliance::erasure`]).
+    ///
+    /// # Errors
+    ///
+    /// When the update fails.
+    pub async fn clear_transferred(conn: &mut PgConnection, pid: Uuid) -> ModelResult<u64> {
+        let done = sqlx::query!(
+            "UPDATE merge_records
+             SET transferred = NULL, updated_at = CURRENT_TIMESTAMP
+             WHERE (main_pid = $1 OR duplicate_pid = $1) AND transferred IS NOT NULL",
+            pid,
+        )
+        .execute(conn)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     /// Most-recent merge records, capped at `limit`.

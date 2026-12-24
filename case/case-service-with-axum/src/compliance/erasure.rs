@@ -10,12 +10,15 @@
 //! 1. The case row's payload is replaced with a **tombstone** and the
 //!    record is soft-deleted — the data is gone, the identifier is not, so
 //!    references from other services resolve to "erased" rather than
-//!    dangling.
-//! 2. Every audit row about the case has its `snapshot` destroyed and
+//!    dangling. A case that is already soft-deleted or merged away still
+//!    holds its payload, so it is tombstoned the same way.
+//! 2. The payload snapshots in `merge_records` are destroyed for every
+//!    merge naming the case, as survivor or as duplicate.
+//! 3. Every audit row about the case has its `snapshot` destroyed and
 //!    `redacted_at` stamped, while its `hash` and `prev_hash` are left
 //!    intact — so `super::audit_chain::verify` still checks linkage
 //!    across it and the chain as a whole keeps verifying.
-//! 3. A final `erased` audit row is appended, chained normally, recording
+//! 4. A final `erased` audit row is appended, chained normally, recording
 //!    who erased what and when.
 //!
 //! What survives is the **fact** that a case existed and was erased, by
@@ -47,6 +50,7 @@ use crate::compliance::disclosure::AccessContext;
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::cases::{Model as CaseModel, Tombstone};
 use crate::models::entity_links::Model as EntityLinkModel;
+use crate::models::merge_records::Model as MergeRecordModel;
 use crate::models::{ModelError, ModelResult};
 
 /// The audit action verb an erasure appends.
@@ -85,19 +89,25 @@ pub struct ErasureOutcome {
     /// because a surviving `subject_of` edge would preserve the very
     /// assertion the subject asked to erase.
     pub links_withdrawn: u64,
-    /// Always `true` — the payload is replaced with the tombstone.
+    /// Whether a stored payload was replaced with the tombstone: `true`
+    /// for every case this service holds, live or deleted, and `false`
+    /// only when no case was ever stored under this id.
     pub payload_erased: bool,
     /// Restated in the response so a caller cannot mistake this for a
     /// reversible soft delete.
     pub irreversible: bool,
 }
 
-/// Erase one case: tombstone the payload, soft-delete the record, withdraw
-/// its cross-service links, redact its audit content, and append a chained
+/// Erase one case, live or already deleted: tombstone the payload, retire
+/// the record, clear the merge history's copies of it, withdraw its
+/// cross-service links, redact its audit content, and append a chained
 /// `erased` audit row.
 ///
+/// `model` must be the row as locked by [`CaseModel::find_for_erasure`] on
+/// this same transaction.
+///
 /// Runs on the caller's connection, which must be an open transaction
-/// (`&mut *txn`): CS-G1, the four steps commit or roll back together, so
+/// (`&mut *txn`): CS-G1, the five steps commit or roll back together, so
 /// a failure part-way leaves the case exactly as it was rather than half
 /// erased. The controller ([`crate::controllers::cases`]) is the one
 /// caller and opens it.
@@ -121,8 +131,8 @@ pub struct ErasureOutcome {
 ///
 /// # Errors
 ///
-/// When any of the payload update, the link withdrawal, the redaction
-/// sweep, or the audit append fails.
+/// When any of the payload update, the merge-history sweep, the link
+/// withdrawal, the redaction sweep, or the audit append fails.
 pub async fn erase(
     db: &mut PgConnection,
     model: CaseModel,
@@ -163,18 +173,22 @@ pub async fn erase(
         )
         .await?;
 
-    // 2. Withdraw the cross-service links. A `subject_of` edge asserts
+    // 2. Destroy the payload snapshots the merge history holds: a merge
+    //    keeps the whole payload of the record it retired.
+    MergeRecordModel::clear_transferred(&mut *db, pid).await?;
+
+    // 3. Withdraw the cross-service links. A `subject_of` edge asserts
     //    that a named person is the subject of this case — the assertion
     //    the erasure exists to remove — so tombstoning the payload while
     //    leaving the edge would erase the details and keep the accusation.
     let links_withdrawn = withdraw_links(&mut *db, pid).await?;
 
-    // 3. Destroy the audit content, keeping the chain linkage. The chain
+    // 4. Destroy the audit content, keeping the chain linkage. The chain
     //    lock is taken first and held to the commit (see above).
     AuditModel::lock_chain(&mut *db).await?;
     let audit_rows_redacted = AuditModel::redact_for_entity(&mut *db, pid).await?;
 
-    // 4. Append the accountability record for the erasure itself. It is
+    // 5. Append the accountability record for the erasure itself. It is
     //    chained normally and is *not* redacted — it is the controller's
     //    own record and holds no subject data.
     AuditModel::record_with_context(
@@ -222,27 +236,27 @@ fn erasure_context(ctx: &AccessContext, redacted: u64, links: u64) -> serde_json
     context
 }
 
-/// Erase a `pid` that has no live record — the idempotent re-erasure and
-/// unknown-record path. Redacts any audit content still held about it,
-/// withdraws any surviving links, and appends the `erased` accountability
-/// row, without touching an entity row that is not there.
+/// Erase a `pid` this service holds no case row for, live or deleted.
+/// Clears any merge-history snapshot, withdraws any links and redacts any
+/// audit content held about it, and appends the `erased` accountability
+/// row, so the answer does not say which pids are unknown.
 ///
-/// This exists because a subject's right to erasure does not evaporate
-/// once the record is soft-deleted: the audit content is still personal
-/// data, and re-running an erasure must be safe.
+/// Not the path for a soft-deleted case: that row still holds its payload,
+/// so it goes through [`erase`].
 ///
 /// Runs on an open transaction, under the same rules as [`erase`].
 ///
 /// # Errors
 ///
-/// When the link withdrawal, the redaction sweep, or the audit append
-/// fails.
+/// When the merge-history sweep, the link withdrawal, the redaction sweep,
+/// or the audit append fails.
 pub async fn erase_audit_only(
     db: &mut PgConnection,
     pid: Uuid,
     actor: Option<&str>,
     ctx: &AccessContext,
 ) -> ModelResult<ErasureOutcome> {
+    MergeRecordModel::clear_transferred(&mut *db, pid).await?;
     let links_withdrawn = withdraw_links(&mut *db, pid).await?;
     AuditModel::lock_chain(&mut *db).await?;
     let audit_rows_redacted = AuditModel::redact_for_entity(&mut *db, pid).await?;

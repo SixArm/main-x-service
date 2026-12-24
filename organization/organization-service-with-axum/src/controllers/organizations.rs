@@ -109,7 +109,7 @@ impl Visibility {
     fn of(decision: Option<&[String]>) -> Self {
         match decision {
             None => Self::Hidden,
-            Some(obligations) if obligations.iter().any(|o| o == "mask") => Self::Masked,
+            Some(obligations) if crate::auth::is_masked(obligations) => Self::Masked,
             Some(_) => Self::Full,
         }
     }
@@ -311,7 +311,7 @@ async fn get_one(
     .map_err(|(status, message)| {
         Error::CustomError(status, ErrorDetail::new("forbidden", &message))
     })?;
-    if obligations.iter().any(|o| o == "mask") {
+    if crate::auth::is_masked(&obligations) {
         return format::json(crate::privacy::mask_organization(&org));
     }
     format::json(org)
@@ -370,7 +370,7 @@ async fn get_export(
     .map_err(|(status, message)| {
         Error::CustomError(status, ErrorDetail::new("forbidden", &message))
     })?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    let masked = crate::auth::is_masked(&obligations);
 
     AuditModel::record(
         &ctx.db,
@@ -1219,6 +1219,21 @@ pub(crate) fn parse_pids(hits: &[String]) -> Vec<uuid::Uuid> {
         .collect()
 }
 
+/// Whether a merge names one record as both sides. Compared as UUIDs, as
+/// the lookup reads them, because one UUID has many spellings (upper case,
+/// no hyphens) and a string comparison would let such a pair through to
+/// retire its own survivor. A value that is not a UUID is compared as
+/// written; the lookup then refuses it.
+fn is_self_merge(main_pid: &str, duplicate_pid: &str) -> bool {
+    match (
+        uuid::Uuid::parse_str(main_pid),
+        uuid::Uuid::parse_str(duplicate_pid),
+    ) {
+        (Ok(main), Ok(duplicate)) => main == duplicate,
+        _ => main_pid == duplicate_pid,
+    }
+}
+
 /// Merge a confirmed-duplicate organization into a surviving (main)
 /// organization: union the duplicate's data into main, keep the
 /// duplicate's name as an alternate name, soft-delete the duplicate,
@@ -1235,7 +1250,7 @@ async fn merge(
     caller: MaybeAuthUser,
     Json(req): Json<MergeRequest>,
 ) -> Result<Response> {
-    if req.main_pid == req.duplicate_pid {
+    if is_self_merge(&req.main_pid, &req.duplicate_pid) {
         return Err(Error::CustomError(
             StatusCode::UNPROCESSABLE_ENTITY,
             ErrorDetail::new("validation", "main_pid and duplicate_pid must differ"),
@@ -1279,13 +1294,97 @@ async fn merge(
     }))
 }
 
+/// The ids among `pids` whose stored payload `caller` must not be shown on
+/// an audit or merge-history read: those of organizations it may read only
+/// masked, or not at all. Empty when enforcement is off.
+///
+/// Those rows carry whole payloads, so showing one would hand out what the
+/// masked view hides (`agents/share/security.md` invariant 5). A deleted
+/// organization is decided on the attributes its row still holds. An id with
+/// no organization row (a bulk job) is decided as a read of no particular
+/// organization.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn withheld_payloads(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    pids: &[uuid::Uuid],
+) -> Result<std::collections::HashSet<uuid::Uuid>> {
+    if !crate::auth::require_auth() || pids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let unmasked = |decision: Option<Vec<String>>| {
+        decision.is_some_and(|obligations| !crate::auth::is_masked(&obligations))
+    };
+    let shown: std::collections::HashMap<uuid::Uuid, bool> =
+        OrgModel::find_by_pids_with_deleted(db, pids)
+            .await?
+            .iter()
+            .map(|model| {
+                let decision = model
+                    .to_org()
+                    .ok()
+                    .and_then(|record| crate::auth::read_visibility(caller, &record));
+                (model.pid, unmasked(decision))
+            })
+            .collect();
+    let other = unmasked(
+        crate::auth::authorize_record(
+            caller,
+            authentication_verifier::Action::Read,
+            &std::collections::BTreeMap::new(),
+        )
+        .ok(),
+    );
+    Ok(pids
+        .iter()
+        .copied()
+        .filter(|pid| !shown.get(pid).copied().unwrap_or(other))
+        .collect())
+}
+
+/// Audit rows with `snapshot` `null` where [`withheld_payloads`] says so.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn without_withheld_snapshots(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    mut rows: Vec<AuditModel>,
+) -> Result<Vec<AuditModel>> {
+    let pids: Vec<uuid::Uuid> = rows.iter().map(|r| r.entity_pid).collect();
+    let withheld = withheld_payloads(db, caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.entity_pid) {
+            row.snapshot = None;
+        }
+    }
+    Ok(rows)
+}
+
 /// Recent merge-history records, newest first.
 ///
 /// `GET /api/organizations/merges/recent`. Returns `200` with up to 100
-/// `merge_records` rows (newest first).
+/// `merge_records` rows (newest first); `transferred` is `null` where the
+/// caller may not read either organization unmasked.
 #[debug_handler]
-async fn recent_merges(State(ctx): State<AppContext>) -> Result<Response> {
-    let rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+async fn recent_merges(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let mut rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+    // `transferred` is the retired record's whole payload, and the
+    // survivor now holds it too, so either being masked withholds it.
+    let pids: Vec<uuid::Uuid> = rows
+        .iter()
+        .flat_map(|r| [r.main_pid, r.duplicate_pid])
+        .collect();
+    let withheld = withheld_payloads(&ctx.db, &caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.main_pid) || withheld.contains(&row.duplicate_pid) {
+            row.transferred = None;
+        }
+    }
     format::json(rows)
 }
 
@@ -1304,27 +1403,33 @@ async fn whoami(AuthUser(claims): AuthUser) -> Result<Response> {
 /// Recent audit-log entries across all organizations.
 ///
 /// `GET /api/organizations/audit/recent`. Returns `200` with up to 100
-/// `audit_logs` rows (newest first).
+/// `audit_logs` rows (newest first); `snapshot` is `null` where the caller
+/// may not read the organization unmasked.
 #[debug_handler]
-async fn recent_audit(State(ctx): State<AppContext>) -> Result<Response> {
+async fn recent_audit(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
     let rows = AuditModel::recent(&ctx.db, 100).await?;
-    format::json(rows)
+    format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
 }
 
 /// Audit trail for a single organization.
 ///
 /// `GET /api/organizations/{pid}/audit`. Returns `200` with that
-/// organization's audit rows (newest first); `400` when the path `pid`
-/// is not a valid UUID.
+/// organization's audit rows (newest first), `snapshot` `null` where the
+/// caller may not read it unmasked; `400` when the path `pid` is not a
+/// valid UUID.
 #[debug_handler]
-async fn entity_audit(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn entity_audit(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     // Validate the pid shape here so a typo is a clear 400, not an empty
     // result that looks like "no audit history".
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
     let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
-    format::json(rows)
+    format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
 }
 
 /// Recent events from the active event transport.
@@ -1389,6 +1494,15 @@ mod tests {
             Visibility::of(Some(&["audit".to_string(), "mask".to_string()])),
             Visibility::Masked
         );
+        // A group this service does not have, and a malformed one, mask
+        // everything rather than nothing.
+        for obligation in ["mask:contacts", "mask:"] {
+            assert_eq!(
+                Visibility::of(Some(&[obligation.to_string()])),
+                Visibility::Masked,
+                "{obligation}"
+            );
+        }
     }
 
     /// One stored review row naming `a` and `b`, with per-term evidence.

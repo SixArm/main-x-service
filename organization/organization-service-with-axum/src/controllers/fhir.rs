@@ -111,7 +111,7 @@ async fn read(
             return fhir_error(status, code, reason);
         }
     };
-    let org = if obligations.iter().any(|o| o == "mask") {
+    let org = if crate::auth::is_masked(&obligations) {
         crate::privacy::mask_organization(&org)
     } else {
         org
@@ -230,6 +230,14 @@ async fn update(
     // Replace + `Updated` event, atomic under the active transport.
     let updated = match streaming::update_and_emit(&ctx.db, model, &org, caller.actor()).await {
         Ok(m) => m,
+        // Deleted between the lookup and the write.
+        Err(crate::models::ModelError::EntityNotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("Organization/{id} not found"),
+            );
+        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -381,7 +389,7 @@ async fn search(
         let Some(obligations) = crate::auth::read_visibility(&caller, &org) else {
             continue;
         };
-        let org = if obligations.iter().any(|o| o == "mask") {
+        let org = if crate::auth::is_masked(&obligations) {
             crate::privacy::mask_organization(&org)
         } else {
             org

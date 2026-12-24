@@ -771,6 +771,271 @@ async fn merge_with_equal_pids_is_422() {
     .await;
 }
 
+/// One UUID has many spellings. The guard reads them as the lookup does,
+/// so a record cannot be merged into itself, and retired, by spelling its
+/// id two ways.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_with_one_pid_spelled_two_ways_is_422() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let created: serde_json::Value = request
+            .post("/api/organizations")
+            .json(&acme())
+            .await
+            .json();
+        let pid = created["pid"].as_str().expect("pid").to_string();
+        for respelled in [pid.to_uppercase(), pid.replace('-', "")] {
+            let response = request
+                .post("/api/organizations/merge")
+                .json(&json!({"main_pid": pid, "duplicate_pid": respelled}))
+                .await;
+            assert_eq!(response.status_code(), 422, "{respelled}");
+        }
+        let survivor = request.get(&format!("/api/organizations/{pid}")).await;
+        assert_eq!(survivor.status_code(), 200, "the record must survive");
+    })
+    .await;
+}
+
+/// Two distinct organizations, as loaded rows.
+async fn two_organizations(
+    ctx: &axa::AppContext,
+) -> (
+    organization_service::models::organizations::Model,
+    organization_service::models::organizations::Model,
+) {
+    use organization_service::models::organizations::Model as OrgModel;
+    let mut rows = Vec::new();
+    for name in ["Riverside Bakery", "Northern Quarry Works"] {
+        let seeded = seed_directly(
+            ctx,
+            json!({ "name": format!("{name} {}", uuid::Uuid::new_v4()) }),
+        )
+        .await;
+        let pid = seeded["pid"].as_str().unwrap();
+        rows.push(OrgModel::find_by_pid(&ctx.db, pid).await.unwrap());
+    }
+    let duplicate = rows.pop().unwrap();
+    (rows.pop().unwrap(), duplicate)
+}
+
+/// Retire `pid` the way a concurrent merge or delete would, on `conn`.
+async fn retire(conn: &mut sqlx::PgConnection, pid: uuid::Uuid) {
+    sqlx::query("UPDATE organizations SET active = false, deleted_at = now() WHERE pid = $1")
+        .bind(pid)
+        .execute(conn)
+        .await
+        .expect("retire the row");
+}
+
+// SEC-B5: the handler reads both rows unlocked, so by the time
+// the merge writes, the duplicate may already have been merged away. The
+// merge must re-check liveness under its lock and fail closed, under the
+// default `memory` transport as well as `outbox`, rather than fold a
+// retired duplicate's data into the survivor.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_refuses_a_duplicate_retired_after_it_was_read() {
+    use organization_service::models::{ModelError, organizations::Model as OrgModel};
+    use organization_service::streaming;
+
+    super::isolate_search_index();
+    request::<App, _, _>(|_request, ctx| async move {
+        let (main, duplicate) = two_organizations(&ctx).await;
+        let (main_pid, dup_pid) = (main.pid, duplicate.pid);
+        let before = main.data.clone();
+        let mut folded = main.to_org().unwrap();
+        folded
+            .keywords
+            .push("folded-from-a-retired-duplicate".to_string());
+
+        // Retired after the read, before the merge runs.
+        let mut conn = ctx.db.acquire().await.unwrap();
+        retire(&mut conn, dup_pid).await;
+        drop(conn);
+
+        let outcome = streaming::merge_and_emit(&ctx.db, main, duplicate, &folded, None).await;
+        assert!(
+            matches!(outcome, Err(ModelError::EntityNotFound)),
+            "a merge whose duplicate is gone must fail closed, got {:?}",
+            outcome.map(|(m, _, _)| m.pid)
+        );
+        let survivor = OrgModel::find_by_pid(&ctx.db, &main_pid.to_string())
+            .await
+            .unwrap();
+        assert_eq!(survivor.data, before, "the survivor must be untouched");
+    })
+    .await;
+}
+
+// SEC-B5, concurrently: a second connection holds the
+// duplicate's row lock, as a concurrent merge would. The merge must wait
+// for it, and once the holder retires the duplicate and commits, fail
+// closed. Deterministic: the test waits until Postgres reports the merge
+// blocked on a lock before it lets the holder commit.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_waits_for_a_concurrent_lock_then_fails_closed() {
+    use organization_service::models::{ModelError, organizations::Model as OrgModel};
+    use organization_service::streaming;
+    use sqlx::Connection as _;
+
+    super::isolate_search_index();
+    request::<App, _, _>(|_request, ctx| async move {
+        let (main, duplicate) = two_organizations(&ctx).await;
+        let (main_pid, dup_pid) = (main.pid, duplicate.pid);
+        let before = main.data.clone();
+        let folded = main.to_org().unwrap();
+
+        // The holder: its own connection, outside the pool.
+        let mut holder = sqlx::PgConnection::connect_with(&ctx.db.connect_options())
+            .await
+            .unwrap();
+        let mut held = holder.begin().await.unwrap();
+        sqlx::query("SELECT id FROM organizations WHERE pid = $1 FOR UPDATE")
+            .bind(dup_pid)
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+
+        let merging = tokio::spawn({
+            let db = ctx.db.clone();
+            async move {
+                streaming::merge_and_emit(&db, main, duplicate, &folded, None)
+                    .await
+                    .map(|(m, _, _)| m.pid)
+            }
+        });
+
+        // Wait until the merge is blocked on a row lock (or, wrongly,
+        // already done). Watched from a third connection outside the
+        // pool: the merge holds the pool's connection while it waits.
+        let mut watcher = sqlx::PgConnection::connect_with(&ctx.db.connect_options())
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query ILIKE '%organizations%'",
+            )
+            .fetch_one(&mut watcher)
+            .await
+            .unwrap();
+            if waiting > 0 || merging.is_finished() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the merge neither blocked nor finished"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(!merging.is_finished(), "the merge must wait for the lock");
+
+        retire(&mut held, dup_pid).await;
+        held.commit().await.unwrap();
+
+        let outcome = merging.await.unwrap();
+        assert!(
+            matches!(outcome, Err(ModelError::EntityNotFound)),
+            "the merge that lost the race must fail closed, got {outcome:?}"
+        );
+        let survivor = OrgModel::find_by_pid(&ctx.db, &main_pid.to_string())
+            .await
+            .unwrap();
+        assert_eq!(survivor.data, before, "the survivor must be untouched");
+    })
+    .await;
+}
+
+/// Run `write` while another connection holds the lock on row `pid`, and
+/// retire that row before releasing it: a delete that commits after the
+/// write's handler read the row and before its `UPDATE` ran. Returns what
+/// the write answered. Deterministic: the row is retired only once
+/// Postgres reports the write blocked on the lock.
+async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F) -> F::Output {
+    use sqlx::Connection as _;
+
+    // Both on connections of their own: the write holds the pool's.
+    let options = db.connect_options();
+    let mut holder = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut watcher = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM organizations WHERE pid = $1 FOR UPDATE")
+        .bind(pid)
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    let delete = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query ILIKE '%organizations%'",
+            )
+            .fetch_one(&mut watcher)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the write never reached the row lock"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        retire(&mut held, pid).await;
+        held.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(write, delete);
+    answer
+}
+
+/// An update whose record is deleted after it was read is `404` and
+/// writes nothing, over REST and over FHIR: it must not put content back
+/// on a deleted (or erased) row.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_update_racing_a_delete_is_404_and_writes_nothing() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (first, second) = two_organizations(&ctx).await;
+        for (row, path) in [
+            (first, "/api/organizations"),
+            (second, "/fhir/Organization"),
+        ] {
+            let url = format!("{path}/{}", row.pid);
+            let mut body: serde_json::Value = request.get(&url).await.json();
+            body["name"] = json!("Written after the delete");
+            let answer = racing_a_delete(&ctx.db, row.pid, async {
+                request.put(&url).json(&body).await
+            })
+            .await;
+            assert_eq!(answer.status_code(), 404, "{path}: {}", answer.text());
+            let stored: serde_json::Value =
+                sqlx::query_scalar("SELECT data FROM organizations WHERE pid = $1")
+                    .bind(row.pid)
+                    .fetch_one(&ctx.db)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                stored, row.data,
+                "{path}: a deleted organization was written to"
+            );
+        }
+    })
+    .await;
+}
+
 /// The JWT-protected `whoami` rejects a request without a bearer token.
 /// The token-accepted path is pinned un-gated by `auth::tests`.
 #[tokio::test]

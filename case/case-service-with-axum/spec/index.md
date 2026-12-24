@@ -92,8 +92,14 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    record-level ABAC decision carries the **`mask` obligation**
    (`mask_case`, §9), in which case the masked view (§6.13) is
    returned instead.
+   The mask applies for any mask obligation. This service has one mask
+   and no field groups, so `mask:<group>` and a malformed `mask:` mean
+   the full mask rather than none (`auth::is_masked`).
 4. `PUT /api/cases/{pid}` — replace the payload (`422` on any validation
    problem).
+   Written only to a live record: if a delete or an erasure commits after this
+   request read it, the answer is `404` and nothing is written. FHIR
+   `PUT` is the same.
 5. `DELETE /api/cases/{pid}` — soft-delete.
 6. `POST /api/cases/match` — rank an explicit `{query, candidates}` set
    (no persistence).
@@ -112,7 +118,8 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    there is no `409` body to carry evidence.
 8. `POST /api/cases/merge` — fold a duplicate into a survivor (union
    fields, former-title alias, soft-delete the duplicate, `merge_records`
-   history, `Merged` event); `422` equal pids, `404` unknown.
+   history, `Merged` event); `422` equal pids, however each is spelled,
+   `404` unknown.
    `GET /api/cases/merges/recent` — merge history. The merge writes
    **two** audit rows: a `merged` action against the survivor pid (with
    the merged payload as its `new` value) and a `merged_into` action
@@ -128,6 +135,12 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    and publishes a `merged` event for the survivor plus a `deleted`
    event for the folded-away duplicate. Audit actions across the surface:
    `created`, `updated`, `deleted`, `merged`, `merged_into`.
+   An audit `snapshot` and a merge row's `transferred` are whole case
+   payloads, so with `CASE_REQUIRE_AUTH` on `audit/recent`,
+   `/{pid}/audit` and `merges/recent` return them as `null` where the
+   caller's record-level read of the case is masked or denied (for a
+   merge row, of either case). The row itself is still listed. A deleted
+   case is decided on the attributes its row still holds.
 10. `GET /api/cases/whoami` — echo verified bearer-token claims (`401`
    without a valid token); proves offline PASETO verification.
 11. `GET /api-docs/openapi.json` + `GET /swagger-ui` — OpenAPI 3
@@ -648,7 +661,8 @@ decision's obligations and `GET /api/cases/{pid}` honours `mask` by
 returning a **redacted** case (`mask_case` drops `subjects` /
 `identifiers` / `same_as` / case number, keeps the descriptive shell) —
 so a policy can grant a *masked* read (e.g. cross-department) without a
-separate endpoint. This makes ABAC the driver for the case service's
+separate endpoint. A `mask:<group>` or malformed `mask:` obligation masks
+in full too, since this service has no field groups. This makes ABAC the driver for the case service's
 per-record masking (previously a deferred item).
 
 **Cross-service link authorisation (governance).** The `subject_of` /
@@ -877,12 +891,17 @@ for the full rationale.
   `DELETE /{pid}` (which keeps the data). Erasure replaces the payload
   with a tombstone, soft-deletes the record, withdraws its `subject_of`
   cross-service links (§8.6) — leaving the accusation standing while
-  erasing the detail would defeat the point — destroys the `snapshot` of
+  erasing the detail would defeat the point — sets `transferred` to
+  `NULL` on every `merge_records` row naming the case as survivor or
+  duplicate, destroys the `snapshot` of
   every audit row about the case while leaving `hash`/`prev_hash` intact
   (so the chain keeps verifying across the redaction), and appends a
-  final chained `erased` accountability row. Irreversible; idempotent on
-  an already-erased or already soft-deleted `pid` (a right does not lapse
-  because the record was already retired). **All of it is one
+  final chained `erased` accountability row. Irreversible and idempotent.
+  A case that is already soft-deleted or merged away still holds its
+  payload, so it is erased in full the same way (a right does not lapse
+  because the record was already retired), after the same record-level
+  decision; `payload_erased` is `false` only when no such case was ever
+  stored. A failed lookup is an error, never an empty erasure. **All of it is one
   transaction** (§13 CS-G1): a failure at any step leaves the case, its
   links and its audit trail exactly as they were. The `erased` row is the
   last statement inside that transaction, after the chain's advisory lock
@@ -983,6 +1002,24 @@ These obligations are why `case ↔ person` is governed more strictly than
 the other v1 edge kinds even though it shares the same edge shape.
 
 ## 13. Tasks (live work queue)
+
+- [x] **2026-12-24 — Erasure, update, merge and masking defects.**
+      Erasure looked up only live rows, so a soft-deleted or merged-away
+      case kept its title and payload while the answer said it was
+      handled, any lookup error counted as "no live case", and
+      `merge_records.transferred` kept the payload in every case; all
+      three are fixed (§12.0.1). The self-merge guard compared ids as
+      text, so one UUID in two spellings merged a case into itself. An
+      update racing a delete or erasure wrote onto the retired row; it is
+      now a `404`, over FHIR too. Any `mask` obligation, grouped or
+      malformed, now masks. The audit and merge-history reads no longer
+      show payload snapshots to a masked caller (§6.9). Tests:
+      `erasing_a_deleted_case_destroys_its_payload`,
+      `erasing_either_side_of_a_merge_clears_its_snapshot`,
+      `an_erasure_whose_lookup_fails_is_an_error`,
+      `merge_with_one_pid_spelled_two_ways_is_422`,
+      `an_update_racing_a_delete_is_404_and_writes_nothing` and
+      `tests/export_masking.rs`; each failed before.
 
 - [x] **2026-11-20 — SEC-G10: FHIR writes take the record-level decision and validation.**
       `PUT` and `DELETE /fhir/Task/{id}` loaded the case but skipped the

@@ -119,6 +119,11 @@ async fn mask_obligation_redacts_reads_and_exports() {
         "rules": [
             { "effect": "allow", "actions": ["read"],
               "when": { "dept": ["partner"] }, "obligations": ["mask"] },
+            { "effect": "allow", "actions": ["read"],
+              "when": { "dept": ["grouped"] }, "obligations": ["mask:contacts"] },
+            { "effect": "allow", "actions": ["read"],
+              "when": { "dept": ["malformed"] }, "obligations": ["mask:"] },
+            { "effect": "allow", "actions": ["destructive"], "when": { "access": ["admin"] } },
             { "effect": "allow", "actions": ["write"], "when": { "access": ["write"] } }
         ]
     });
@@ -191,6 +196,31 @@ async fn mask_obligation_redacts_reads_and_exports() {
         assert_eq!(masked["name"], "Acme, Inc.");
         assert_eq!(masked["address"]["locality"], "Paris");
 
+        // A group this service does not have, and a malformed one, mask
+        // everything rather than nothing, on REST and on FHIR.
+        for dept in ["grouped", "malformed"] {
+            let (g_k, g_v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+            let grouped: Value = serde_json::from_str(
+                &request
+                    .get(&format!("/api/organizations/{pid}"))
+                    .add_header(g_k.clone(), g_v.clone())
+                    .await
+                    .text(),
+            )
+            .unwrap();
+            assert_eq!(grouped, masked, "{dept}");
+            let fhir = request
+                .get(&format!("/fhir/Organization/{pid}"))
+                .add_header(g_k, g_v)
+                .await;
+            assert_eq!(fhir.status_code(), 200, "{dept}");
+            assert!(
+                !fhir.text().contains("accounts@acme.example"),
+                "{dept}: {}",
+                fhir.text()
+            );
+        }
+
         // The export follows the same decision, and says which it is.
         let partial: Value = serde_json::from_str(
             &request
@@ -232,6 +262,54 @@ async fn mask_obligation_redacts_reads_and_exports() {
             .filter(|row| row["action"] == "exported")
             .count();
         assert_eq!(exports, 2, "every export is audited: {audit}");
+
+        // The audit trail and the merge history carry whole payloads, so
+        // a caller who may read the organization only masked gets their
+        // rows without them; an ordinary caller still gets them.
+        let mut sides = Vec::new();
+        for name in ["Northwind Traders", "Contoso Bakery"] {
+            let (k, v) = auth_header(&mint(&kid, &[("access", &["write"])]));
+            let created = request
+                .post("/api/organizations")
+                .add_header(k, v)
+                .json(&json!({ "name": name, "email": "till@merged.example" }))
+                .await;
+            assert_eq!(created.status_code(), 200, "{}", created.text());
+            let body: Value = serde_json::from_str(&created.text()).unwrap();
+            sides.push(body["pid"].as_str().expect("pid").to_string());
+        }
+        let (a_k, a_v) = auth_header(&mint(&kid, &[("access", &["admin", "write"])]));
+        let merged = request
+            .post("/api/organizations/merge")
+            .add_header(a_k, a_v)
+            .json(&json!({ "main_pid": sides[0], "duplicate_pid": sides[1] }))
+            .await;
+        assert_eq!(merged.status_code(), 200, "{}", merged.text());
+        // The last url names the merged-away organization, whose row is
+        // deleted but still decides.
+        for (url, column) in [
+            (format!("/api/organizations/{pid}/audit"), "snapshot"),
+            ("/api/organizations/audit/recent".to_string(), "snapshot"),
+            (
+                "/api/organizations/merges/recent".to_string(),
+                "transferred",
+            ),
+            (format!("/api/organizations/{}/audit", sides[1]), "snapshot"),
+        ] {
+            for dept in ["", "partner", "grouped", "malformed"] {
+                let (k, v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+                let answer = request.get(&url).add_header(k, v).await;
+                assert_eq!(answer.status_code(), 200, "{url} {dept}");
+                let rows: Vec<Value> = serde_json::from_str(&answer.text()).unwrap();
+                assert!(!rows.is_empty(), "{url} {dept}");
+                let carrying = rows.iter().filter(|r| !r[column].is_null()).count();
+                if dept.is_empty() {
+                    assert!(carrying > 0, "{url} must still carry {column}");
+                } else {
+                    assert_eq!(carrying, 0, "{url} {dept}: {}", answer.text());
+                }
+            }
+        }
 
         // The always-masked view needs no policy to produce the same
         // redaction for an ordinary caller.

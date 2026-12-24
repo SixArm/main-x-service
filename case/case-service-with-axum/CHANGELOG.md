@@ -9,6 +9,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — erasure, merge, update and masking
+
+- Erasing a case that is already deleted or merged away now destroys its stored
+  payload. Before, the payload stayed and `payload_erased` was `false`.
+- Erasure also clears the payload copies in the merge history, and a database
+  error during the lookup is now an error, not a successful empty erasure.
+- Merging a case into itself is refused (`422`) however its id is spelled. An
+  upper-case copy of the same id used to retire the record.
+- An update that races a delete or an erasure no longer writes onto the deleted record.
+  It answers `404`, over REST and FHIR.
+- Any `mask` obligation now masks. `mask:<group>` and a malformed `mask:`
+  used to return the unmasked record.
+- The audit trail and the merge history no longer show case payloads to a caller
+  who may read the case only masked, or not at all: `snapshot` and
+  `transferred` are `null`.
+
+### Removed — an unused dependency
+
+- `include_dir`, which nothing used.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

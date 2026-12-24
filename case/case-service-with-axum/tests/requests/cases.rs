@@ -526,6 +526,34 @@ async fn merge_with_equal_pids_is_422() {
     .await;
 }
 
+/// One UUID has many spellings. The guard reads them as the lookup does,
+/// so a case cannot be merged into itself, and retired, by spelling its
+/// id two ways.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_with_one_pid_spelled_two_ways_is_422() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let created: Value = request
+            .post("/api/cases")
+            .json(&housing_case())
+            .await
+            .json();
+        let pid = created["pid"].as_str().expect("pid").to_string();
+        for respelled in [pid.to_uppercase(), pid.replace('-', "")] {
+            let response = request
+                .post("/api/cases/merge")
+                .json(&json!({"main_pid": pid, "duplicate_pid": respelled}))
+                .await;
+            assert_eq!(response.status_code(), 422, "{respelled}");
+        }
+        let survivor = request.get(&format!("/api/cases/{pid}")).await;
+        assert_eq!(survivor.status_code(), 200, "the record must survive");
+    })
+    .await;
+}
+
 #[tokio::test]
 #[serial]
 #[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
@@ -884,6 +912,119 @@ async fn erasure_is_idempotent_and_answers_for_an_unknown_pid() {
             200,
             "an unknown pid must not be distinguishable from a known one"
         );
+    })
+    .await;
+}
+
+/// Create the fixture case and return its `pid`.
+async fn create_housing_case(request: &axa_test::TestServer) -> String {
+    let created = request.post("/api/cases").json(&housing_case()).await;
+    assert_eq!(created.status_code(), 200);
+    created.json::<Value>()["pid"].as_str().unwrap().to_string()
+}
+
+/// What the tables still hold for `pid`: the case's `title` and
+/// `data`, and how many merge rows naming it keep a payload snapshot.
+async fn stored_content(db: &sqlx::PgPool, pid: uuid::Uuid) -> (String, Value, i64) {
+    let (title, data) = sqlx::query_as("SELECT title, data FROM cases WHERE pid = $1")
+        .bind(pid)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let snapshots = sqlx::query_scalar(
+        "SELECT count(*) FROM merge_records \
+         WHERE (main_pid = $1 OR duplicate_pid = $1) AND transferred IS NOT NULL",
+    )
+    .bind(pid)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    (title, data, snapshots)
+}
+
+/// Erasing a case that is already soft-deleted destroys its payload,
+/// which the row still holds, and says so.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasing_a_deleted_case_destroys_its_payload() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let pid = create_housing_case(&request).await;
+        let deleted = request.delete(&format!("/api/cases/{pid}")).await;
+        assert_eq!(deleted.status_code(), 200);
+
+        let erased = request.post(&format!("/api/cases/{pid}/erase")).await;
+        assert_eq!(erased.status_code(), 200, "{}", erased.text());
+        assert_eq!(erased.json::<Value>()["payload_erased"], true);
+        let (title, data, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+        assert_eq!(title, "(erased)");
+        assert!(!data.to_string().contains("person:abc"), "{data}");
+    })
+    .await;
+}
+
+/// A merge keeps the retired case's payload twice: on its own row and
+/// in the merge history. Erasing either side clears the history's copy,
+/// and erasing the retired side clears its row too.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasing_either_side_of_a_merge_clears_its_snapshot() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        for erase_duplicate in [true, false] {
+            let main = create_housing_case(&request).await;
+            let duplicate = create_housing_case(&request).await;
+            let merged = request
+                .post("/api/cases/merge")
+                .json(&json!({"main_pid": main, "duplicate_pid": duplicate}))
+                .await;
+            assert_eq!(merged.status_code(), 200, "{}", merged.text());
+            let pid = if erase_duplicate { duplicate } else { main };
+            let uuid: uuid::Uuid = pid.parse().unwrap();
+            let (_, _, snapshots) = stored_content(&ctx.db, uuid).await;
+            assert_eq!(snapshots, 1, "the merge recorded its snapshot");
+
+            let erased = request.post(&format!("/api/cases/{pid}/erase")).await;
+            assert_eq!(erased.status_code(), 200, "{}", erased.text());
+            assert_eq!(erased.json::<Value>()["payload_erased"], true);
+            let (title, data, snapshots) = stored_content(&ctx.db, uuid).await;
+            assert_eq!(title, "(erased)");
+            assert!(!data.to_string().contains("person:abc"), "{data}");
+            assert_eq!(snapshots, 0, "erase_duplicate={erase_duplicate}");
+        }
+    })
+    .await;
+}
+
+/// A lookup that fails is an error, never "there was nothing to erase":
+/// otherwise an outage answers `200` with the payload still stored.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_erasure_whose_lookup_fails_is_an_error() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let pid = create_housing_case(&request).await;
+        sqlx::query("ALTER TABLE cases RENAME TO cases_unavailable")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        let answer = request.post(&format!("/api/cases/{pid}/erase")).await;
+        // Put the table back before any assertion can fail.
+        sqlx::query("ALTER TABLE cases_unavailable RENAME TO cases")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        assert!(
+            answer.status_code().is_server_error(),
+            "a failed lookup answered {}: {}",
+            answer.status_code(),
+            answer.text()
+        );
+        let (title, _, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+        assert_ne!(title, "(erased)", "nothing was erased");
     })
     .await;
 }
@@ -1932,6 +2073,81 @@ async fn merge_waits_for_a_concurrent_lock_then_fails_closed() {
             .await
             .unwrap();
         assert_eq!(survivor.data, before, "the survivor must be untouched");
+    })
+    .await;
+}
+
+/// Run `write` while another connection holds the lock on row `pid`, and
+/// retire that row before releasing it: a delete that commits after the
+/// write's handler read the row and before its `UPDATE` ran. Returns what
+/// the write answered. Deterministic: the row is retired only once
+/// Postgres reports the write blocked on the lock.
+async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F) -> F::Output {
+    use sqlx::Connection as _;
+
+    // Both on connections of their own: the write holds the pool's.
+    let options = db.connect_options();
+    let mut holder = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut watcher = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM cases WHERE pid = $1 FOR UPDATE")
+        .bind(pid)
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    let delete = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query ILIKE '%cases%'",
+            )
+            .fetch_one(&mut watcher)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the write never reached the row lock"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        retire(&mut held, pid).await;
+        held.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(write, delete);
+    answer
+}
+
+/// An update whose record is deleted after it was read is `404` and
+/// writes nothing, over REST and over FHIR: it must not put content back
+/// on a deleted (or erased) row.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_update_racing_a_delete_is_404_and_writes_nothing() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (first, second) = two_cases(&request, &ctx.db).await;
+        for (row, path) in [(first, "/api/cases"), (second, "/fhir/Task")] {
+            let url = format!("{path}/{}", row.pid);
+            let mut body: Value = request.get(&url).await.json();
+            body["title"] = json!("Written after the delete");
+            let answer = racing_a_delete(&ctx.db, row.pid, async {
+                request.put(&url).json(&body).await
+            })
+            .await;
+            assert_eq!(answer.status_code(), 404, "{path}: {}", answer.text());
+            let stored: Value = sqlx::query_scalar("SELECT data FROM cases WHERE pid = $1")
+                .bind(row.pid)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(stored, row.data, "{path}: a deleted case was written to");
+        }
     })
     .await;
 }

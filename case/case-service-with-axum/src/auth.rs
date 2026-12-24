@@ -678,6 +678,17 @@ pub fn authorize_record(
     }
 }
 
+/// Whether an allow's obligations ask for the masked view.
+///
+/// This service has one mask and no field groups, so any mask obligation
+/// asks for the whole of it: `mask`, `mask:<group>`, and a malformed
+/// `mask:`. Reading only the bare `mask` would serve the full record to
+/// a caller the policy says must not see it.
+#[must_use]
+pub fn is_masked(obligations: &[String]) -> bool {
+    !authentication_verifier::MaskPlan::from_obligations(obligations).is_empty()
+}
+
 /// Read-visibility of one `case` within a **list / search** result
 /// (SEC-G2/G3): `Some(obligations)` when the caller may read it (the
 /// obligations, e.g. `["mask"]`, tell the handler whether to redact),
@@ -879,6 +890,21 @@ mod tests {
     const ISSUER: &str = "authentication-service";
     /// Audience the test tokens and verifier agree on.
     const AUDIENCE: &str = "main-x-service";
+
+    /// Every spelling of a mask obligation asks for the masked view,
+    /// including a field group this service does not know and a malformed
+    /// empty one; nothing else does.
+    #[test]
+    fn any_mask_obligation_masks() {
+        let of = |o: &[&str]| is_masked(&o.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        assert!(of(&["mask"]));
+        assert!(of(&["audit", "mask"]));
+        assert!(of(&["mask:contacts"]));
+        assert!(of(&["mask:"]));
+        assert!(of(&["MASK"]));
+        assert!(!of(&[]));
+        assert!(!of(&["audit"]));
+    }
     /// A throwaway Ed25519 seed, used only to mint test tokens and a
     /// matching key set in-process. Not a secret — never used in production.
     const SEED: [u8; 32] = [

@@ -9,6 +9,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — merge, update and masking
+
+- Merging a record into itself is refused (`422`) however its id is spelled. An
+  upper-case copy of the same id used to retire the record.
+- Merge now locks both organizations in one transaction, under either event
+  transport, and answers `404` with nothing written if one was deleted meanwhile.
+- An update that races a delete no longer writes onto the deleted record.
+  It answers `404`, over REST and FHIR.
+- Any `mask` obligation now masks. `mask:<group>` and a malformed `mask:`
+  used to return the unmasked record.
+- `GET /audit/recent`, `/{pid}/audit` and `/merges/recent` return `snapshot` and
+  `transferred` as `null` where the caller may not read the organization
+  unmasked. They used to return the whole payload.
+
+### Removed — an unused dependency
+
+- `include_dir`, which nothing used.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

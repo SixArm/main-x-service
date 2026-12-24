@@ -40,7 +40,6 @@ sqlx	PostgreSQL driver, pool, transactions and migrator, used directly with no O
 chrono	Timestamps, durations, and the microsecond truncation the audit chain depends on.	Security-relevant. Chain digests bind created_at as epoch microseconds; a precision change would break verification of existing rows.
 validator	Declarative validation attributes.	Not security-relevant today: the substantive rules live in src/validation.rs, which does not use it.
 uuid	Public record identifiers (pid) and EntityRef ids.	Security-relevant. v4 generation uses the OS RNG; a guessable case id would weaken the IDOR posture that record-level ABAC otherwise enforces.
-include_dir	Embeds static assets (Swagger UI) into the binary.	Not security-relevant. Serves documentation assets only; no case-data path.
 mimalloc	Global allocator for MUSL static builds.	Availability-relevant. An allocator defect would be a process-wide fault. Enabled only for the musl target.
 prometheus	Metrics registry and text-exposition rendering for /metrics.prom.	Not security-relevant. Counters only; the endpoint exposes no case data.
 sha2	SHA-256 for the tamper-evident audit hash chain and record content hashes.	SECURITY-CRITICAL. The integrity evidence rests on this implementation. RustCrypto, widely audited; constant-time is not required for an unkeyed hash.

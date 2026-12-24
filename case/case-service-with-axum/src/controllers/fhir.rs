@@ -134,7 +134,7 @@ async fn read(
             return fhir_error(status, code, reason);
         }
     };
-    let case = if obligations.iter().any(|o| o == "mask") {
+    let case = if crate::auth::is_masked(&obligations) {
         mask_case(&case)
     } else {
         case
@@ -281,6 +281,14 @@ async fn update(
     }
     let updated = match streaming::update_and_emit(&ctx.db, model, &case, caller.actor()).await {
         Ok(m) => m,
+        // Deleted between the lookup and the write.
+        Err(crate::models::ModelError::EntityNotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("Task/{id} not found"),
+            );
+        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -379,7 +387,7 @@ async fn search(
             continue;
         };
         let pid = model.pid.to_string();
-        let rendered = if obligations.iter().any(|o| o == "mask") {
+        let rendered = if crate::auth::is_masked(&obligations) {
             mask_case(&case)
         } else {
             case

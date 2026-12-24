@@ -34,10 +34,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::models::ModelResult;
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::event_outbox::{Model as OutboxRow, OutboxInsert};
 use crate::models::organizations::Model as OrgModel;
+use crate::models::{ModelError, ModelResult};
 
 /// The entity this service publishes events for.
 pub const ENTITY: &str = "organization";
@@ -643,14 +643,25 @@ pub async fn delete_and_emit(
 
 /// Fold a duplicate into a survivor and emit the pair of events (`Merged`
 /// on the survivor, `Deleted` on the duplicate), atomically under the
-/// active transport. Under `outbox`, both writes and both outbox rows
-/// share one transaction. Returns `(merged_survivor, duplicate_pid,
-/// duplicate_name)` for the caller's merge-record / audit follow-up.
+/// active transport. Both writes share one transaction under either
+/// transport; under `outbox` the outbox and audit rows join it, and under
+/// `memory` the in-memory events and best-effort audit rows follow the
+/// commit. Returns `(merged_survivor, duplicate_pid, duplicate_name)` for
+/// the caller's merge-record follow-up.
+///
+/// SEC-B5: `main` and `duplicate` were read, unlocked, by the handler
+/// before this runs, so a second merge or a delete could retire either in
+/// between. The transaction first locks both rows `FOR UPDATE`, in pid
+/// order so two opposing merges cannot deadlock, then re-checks that both
+/// are still active. A merge that lost the race fails closed and writes
+/// nothing.
 ///
 /// # Errors
 ///
-/// When either write (or, for `outbox`, the transaction / outbox inserts)
-/// fails; the transaction rolls back the whole merge on any error.
+/// [`ModelError::EntityNotFound`] when either row is no longer active
+/// once locked; otherwise when either write (or, for `outbox`, the
+/// outbox / audit inserts) fails. The transaction rolls back the whole
+/// merge on any error.
 pub async fn merge_and_emit(
     db: &PgPool,
     main: OrgModel,
@@ -659,50 +670,57 @@ pub async fn merge_and_emit(
     actor: Option<&str>,
 ) -> ModelResult<(OrgModel, Uuid, String)> {
     let (dup_pid, dup_name) = (duplicate.pid, duplicate.name.clone());
-    let outcome = match transport() {
-        EventTransport::Memory => {
-            let merged = main.update_data(db, merged_org).await?;
-            duplicate.soft_delete(db).await?;
-            publisher().publish(merge_envelope(
-                &merged.pid.to_string(),
-                &merged.name,
-                actor,
-                &dup_pid,
-            ));
-            publish_with_actor(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
-            audit_best_effort(db, merged.pid, "merged", actor, Some(merged.data.clone())).await;
-            audit_best_effort(db, dup_pid, "merged_into", actor, None).await;
-            (merged, dup_pid, dup_name)
-        }
-        EventTransport::Outbox => {
-            let mut txn = db.begin().await?;
-            let merged = main.update_data(&mut *txn, merged_org).await?;
-            duplicate.soft_delete(&mut *txn).await?;
-            let merged_env = merge_envelope(&merged.pid.to_string(), &merged.name, actor, &dup_pid);
-            OutboxPublisher.publish(&mut *txn, &merged_env).await?;
-            let deleted_env = envelope(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
-            OutboxPublisher.publish(&mut *txn, &deleted_env).await?;
-            // Both audit rows join the same transaction as the merge.
-            AuditModel::record(
-                &mut *txn,
-                merged.pid,
-                "merged",
-                actor,
-                Some(merged.data.clone()),
-            )
-            .await?;
-            AuditModel::record(&mut *txn, dup_pid, "merged_into", actor, None).await?;
-            txn.commit().await?;
-            (merged, dup_pid, dup_name)
-        }
-    };
+    let main_pid = main.pid;
+    let outbox = transport().is_outbox();
+    let mut txn = db.begin().await?;
+    let mut lock_pids = [main_pid, dup_pid];
+    lock_pids.sort();
+    for pid in lock_pids {
+        OrgModel::lock_for_update(&mut txn, pid).await?;
+    }
+    if !OrgModel::is_active(&mut txn, main_pid).await?
+        || !OrgModel::is_active(&mut txn, dup_pid).await?
+    {
+        txn.rollback().await?;
+        return Err(ModelError::EntityNotFound);
+    }
+    let merged = main.update_data(&mut *txn, merged_org).await?;
+    duplicate.soft_delete(&mut *txn).await?;
+    if outbox {
+        let merged_env = merge_envelope(&merged.pid.to_string(), &merged.name, actor, &dup_pid);
+        OutboxPublisher.publish(&mut *txn, &merged_env).await?;
+        let deleted_env = envelope(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
+        OutboxPublisher.publish(&mut *txn, &deleted_env).await?;
+        // Both audit rows join the same transaction as the merge.
+        AuditModel::record(
+            &mut *txn,
+            merged.pid,
+            "merged",
+            actor,
+            Some(merged.data.clone()),
+        )
+        .await?;
+        AuditModel::record(&mut *txn, dup_pid, "merged_into", actor, None).await?;
+    }
+    txn.commit().await?;
+    if !outbox {
+        publisher().publish(merge_envelope(
+            &merged.pid.to_string(),
+            &merged.name,
+            actor,
+            &dup_pid,
+        ));
+        publish_with_actor(EventKind::Deleted, &dup_pid.to_string(), &dup_name, actor);
+        audit_best_effort(db, merged.pid, "merged", actor, Some(merged.data.clone())).await;
+        audit_best_effort(db, dup_pid, "merged_into", actor, None).await;
+    }
     // The survivor absorbed the duplicate's names/identifiers, so it is
     // re-indexed with the merged payload; the duplicate is soft-deleted
     // and leaves the index. Doing only one of the two would let a merged
     // pair keep matching as two records.
-    index_best_effort(outcome.0.pid, merged_org).await;
+    index_best_effort(merged.pid, merged_org).await;
     deindex_best_effort(dup_pid).await;
-    Ok(outcome)
+    Ok((merged, dup_pid, dup_name))
 }
 
 /// DB-free pins for the event stream: global round-trip + monotonic

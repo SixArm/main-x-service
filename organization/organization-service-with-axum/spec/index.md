@@ -90,8 +90,14 @@ are never fed to the matcher. See §8 and
    `resource.jurisdiction` and `resource.has_fiscal_id`, and an allow
    carrying the **`mask` obligation** returns the masked view (§6.12)
    from this same URL. A no-op while `ORGANIZATION_REQUIRE_AUTH` is off.
+   The mask applies for any mask obligation. This service has one mask
+   and no field groups, so `mask:<group>` and a malformed `mask:` mean
+   the full mask rather than none (`auth::is_masked`).
 4. `PUT /api/organizations/{pid}` — replace the payload; `name`
    required (422 if blank).
+   Written only to a live record: if a delete commits after this
+   request read it, the answer is `404` and nothing is written. FHIR
+   `PUT` is the same.
 5. `DELETE /api/organizations/{pid}` — soft-delete (`active=false`,
    `deleted_at` stamped).
 6. `POST /api/organizations/match` — rank an explicit `{query,
@@ -997,6 +1003,26 @@ organization is not a data subject.
   for consent is worse than none. Tests: 10 DB-free masking/export pins
   + a dedicated `tests/masking.rs` binary proving the obligation
   redacts the ordinary `GET`, carries into the export, and audits both.
+- [x] **2026-12-24 — Merge, update and masking defects.** The self-merge
+  guard compared ids as text, so one UUID in two spellings merged a
+  record into itself and retired it; it now compares UUIDs and stays
+  `422`. `streaming::merge_and_emit` opens one transaction under both
+  transports, locks both rows `FOR UPDATE` in pid order, re-checks both
+  are active, and fails closed (`404`, nothing written) if either is
+  gone, as case and care-pathway do; under `memory` the events and
+  best-effort audit rows follow the commit. `update_data` writes only a
+  live row, so an update racing a delete is a `404`, over FHIR too. Any
+  `mask` obligation, grouped or malformed, now masks. `/audit/recent`,
+  `/{pid}/audit` and `/merges/recent` return `snapshot` and `transferred`
+  as `null` where the caller's record-level read of the organization is
+  masked or denied (for a merge row, of either one), because those are
+  whole payloads. The row is still listed, and a deleted organization is
+  decided on the attributes its row still holds. Tests in
+  `tests/requests/organizations.rs` (`merge_with_one_pid_spelled_two_ways_is_422`,
+  `merge_refuses_a_duplicate_retired_after_it_was_read`,
+  `merge_waits_for_a_concurrent_lock_then_fails_closed`,
+  `an_update_racing_a_delete_is_404_and_writes_nothing`) and
+  `tests/masking.rs` each failed before.
 - [x] Record merge — `POST /merge` folds a duplicate into a survivor
   (union fields, former-name alias, soft-delete, `merge_records` history
   + snapshot, `Merged` event); pure `src/merge.rs`; `/merges/recent`.

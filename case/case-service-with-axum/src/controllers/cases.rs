@@ -289,12 +289,6 @@ pub fn redact_evidence(evidence: &Evidence) -> Evidence {
     }
 }
 
-/// Whether a record-level read decision's obligations ask for the
-/// masked view.
-fn is_masked(obligations: &[String]) -> bool {
-    obligations.iter().any(|o| o == "mask")
-}
-
 /// Descending-by-score comparator for `check-duplicates` ranking.
 ///
 /// Sorts hits best-score-first. `partial_cmp` is `None` only on a NaN
@@ -404,7 +398,7 @@ async fn get_one(
     .await
     .map_err(audit_unavailable)?;
     // mask-on-allow: honour a `mask` obligation by redacting the record.
-    if obligations.iter().any(|o| o == "mask") {
+    if crate::auth::is_masked(&obligations) {
         format::json(mask_case(&case))
     } else {
         format::json(case)
@@ -507,7 +501,7 @@ async fn get_export(
         &crate::auth::case_resource_attrs(&case),
     )
     .map_err(record_rejection)?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    let masked = crate::auth::is_masked(&obligations);
     disclosure::record_access(
         &ctx.db,
         model.pid,
@@ -715,7 +709,7 @@ async fn search(
         let Some(obligations) = crate::auth::read_visibility(&caller, &case) else {
             continue;
         };
-        let masked = obligations.iter().any(|o| o == "mask");
+        let masked = crate::auth::is_masked(&obligations);
         if masked
             && matches!(mode, crate::search::SearchMode::Exact)
             && !engine.masked_view_matches(q.trim(), &row.pid.to_string())?
@@ -796,7 +790,7 @@ async fn check_duplicates(
         };
         let r = engine.match_cases_with_frequencies(&query, &candidate, frequencies.as_ref());
         if r.is_match {
-            let evidence = if is_masked(&obligations) {
+            let evidence = if crate::auth::is_masked(&obligations) {
                 redact_evidence(&r.evidence)
             } else {
                 r.evidence
@@ -1064,6 +1058,21 @@ async fn deduplicate(
     })
 }
 
+/// Whether a merge names one record as both sides. Compared as UUIDs, as
+/// the lookup reads them, because one UUID has many spellings (upper case,
+/// no hyphens) and a string comparison would let such a pair through to
+/// retire its own survivor. A value that is not a UUID is compared as
+/// written; the lookup then refuses it.
+fn is_self_merge(main_pid: &str, duplicate_pid: &str) -> bool {
+    match (
+        uuid::Uuid::parse_str(main_pid),
+        uuid::Uuid::parse_str(duplicate_pid),
+    ) {
+        (Ok(main), Ok(duplicate)) => main == duplicate,
+        _ => main_pid == duplicate_pid,
+    }
+}
+
 /// Merge a confirmed-duplicate case into a surviving (main) case:
 /// union the duplicate's data into main, keep the duplicate's title as an
 /// alternate title, soft-delete the duplicate, record the merge history,
@@ -1085,7 +1094,7 @@ async fn merge(
     caller: MaybeAuthUser,
     Json(req): Json<MergeRequest>,
 ) -> Result<Response> {
-    if req.main_pid == req.duplicate_pid {
+    if is_self_merge(&req.main_pid, &req.duplicate_pid) {
         return Err(Error::CustomError(
             StatusCode::UNPROCESSABLE_ENTITY,
             ErrorDetail::new("validation", "main_pid and duplicate_pid must differ"),
@@ -1146,27 +1155,97 @@ async fn merge(
     }))
 }
 
+/// The ids among `pids` whose stored payload `caller` must not be shown on
+/// an audit or merge-history read: those of cases it may read only masked,
+/// or not at all. Empty when enforcement is off.
+///
+/// Those rows carry whole payloads, so showing one would hand out what the
+/// masked view hides (`agents/share/security.md` invariant 5). A deleted
+/// case is decided on the attributes its row still holds. An id with no
+/// case row (a bulk job, a review item) is decided as a read of no
+/// particular case.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn withheld_payloads(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    pids: &[uuid::Uuid],
+) -> Result<std::collections::HashSet<uuid::Uuid>> {
+    if !crate::auth::require_auth() || pids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let unmasked = |decision: Option<Vec<String>>| {
+        decision.is_some_and(|obligations| !crate::auth::is_masked(&obligations))
+    };
+    let shown: std::collections::HashMap<uuid::Uuid, bool> =
+        CaseModel::find_by_pids_with_deleted(db, pids)
+            .await?
+            .iter()
+            .map(|model| {
+                let decision = model
+                    .to_case()
+                    .ok()
+                    .and_then(|case| crate::auth::read_visibility(caller, &case));
+                (model.pid, unmasked(decision))
+            })
+            .collect();
+    let other = unmasked(
+        crate::auth::authorize_record(caller, Action::Read, &std::collections::BTreeMap::new())
+            .ok(),
+    );
+    Ok(pids
+        .iter()
+        .copied()
+        .filter(|pid| !shown.get(pid).copied().unwrap_or(other))
+        .collect())
+}
+
 /// Recent merge-history records, newest first (cap 100).
 /// `GET /api/cases/merges/recent`. Responds `200` with the merge rows.
+/// `transferred` is `null` where the caller may not read either case
+/// unmasked ([`withheld_payloads`]).
 ///
 /// # Errors
 ///
 /// A DB error when the query fails.
 #[debug_handler]
-async fn recent_merges(State(ctx): State<AppContext>) -> Result<Response> {
-    let rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+async fn recent_merges(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let mut rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+    // `transferred` is the retired case's whole payload, and the survivor
+    // now holds it too, so either case being masked withholds it.
+    let pids: Vec<uuid::Uuid> = rows
+        .iter()
+        .flat_map(|r| [r.main_pid, r.duplicate_pid])
+        .collect();
+    let withheld = withheld_payloads(&ctx.db, &caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.main_pid) || withheld.contains(&row.duplicate_pid) {
+            row.transferred = None;
+        }
+    }
     format::json(rows)
 }
 
 /// Recent audit-log entries across all cases (cap 100).
 /// `GET /api/cases/audit/recent`. Responds `200` with the audit rows.
+/// `snapshot` is `null` where the caller may not read the case unmasked
+/// ([`withheld_payloads`]).
 ///
 /// # Errors
 ///
 /// A DB error when the query fails.
 #[debug_handler]
-async fn recent_audit(State(ctx): State<AppContext>) -> Result<Response> {
-    let rows = AuditModel::recent(&ctx.db, 100).await?;
+async fn recent_audit(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let mut rows = AuditModel::recent(&ctx.db, 100).await?;
+    let pids: Vec<uuid::Uuid> = rows.iter().map(|r| r.entity_pid).collect();
+    let withheld = withheld_payloads(&ctx.db, &caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.entity_pid) {
+            row.snapshot = None;
+        }
+    }
     format::json(rows)
 }
 
@@ -1176,7 +1255,9 @@ async fn recent_audit(State(ctx): State<AppContext>) -> Result<Response> {
 /// When `CASE_REQUIRE_AUTH` is on, takes a record-level read decision
 /// against the live case (`403` when denied); if no live case exists
 /// (soft-deleted, erased, or unknown), fails closed unless the caller is
-/// permitted `Action::Destructive`.
+/// permitted `Action::Destructive`. A caller who may read the case only
+/// masked gets the rows with `snapshot` `null`, since a snapshot is the
+/// whole payload ([`withheld_payloads`]).
 ///
 /// # Errors
 ///
@@ -1193,8 +1274,9 @@ async fn entity_audit(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    let mut obligations = Vec::new();
     if crate::auth::require_auth() {
-        match CaseModel::find_by_pid(&ctx.db, &pid).await {
+        obligations = match CaseModel::find_by_pid(&ctx.db, &pid).await {
             Ok(model) => {
                 let case = model.to_case()?;
                 crate::auth::authorize_record(
@@ -1202,19 +1284,26 @@ async fn entity_audit(
                     Action::Read,
                     &crate::auth::case_resource_attrs(&case),
                 )
-                .map_err(record_rejection)?;
+                .map_err(record_rejection)?
             }
-            Err(_) => {
-                crate::auth::authorize_record(
-                    &caller,
-                    Action::Destructive,
-                    &std::collections::BTreeMap::new(),
-                )
-                .map_err(record_rejection)?;
-            }
+            Err(_) => crate::auth::authorize_record(
+                &caller,
+                Action::Destructive,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(record_rejection)?,
+        };
+    }
+    let mut rows = AuditModel::for_entity(&ctx.db, uuid).await?;
+    if crate::auth::is_masked(&obligations)
+        || !withheld_payloads(&ctx.db, &caller, &[uuid])
+            .await?
+            .is_empty()
+    {
+        for row in &mut rows {
+            row.snapshot = None;
         }
     }
-    let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
     format::json(rows)
 }
 
@@ -1340,8 +1429,9 @@ async fn entity_disclosures(
 /// Erase a case under GDPR Art. 17.
 ///
 /// `POST /api/cases/{pid}/erase` — replaces the payload with a tombstone,
-/// retires the record, withdraws its cross-service links, destroys the
-/// content of every audit row about it, and appends a chained `erased`
+/// retires the record, destroys the payload snapshots of every merge that
+/// names it, withdraws its cross-service links, destroys the content of
+/// every audit row about it, and appends a chained `erased`
 /// accountability row. The audit hash chain keeps verifying, because
 /// redaction preserves each row's stored hash and linkage (see
 /// [`crate::compliance::erasure`]).
@@ -1359,13 +1449,14 @@ async fn entity_disclosures(
 /// while leaving that edge standing would erase the details and keep the
 /// accusation — the opposite of what the subject asked for.
 ///
-/// Idempotent: erasing an already-erased or already-deleted `pid` still
-/// sweeps any audit content and links held about it, because the
-/// subject's right does not lapse when the record is soft-deleted.
+/// Idempotent, and complete for a case that is already soft-deleted or
+/// merged away, whose row still holds its payload: the subject's right
+/// does not lapse when the record is retired.
 ///
 /// # Errors
 ///
-/// `400` when `pid` is not a valid UUID; otherwise DB errors.
+/// `400` when `pid` is not a valid UUID; `403` when the record-level
+/// policy denies; otherwise any DB error, the lookup's included.
 #[debug_handler]
 async fn erase(
     Path(pid): Path<String>,
@@ -1376,15 +1467,6 @@ async fn erase(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
-    let found = CaseModel::find_by_pid(&ctx.db, &pid).await;
-    if let Ok(ref model) = found {
-        crate::auth::authorize_record(
-            &caller,
-            Action::Destructive,
-            &crate::auth::case_resource_attrs(&model.to_case()?),
-        )
-        .map_err(record_rejection)?;
-    }
     // CS-G1: one transaction for every step, so a failure part-way leaves
     // the case exactly as it was rather than half erased (tombstoned with
     // its `subject_of` edge still standing, or redacted with no `erased`
@@ -1392,15 +1474,21 @@ async fn erase(
     // back; the chained `erased` row is inside it, so it commits only with
     // the erasure it records.
     let mut txn = ctx.db.begin().await?;
-    let outcome = match found {
-        Ok(model) => {
-            crate::compliance::erasure::erase(&mut txn, model, caller.actor(), &access).await?
-        }
-        // No live record: still sweep the audit content held about it.
-        Err(_) => {
-            crate::compliance::erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access)
-                .await?
-        }
+    // Deleted rows included: a soft-deleted or merged-away case still
+    // holds its payload. A failed lookup is an error, not a missing case,
+    // or an outage would answer "erased" with the payload still there.
+    let outcome = if let Some(model) = CaseModel::find_for_erasure(&mut txn, uuid).await? {
+        crate::auth::authorize_record(
+            &caller,
+            Action::Destructive,
+            &crate::auth::case_resource_attrs(&model.to_case()?),
+        )
+        .map_err(record_rejection)?;
+        crate::compliance::erasure::erase(&mut txn, model, caller.actor(), &access).await?
+    } else {
+        // Never held here: still sweep whatever names the pid.
+        crate::compliance::erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access)
+            .await?
     };
     txn.commit().await?;
     // CS-E1: the index holds its own copy of the title, subjects and
@@ -1653,7 +1741,7 @@ fn hidden_pids(
     for pid in rows.iter().flat_map(|r| [r.record_id_a, r.record_id_b]) {
         let visible = load(pid)
             .and_then(|case| crate::auth::read_visibility(caller, &case))
-            .is_some_and(|obligations| !is_masked(&obligations));
+            .is_some_and(|obligations| !crate::auth::is_masked(&obligations));
         if !visible {
             hidden.insert(pid);
         }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE organizations\n               SET name = $2, data = $3,\n                   content_hash = $4, content_hash_sha3 = $5, content_mac = $6\n               WHERE id = $1\n               RETURNING created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         id, pid, name, data, active,\n                         deleted_at AS \"deleted_at: _\",\n                         content_hash, content_hash_sha3, content_mac",
+  "query": "SELECT created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                      id, pid, title, data, active,\n                      deleted_at AS \"deleted_at: _\",\n                      content_hash, content_hash_sha3, content_mac\n               FROM cases\n               WHERE pid = $1\n               FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "created_at"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "updated_at"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "id"
           }
         }
@@ -42,19 +42,19 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "pid"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "name",
+        "name": "title",
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "organizations",
-            "name": "name"
+            "table": "cases",
+            "name": "title"
           }
         }
       },
@@ -64,7 +64,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "data"
           }
         }
@@ -75,7 +75,7 @@
         "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "active"
           }
         }
@@ -86,7 +86,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "deleted_at"
           }
         }
@@ -97,7 +97,7 @@
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "content_hash"
           }
         }
@@ -108,7 +108,7 @@
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "content_hash_sha3"
           }
         }
@@ -119,7 +119,7 @@
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "organizations",
+            "table": "cases",
             "name": "content_mac"
           }
         }
@@ -127,12 +127,7 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Varchar",
-        "Jsonb",
-        "Varchar",
-        "Varchar",
-        "Varchar"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -149,5 +144,5 @@
       true
     ]
   },
-  "hash": "dcef03b15471cf2e13414682c2f05569e4d7fa38da5d5a168377f5ef4afe4639"
+  "hash": "3f3dcd5cbb8635f527f6b953080aaac9c7c497414a129bab87b9b9088d74b251"
 }
