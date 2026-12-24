@@ -140,7 +140,7 @@ account lifecycle.
 
 ## 3. GDPR erasure (right to erasure, Art. 17)
 
-Two distinct deletion semantics coexist; keeping them separate is the
+Three distinct deletion semantics coexist; keeping them separate is the
 point of this section.
 
 ### 3.1 Soft delete — reversible tombstone
@@ -182,12 +182,25 @@ account export, and the audit routes all refuse it with `401` — a
 deleted account is treated as gone. Re-erasing an already-erased account
 is a no-op `200`.
 
-| Aspect | Soft delete | Anonymisation |
-|---|---|---|
-| Reversible? | Yes (tombstone) | No |
-| PII retained? | Yes | No (overwritten) |
-| Row retained? | Yes | Yes (FK/audit integrity) |
-| Where | every MPI service `DELETE` + merge loser | authentication `DELETE /api/auth/account` |
+### 3.3 Record erasure — irreversible
+
+```
+POST /api/{persons|workers|cases|care-pathways}/{id}/erase
+```
+
+A destructive action under ABAC. It replaces the payload with a tombstone,
+redacts the content of the audit rows while keeping the hash chain verifiable,
+and clears the copies in the event outbox and the search index. It does not
+cascade through merges: `also_held_by` names each record the caller must erase
+as well. The full contract is in
+[../../agents/share/privacy.md](../../agents/share/privacy.md).
+
+| Aspect | Soft delete | Account anonymisation | Record erasure |
+|---|---|---|---|
+| Reversible? | Yes (tombstone) | No | No |
+| PII retained? | Yes | No (overwritten) | No (tombstone) |
+| Row retained? | Yes | Yes (FK/audit integrity) | Yes (audit chain) |
+| Where | every MPI service `DELETE` + merge loser | authentication `DELETE /api/auth/account` | person, worker, case, care-pathway |
 
 ---
 

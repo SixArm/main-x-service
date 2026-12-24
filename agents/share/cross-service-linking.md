@@ -295,6 +295,13 @@ name the survivor. A database rebuilt from nothing learns the merges only
 from the `merged` events, so rebuild it by replaying the topics, or keep
 `merge_redirects` when clearing the other tables.
 
+### 5.4 Erasure
+
+Erasing a record withdraws its outbound edges and emits `unlinked` for each,
+then `deleted` if the record was live. Under the `outbox` transport these commit
+with the erasure. They carry the tombstone name and no `role`. Without them the
+aggregator keeps an edge that names an erased person.
+
 ## 6. Eventual consistency & freshness
 
 The read-model trails the writes by the bus delivery lag. The spec makes

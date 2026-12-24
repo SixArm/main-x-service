@@ -7,6 +7,29 @@
 - Consent status tracking (Active, Revoked, Expired)
 - Active consent checking utility
 
+### Erasure (GDPR Art. 17)
+
+Person, worker, case and care-pathway serve `POST /api/<plural>/{id}/erase`,
+which destroys the data and cannot be undone. In one transaction it:
+
+- replaces the payload with a tombstone and redacts the audit rows' content;
+- deletes the record's published outbox rows, and puts the tombstone name in
+  those still to be sent;
+- withdraws its cross-service links
+  ([cross-service-linking.md](cross-service-linking.md) §5.4).
+
+After the commit it clears the in-memory event buffer and the search index. The
+buffer is per process, so another replica keeps its own until it restarts.
+
+**Erasure does not cascade through merges.** A merge copies one record's content
+into another, and the other may be a different person's record if the merge was
+wrong. The response lists every connected record not yet erased in
+`also_held_by`. The erasure is complete only when the caller has erased each of
+those too.
+
+Not cleared: bulk artifact files, which expire on their own, and an operator's
+free text in care-pathway's merge `reason`.
+
 ### Fairness/bias slices by demographic attributes — computed by the caller, not the registry
 
 Settled family-wide (repo `tasks.md` PA-5, from care-pathway's

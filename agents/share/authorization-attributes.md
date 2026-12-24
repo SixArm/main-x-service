@@ -234,7 +234,15 @@ the reference**: `auth::case_resource_attrs` maps a case's
 classification to `resource.case_type` / `resource.status` /
 `resource.priority`, and `GET`/`PUT`/`DELETE /api/cases/{pid}` run the
 second decision after loading (mutations evaluate the *stored*
-record). A deployment then expresses e.g. "deny write when
+record).
+A write takes its decision on the row locked in the write's own
+transaction, so an edit cannot change the record between the decision
+and the write. **A caller for whom the record is masked may not replace
+it** (`PUT`, FHIR `PUT`, or an import row): `403`, because a replacement
+built from the masked view would put the redacted values over the real
+ones. The mask counts whether it is on the write or the read decision.
+Organization and care-pathway refuse a masked caller's delete and merge
+too. (Case, organization, care-pathway, person and worker, 2026-12-24.) A deployment then expresses e.g. "deny write when
 `resource.status=closed` unless `access=admin`" purely as policy.
 Other services adopt the same pattern where a concrete requirement
 lands; a dedicated per-record **sensitivity tier** column (vs deriving
@@ -298,7 +306,9 @@ gRPC, and match-candidate read paths:
   return it as `null` where the caller's record-level read is masked or
   denied. Person, worker and patient-flow instead require `destructive`
   for their system-wide audit feeds, and person and worker take the
-  record-level decision and mask on the per-record trail.
+  record-level decision and mask on the per-record trail. Where a service
+  serves `events/recent`, it leaves out records the caller may not read
+  and blanks the name of a masked one (case, organization, care-pathway).
 
 ## 12. Policy lifecycle & attribute vocabulary (delivered)
 
