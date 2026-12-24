@@ -251,6 +251,48 @@ impl Model {
         Ok(done.rows_affected())
     }
 
+    /// GDPR Art. 17: take a care pathway's name out of the outbox. Rows
+    /// already published have served their purpose and are deleted; an
+    /// unpublished one still has to ship, so only its `name` is replaced
+    /// with `tombstone_name` and the rest of the envelope, whose edge
+    /// references the link graph needs, is untouched. Returns how many rows
+    /// were deleted or overwritten.
+    ///
+    /// `pids` is the pathway and its enrolments, whose `linked` and
+    /// `unlinked` events carry the pathway's name.
+    ///
+    /// Takes a connection because it belongs in the erasure's own
+    /// transaction ([`crate::compliance::erasure`]). The update runs first:
+    /// a row the relay is publishing is locked, so the update waits for it,
+    /// skips it as published, and the delete then finds it.
+    ///
+    /// # Errors
+    ///
+    /// When either statement fails.
+    pub async fn erase_names(
+        conn: &mut PgConnection,
+        pids: &[Uuid],
+        tombstone_name: &str,
+    ) -> ModelResult<u64> {
+        let blanked = sqlx::query!(
+            "UPDATE event_outbox
+             SET payload = jsonb_set(payload, '{name}', to_jsonb($2::text))
+             WHERE published_at IS NULL AND entity_pid = ANY($1)",
+            pids,
+            tombstone_name,
+        )
+        .execute(&mut *conn)
+        .await?;
+        let deleted = sqlx::query!(
+            "DELETE FROM event_outbox
+             WHERE published_at IS NOT NULL AND entity_pid = ANY($1)",
+            pids,
+        )
+        .execute(conn)
+        .await?;
+        Ok(blanked.rows_affected() + deleted.rows_affected())
+    }
+
     /// Every outbox row for one record pid, oldest first. Read by the
     /// DB-gated tests that prove a write enqueued its event.
     ///

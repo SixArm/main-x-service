@@ -10,7 +10,7 @@
 use axa::postgres_sqlx::Db;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{ModelError, ModelResult, to_i64};
@@ -206,6 +206,25 @@ impl Model {
         .fetch_all(db)
         .await?;
         Ok(rows.into_iter().map(|r| (r.pid, r.pathway_pid)).collect())
+    }
+
+    /// The ids of every instance of one template, soft-deleted ones
+    /// included, for an erasure: their events carry the pathway's name.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn pids_for_pathway(
+        conn: &mut PgConnection,
+        pathway_pid: Uuid,
+    ) -> ModelResult<Vec<Uuid>> {
+        let pids = sqlx::query_scalar!(
+            "SELECT pid FROM pathway_instances WHERE pathway_pid = $1",
+            pathway_pid,
+        )
+        .fetch_all(conn)
+        .await?;
+        Ok(pids)
     }
 
     /// A template's live instances, newest first.

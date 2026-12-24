@@ -193,6 +193,29 @@ pub async fn list(
     Ok(rows)
 }
 
+/// One review item by id, or `None`: which pair a decision is about, so
+/// the controller can check the caller may read and write both records
+/// before anything is decided.
+///
+/// # Errors
+///
+/// Returns [`Error::Sqlx`] if the query fails.
+pub async fn find(db: impl Into<Db<'_>>, id: Uuid) -> Result<Option<ReviewQueueRow>> {
+    let mut conn = db.into().acquire().await?;
+    let row = sqlx::query_as!(
+        ReviewQueueRow,
+        "SELECT id, record_id_a, record_id_b, match_score, match_quality,
+                detection_method, score_breakdown, status, provenance,
+                evidence, reviewed_by, created_at, reviewed_at
+         FROM review_queue
+         WHERE id = $1",
+        id,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row)
+}
+
 /// Record an operator decision on one `pending` review item.
 ///
 /// The transition guard lives in the SQL (`WHERE status = 'pending'`),

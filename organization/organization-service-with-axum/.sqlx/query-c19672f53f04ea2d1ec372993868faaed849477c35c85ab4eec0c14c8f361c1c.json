@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE organizations\n               SET active = false, deleted_at = $2,\n                   content_hash = $3, content_hash_sha3 = $4, content_mac = $5\n               WHERE id = $1\n               RETURNING created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         id, pid, name, data, active,\n                         deleted_at AS \"deleted_at: _\",\n                         content_hash, content_hash_sha3, content_mac",
+  "query": "UPDATE organizations\n               SET active = false, deleted_at = $2,\n                   content_hash = $3, content_hash_sha3 = $4, content_mac = $5\n               WHERE id = $1 AND deleted_at IS NULL\n               RETURNING created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         id, pid, name, data, active,\n                         deleted_at AS \"deleted_at: _\",\n                         content_hash, content_hash_sha3, content_mac",
   "describe": {
     "columns": [
       {
@@ -148,5 +148,5 @@
       true
     ]
   },
-  "hash": "a87045e87c5c89041ca6a83c09df2c23dec3610b064b70bd487f4a82aa662514"
+  "hash": "c19672f53f04ea2d1ec372993868faaed849477c35c85ab4eec0c14c8f361c1c"
 }

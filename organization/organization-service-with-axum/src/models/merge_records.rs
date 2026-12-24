@@ -1,5 +1,6 @@
 //! `merge_records` model — record and query the record-merge history.
 
+use axa::postgres_sqlx::Db;
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -47,17 +48,21 @@ impl Model {
     /// - `actor`: verified caller `sub`, or `None` when unauthenticated.
     /// - `transferred`: the duplicate's payload snapshot for recovery.
     ///
+    /// Takes a [`Db`], so a merge writes its history row on its own
+    /// transaction: neither can commit without the other.
+    ///
     /// # Errors
     ///
     /// When the insert fails.
     pub async fn record(
-        db: &PgPool,
+        db: impl Into<Db<'_>>,
         main_pid: Uuid,
         duplicate_pid: Uuid,
         reason: Option<&str>,
         actor: Option<&str>,
         transferred: Option<serde_json::Value>,
     ) -> ModelResult<Self> {
+        let mut conn = db.into().acquire().await?;
         // `id`, `created_at` and `updated_at` are column defaults.
         let row = sqlx::query_as!(
             Self,
@@ -71,7 +76,7 @@ impl Model {
             actor,
             transferred,
         )
-        .fetch_one(db)
+        .fetch_one(&mut *conn)
         .await?;
         Ok(row)
     }

@@ -32,6 +32,7 @@ GDPR-ERASE-2	Redaction does not let an attacker detach a redacted row's successo
 GDPR-ERASE-3	An erased record degrades cleanly: the tombstone is a valid, data-free payload.	tombstone_is_a_valid_pathway,tombstone_carries_no_data,tombstone_name_is_unmistakable
 GDPR-ERASE-4	The erasure record states its legal basis, scale, and irreversibility.	erasure_context_records_basis_and_scale,outcome_always_states_irreversibility,erasure_is_idempotent
 GDPR-ERASE-5	Erasure is destructive under ABAC, so a write-tier caller cannot reach it.	derive_action_matrix,abac_access_write_writes_but_not_destructive,abac_access_admin_allows_destructive
+GDPR-ERASE-6	Erasure takes the subject's name out of the event stream and names the merged records that still hold its content.	an_erasure_takes_the_name_out_of_the_outbox,an_erasure_takes_the_name_out_of_recent_events,an_erasure_names_every_record_that_still_holds_the_content
 GDPR-XBORD-1	A cross-border transfer is never asserted without a declared residency and destination.	cross_border_is_conservative
 EHDS-USE-1	EHDS secondary use is separable from primary care delivery.	secondary_use_is_the_ehds_subset
 # ------------------------------------------------------------- ONC / HTI

@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::compliance::disclosure::{self, AccessContext};
 use crate::compliance::erasure;
-use crate::merge::merge_pathways;
 use crate::metrics::Metrics;
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::care_pathways::Model as PathwayModel;
@@ -184,7 +183,7 @@ fn audit_unavailable(_: crate::compliance::disclosure::AuditWriteRefused) -> Err
 /// axa error response. `403` = the policy denied the action given the
 /// record's attributes; `401` = a fail-safe when claims are missing
 /// behind the guard.
-fn record_rejection((status, reason): (StatusCode, String)) -> Error {
+pub(super) fn record_rejection((status, reason): (StatusCode, String)) -> Error {
     let code = if status == StatusCode::FORBIDDEN {
         "forbidden"
     } else {
@@ -425,18 +424,30 @@ async fn get_one(
 /// `GET /api/care-pathways/{pid}/masked`. Returns `200` with the record
 /// redacted per [`crate::privacy::mask_pathway`] — provider name and
 /// provider id — regardless of the caller's policy. `404` for an unknown
-/// pid.
+/// pid, and the refusal `GET /{pid}` gives to a caller who may not read
+/// the record (UPD-2).
 ///
 /// Distinct from the `mask` obligation on `GET /{pid}`: that one is the
 /// deployment deciding what a caller may see, while this endpoint is a
 /// caller *asking* for the redacted form (a screen share, a support
 /// call, an export preview).
 #[debug_handler]
-async fn get_masked(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn get_masked(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     let model = PathwayModel::find_by_pid(&ctx.db, &pid)
         .await
         .map_err(super::model_not_found)?;
-    format::json(crate::privacy::mask_pathway(&model.to_pathway()?))
+    let pathway = model.to_pathway()?;
+    crate::auth::authorize_record(
+        &caller,
+        authentication_verifier::Action::Read,
+        &crate::auth::care_pathway_resource_attrs(&pathway),
+    )
+    .map_err(record_rejection)?;
+    format::json(crate::privacy::mask_pathway(&pathway))
 }
 
 /// GDPR right-of-access export for one care pathway.
@@ -499,9 +510,13 @@ async fn get_export(
 /// response is a [`PathwayRef`]. Validates, replaces the stored payload,
 /// audits, and publishes an `Updated` event.
 ///
+/// The record-level `write` decision is taken on the **stored** pathway,
+/// read under the row lock the write then holds (UPD-2).
+///
 /// # Errors
 ///
-/// `422` on validation failure, `404` on unknown `pid`.
+/// `422` on validation failure, `404` on unknown `pid`, `403` when the
+/// policy denies the write or masks the record for the caller.
 #[debug_handler]
 async fn update(
     Path(pid): Path<String>,
@@ -510,11 +525,17 @@ async fn update(
     Json(pathway): Json<CarePathway>,
 ) -> Result<Response> {
     validate(&pathway)?;
-    let model = PathwayModel::find_by_pid(&ctx.db, &pid)
+    let (txn, model) = PathwayModel::lock(&ctx.db, &pid)
         .await
         .map_err(super::model_not_found)?;
+    crate::auth::authorize_record_write(
+        &caller,
+        authentication_verifier::Action::Write,
+        &model.to_pathway()?,
+    )
+    .map_err(record_rejection)?;
     // Update + `Updated` event, atomic under the active transport.
-    let updated = streaming::update_and_emit(&ctx.db, model, &pathway, caller.actor()).await?;
+    let updated = streaming::update_and_emit(&ctx.db, txn, model, &pathway, caller.actor()).await?;
     Metrics::global().care_pathway_updated_total.inc();
     // Audit is written inside `update_and_emit` (see `streaming`).
     format::json(PathwayRef::of(&updated))
@@ -524,22 +545,31 @@ async fn update(
 ///
 /// `DELETE /api/care-pathways/{pid}` — marks the row inactive and stamps
 /// `deleted_at`; the row is retained for audit. Audits with `None`
-/// snapshot and publishes a `Deleted` event. Response is empty JSON.
+/// snapshot and publishes a `Deleted` event. Response is empty JSON. The
+/// record-level `delete` decision is taken on the locked row, as
+/// [`update`] does.
 ///
 /// # Errors
 ///
-/// `404` when `pid` is unknown.
+/// `404` when `pid` is unknown or already deleted; `403` when the policy
+/// denies the delete or masks the record for the caller.
 #[debug_handler]
 async fn remove(
     Path(pid): Path<String>,
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Result<Response> {
-    let model = PathwayModel::find_by_pid(&ctx.db, &pid)
+    let (txn, model) = PathwayModel::lock(&ctx.db, &pid)
         .await
         .map_err(super::model_not_found)?;
+    crate::auth::authorize_record_write(
+        &caller,
+        authentication_verifier::Action::Delete,
+        &model.to_pathway()?,
+    )
+    .map_err(record_rejection)?;
     // Soft-delete + `Deleted` event, atomic under the active transport.
-    let (_entity_pid, _name) = streaming::delete_and_emit(&ctx.db, model, caller.actor()).await?;
+    streaming::delete_and_emit(&ctx.db, txn, model, caller.actor()).await?;
     Metrics::global().care_pathway_deleted_total.inc();
     // Audit is written inside `delete_and_emit` (see `streaming`).
     format::empty_json()
@@ -754,13 +784,19 @@ async fn check_duplicates(
 ///
 /// `POST /api/care-pathways/merge` — request body is a [`MergeRequest`];
 /// response is `{main_pid, duplicate_pid, main}` (the survivor's merged
-/// payload). The pure folding logic lives in [`merge_pathways`]; this
-/// handler does the DB orchestration and side effects.
+/// payload). The pure folding logic lives in [`crate::merge::merge_pathways`]
+/// and the writes in [`streaming::merge_and_emit`].
+///
+/// Both rows are locked before either is read, and the record-level
+/// `destructive` decision is taken on each (UPD-2). The caller must also be
+/// allowed to read both unmasked, since a merge copies one's content into
+/// the other and answers with the result.
 ///
 /// # Errors
 ///
 /// `422` when `main_pid == duplicate_pid`; `404` when either pid is
-/// unknown; otherwise DB/parse errors.
+/// unknown; `403` when either record's decision refuses; otherwise
+/// DB/parse errors.
 #[debug_handler]
 async fn merge(
     State(ctx): State<AppContext>,
@@ -775,42 +811,42 @@ async fn merge(
             ErrorDetail::new("validation", "main_pid and duplicate_pid must differ"),
         ));
     }
-    // Both must exist and be active; either missing is the `find_by_pid`
-    // `404`.
-    let main = PathwayModel::find_by_pid(&ctx.db, &req.main_pid)
-        .await
-        .map_err(super::model_not_found)?;
-    let duplicate = PathwayModel::find_by_pid(&ctx.db, &req.duplicate_pid)
-        .await
-        .map_err(super::model_not_found)?;
+    // Both must exist and be active; either missing is a `404`.
+    let (txn, main, duplicate) =
+        PathwayModel::lock_pair(&ctx.db, &req.main_pid, &req.duplicate_pid)
+            .await
+            .map_err(super::model_not_found)?;
+    for side in [&main, &duplicate] {
+        let pathway = side.to_pathway()?;
+        crate::auth::authorize_record(
+            &caller,
+            authentication_verifier::Action::Read,
+            &crate::auth::care_pathway_resource_attrs(&pathway),
+        )
+        .map_err(record_rejection)?;
+        crate::auth::authorize_record_write(
+            &caller,
+            authentication_verifier::Action::Destructive,
+            &pathway,
+        )
+        .map_err(record_rejection)?;
+    }
+    let dup_pid = duplicate.pid;
 
-    let outcome = merge_pathways(&main.to_pathway()?, &duplicate.to_pathway()?);
-
-    // Update the survivor + retire the duplicate, emitting `Merged` (main)
-    // and `Deleted` (duplicate) — all atomic under the active transport.
-    let (merged, dup_pid, _dup_name) =
-        streaming::merge_and_emit(&ctx.db, main, duplicate, &outcome.merged, caller.actor())
-            .await?;
-    Metrics::global().care_pathway_merged_total.inc();
-
-    if let Err(err) = MergeRecordModel::record(
+    // Update the survivor, retire the duplicate and write the merge-history
+    // row in one transaction, then the `Merged`/`Deleted` events and the
+    // two audit entries (survivor "merged", duplicate "merged_into") under
+    // the active transport.
+    let merged = streaming::merge_and_emit(
         &ctx.db,
-        merged.pid,
-        dup_pid,
+        txn,
+        main,
+        duplicate,
         req.reason.as_deref(),
         caller.actor(),
-        Some(outcome.transferred),
     )
-    .await
-    {
-        // The merge-history row is best-effort, like the audit log; a
-        // failure here must not roll back the already-committed merge.
-        tracing::warn!(error = %err, "failed to write merge record");
-    }
-    // The two audit entries (survivor "merged", duplicate "merged_into")
-    // are written inside `merge_and_emit` — atomic with the merge under
-    // `outbox`. The merge-history row above stays a best-effort side
-    // channel (merge metadata, not the §3 audit trail).
+    .await?;
+    Metrics::global().care_pathway_merged_total.inc();
 
     format::json(serde_json::json!({
         "main_pid": merged.pid.to_string(),
@@ -819,16 +855,58 @@ async fn merge(
     }))
 }
 
+/// How `caller` may read the pathway each of `pids` names: the obligations
+/// its read carries, or `None` where the read is denied or the stored
+/// payload does not parse. A deleted pathway is decided on the attributes
+/// its row still holds. An enrolment (a journey link is audited and
+/// published under one) is decided on its pathway, as `access` does. An id
+/// that names neither has no entry.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn visibility_of(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    pids: &[uuid::Uuid],
+) -> Result<std::collections::HashMap<uuid::Uuid, Option<Vec<String>>>> {
+    let pathway_of: std::collections::HashMap<uuid::Uuid, uuid::Uuid> =
+        crate::models::pathway_instances::Model::pathways_of(db, pids)
+            .await?
+            .into_iter()
+            .collect();
+    let decided_on: Vec<uuid::Uuid> = pids
+        .iter()
+        .map(|pid| pathway_of.get(pid).copied().unwrap_or(*pid))
+        .collect();
+    let decisions: std::collections::HashMap<uuid::Uuid, Option<Vec<String>>> =
+        PathwayModel::find_by_pids_with_deleted(db, &decided_on)
+            .await?
+            .iter()
+            .map(|model| {
+                let decision = model
+                    .to_pathway()
+                    .ok()
+                    .and_then(|record| crate::auth::read_visibility(caller, &record));
+                (model.pid, decision)
+            })
+            .collect();
+    Ok(pids
+        .iter()
+        .zip(&decided_on)
+        .filter_map(|(pid, on)| Some((*pid, decisions.get(on)?.clone())))
+        .collect())
+}
+
 /// The ids among `pids` whose stored payload `caller` must not be shown on
 /// an audit or merge-history read: those of pathways it may read only
-/// masked, or not at all. Empty when enforcement is off.
+/// masked, or not at all ([`visibility_of`]). Empty when enforcement is
+/// off.
 ///
 /// Those rows carry whole payloads, so showing one would hand out what the
-/// masked view hides (`agents/share/security.md` invariant 5). A deleted
-/// pathway is decided on the attributes its row still holds. An
-/// enrolment (a journey link is audited under one) is decided on its
-/// pathway, as `access` does. Any other id (a bulk job) is decided as a
-/// read of no particular pathway.
+/// masked view hides (`agents/share/security.md` invariant 5). An id that
+/// names no pathway (a bulk job) is decided as a read of no particular
+/// pathway.
 ///
 /// # Errors
 ///
@@ -841,48 +919,63 @@ async fn withheld_payloads(
     if !crate::auth::require_auth() || pids.is_empty() {
         return Ok(std::collections::HashSet::new());
     }
-    let unmasked = |decision: Option<Vec<String>>| {
-        decision.is_some_and(|obligations| !crate::auth::is_masked(&obligations))
+    let unmasked = |decision: Option<&Vec<String>>| {
+        decision.is_some_and(|obligations| !crate::auth::is_masked(obligations))
     };
-    let pathway_of: std::collections::HashMap<uuid::Uuid, uuid::Uuid> =
-        crate::models::pathway_instances::Model::pathways_of(db, pids)
-            .await?
-            .into_iter()
-            .collect();
-    let decided_on: Vec<uuid::Uuid> = pids
-        .iter()
-        .map(|pid| pathway_of.get(pid).copied().unwrap_or(*pid))
-        .collect();
-    let shown: std::collections::HashMap<uuid::Uuid, bool> =
-        PathwayModel::find_by_pids_with_deleted(db, &decided_on)
-            .await?
-            .iter()
-            .map(|model| {
-                let decision = model
-                    .to_pathway()
-                    .ok()
-                    .and_then(|record| crate::auth::read_visibility(caller, &record));
-                (model.pid, unmasked(decision))
-            })
-            .collect();
-    let other = unmasked(
-        crate::auth::authorize_record(
-            caller,
-            authentication_verifier::Action::Read,
-            &std::collections::BTreeMap::new(),
-        )
-        .ok(),
-    );
+    let seen = visibility_of(db, caller, pids).await?;
+    let other = crate::auth::authorize_record(
+        caller,
+        authentication_verifier::Action::Read,
+        &std::collections::BTreeMap::new(),
+    )
+    .ok();
     Ok(pids
         .iter()
         .copied()
-        .filter(|pid| {
-            !shown
-                .get(pathway_of.get(pid).unwrap_or(pid))
-                .copied()
-                .unwrap_or(other)
-        })
+        .filter(|pid| !unmasked(seen.get(pid).unwrap_or(&other).as_ref()))
         .collect())
+}
+
+/// Take the record-level decision `action` on whatever `uuid` names
+/// (UPD-2), for the endpoints that answer for a deleted record or an
+/// enrolment too: the pathway, deleted or not; for an enrolment, its
+/// pathway; for any other id (a review decision, a bulk job), no particular
+/// pathway. A no-op while enforcement is off.
+///
+/// # Errors
+///
+/// The refusal a `GET` of the record gives (`403` for a pathway, `404` for
+/// an enrolment, whose existence is itself a disclosure); a DB error when the
+/// lookup fails; or a stored payload that does not parse.
+async fn authorize_named(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    action: authentication_verifier::Action,
+    uuid: uuid::Uuid,
+) -> Result<()> {
+    if !crate::auth::require_auth() {
+        return Ok(());
+    }
+    let enrolled_on = crate::models::pathway_instances::Model::pathways_of(db, &[uuid])
+        .await?
+        .first()
+        .map(|(_, pathway)| *pathway);
+    let attrs = match PathwayModel::find_by_pids_with_deleted(db, &[enrolled_on.unwrap_or(uuid)])
+        .await?
+        .first()
+    {
+        Some(model) => crate::auth::care_pathway_resource_attrs(&model.to_pathway()?),
+        None => std::collections::BTreeMap::new(),
+    };
+    crate::auth::authorize_record(caller, action, &attrs)
+        .map(|_| ())
+        .map_err(|refusal| {
+            if enrolled_on.is_some() && refusal.0 == StatusCode::FORBIDDEN {
+                Error::NotFound
+            } else {
+                record_rejection(refusal)
+            }
+        })
 }
 
 /// Audit rows with `snapshot` `null` where [`withheld_payloads`] says so.
@@ -951,11 +1044,14 @@ async fn recent_audit(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> R
 ///
 /// `GET /api/care-pathways/{pid}/audit` — every audit row for one pathway,
 /// newest first, `snapshot` `null` where the caller may not read the
-/// pathway unmasked. A `pid` that is not a UUID is a `400`.
+/// pathway unmasked. A `pid` that is not a UUID is a `400`. A caller who
+/// may not read the pathway, deleted or not, gets the refusal
+/// `GET /{pid}` gives rather than the rows (UPD-2).
 ///
 /// # Errors
 ///
-/// `400` when `pid` is not a valid UUID; otherwise DB query errors.
+/// `400` when `pid` is not a valid UUID; `403` when the caller may not
+/// read the pathway; otherwise DB query errors.
 #[debug_handler]
 async fn entity_audit(
     Path(pid): Path<String>,
@@ -967,6 +1063,13 @@ async fn entity_audit(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    authorize_named(
+        &ctx.db,
+        &caller,
+        authentication_verifier::Action::Read,
+        uuid,
+    )
+    .await?;
     let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
     format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
 }
@@ -982,18 +1085,31 @@ async fn entity_audit(
 /// or read-auditing was never switched on — so the response says which,
 /// rather than letting a reader assume the flattering one.
 ///
+/// Takes the same decision as [`entity_audit`], and withholds `snapshot`
+/// the same way.
+///
 /// # Errors
 ///
-/// `400` when `pid` is not a valid UUID; otherwise DB query errors.
+/// `400` when `pid` is not a valid UUID; `403` when the caller may not
+/// read the pathway; otherwise DB query errors.
 #[debug_handler]
 async fn entity_disclosures(
     Path(pid): Path<String>,
     State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
 ) -> Result<Response> {
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    authorize_named(
+        &ctx.db,
+        &caller,
+        authentication_verifier::Action::Read,
+        uuid,
+    )
+    .await?;
     let rows = AuditModel::disclosures_for_entity(&ctx.db, uuid).await?;
+    let rows = without_withheld_snapshots(&ctx.db, &caller, rows).await?;
     format::json(serde_json::json!({
         "pid": pid,
         "read_auditing_enabled": crate::compliance::audit_reads(),
@@ -1012,15 +1128,22 @@ async fn entity_disclosures(
 ///
 /// `POST /api/care-pathways/{pid}/erase` — replaces the payload with a
 /// tombstone, retires the record, destroys the payload snapshots of every
-/// merge that names it and the content of every audit row about it, and
-/// appends a chained `erased` accountability row. The audit hash chain
+/// merge that names it and the content of every audit row about it, takes
+/// its name out of the event stream, and appends a chained `erased`
+/// accountability row. The audit hash chain
 /// keeps verifying, because redaction preserves each row's stored hash and
 /// linkage (see [`crate::compliance::erasure`]).
 ///
 /// This is **not** the soft delete. `DELETE /{pid}` retires a record and
 /// keeps its data; this destroys the data and is irreversible — which is
 /// why it is a **destructive** action under ABAC
-/// (`auth::DESTRUCTIVE_POST_SUFFIXES`) and requires `access=admin`.
+/// (`auth::DESTRUCTIVE_POST_SUFFIXES`) and requires `access=admin`. The
+/// record-level `destructive` decision is taken on the locked row, live or
+/// deleted (UPD-2).
+///
+/// **A merged record is not erased with it.** `also_held_by` in the answer
+/// names every record this one was merged with that still holds its own
+/// content; the erasure is complete only once each has been erased too.
 ///
 /// Idempotent, and complete for a record that is already soft-deleted or
 /// merged away, whose row still holds its payload: the subject's right
@@ -1028,7 +1151,8 @@ async fn entity_disclosures(
 ///
 /// # Errors
 ///
-/// `400` when `pid` is not a valid UUID; otherwise any DB error, the
+/// `400` when `pid` is not a valid UUID; `403` when the policy denies the
+/// erasure or masks the record for the caller; otherwise any DB error, the
 /// lookup's included.
 #[debug_handler]
 async fn erase(
@@ -1040,6 +1164,16 @@ async fn erase(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    // Before the transaction, which may hold the pool's one connection:
+    // the id may name an enrolment, whose history belongs to its pathway.
+    // A pathway itself is decided again below, on its locked row.
+    authorize_named(
+        &ctx.db,
+        &caller,
+        authentication_verifier::Action::Destructive,
+        uuid,
+    )
+    .await?;
     // One transaction for every step, so a failure part-way leaves the
     // record exactly as it was rather than half erased (tombstoned, or
     // redacted with no `erased` row saying why). On an early return the
@@ -1051,11 +1185,26 @@ async fn erase(
     // record, or an outage would answer "erased" with the payload still
     // there.
     let outcome = match PathwayModel::find_for_erasure(&mut txn, uuid).await? {
-        Some(model) => erasure::erase(&mut txn, model, caller.actor(), &access).await?,
+        Some(model) => {
+            if crate::auth::require_auth() {
+                crate::auth::authorize_record_write(
+                    &caller,
+                    authentication_verifier::Action::Destructive,
+                    &model.to_pathway()?,
+                )
+                .map_err(record_rejection)?;
+            }
+            erasure::erase(&mut txn, model, caller.actor(), &access).await?
+        }
         // Never held here: still sweep whatever names the pid.
         None => erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access).await?,
     };
+    let mut named =
+        crate::models::pathway_instances::Model::pids_for_pathway(&mut txn, uuid).await?;
+    named.push(uuid);
     txn.commit().await?;
+    // The in-memory stream keeps the name too, and has no transaction.
+    streaming::rename_recent(&named, erasure::TOMBSTONE_NAME);
     // The index holds its own copy of the name and the searchable
     // payload, so the erased content must leave it too. After the commit,
     // as for soft delete: the database is the source of truth, and a
@@ -1066,20 +1215,55 @@ async fn erase(
     format::json(outcome)
 }
 
+/// `events` as `caller` may see them (UPD-2): one about a pathway it may
+/// not read is left out, and one about a pathway masked for it keeps its
+/// kind and id but not the name. An enrolment's link event is decided on
+/// its pathway ([`visibility_of`]). One that names no stored pathway is left
+/// out, because no decision can be made on it. All of them while
+/// enforcement is off.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn visible_events(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    events: Vec<streaming::EventView>,
+) -> Result<Vec<streaming::EventView>> {
+    if !crate::auth::require_auth() || events.is_empty() {
+        return Ok(events);
+    }
+    let pid_of = |event: &streaming::EventView| uuid::Uuid::parse_str(&event.pid).ok();
+    let pids: Vec<uuid::Uuid> = events.iter().filter_map(pid_of).collect();
+    let seen = visibility_of(db, caller, &pids).await?;
+    Ok(events
+        .into_iter()
+        .filter_map(|mut event| {
+            let obligations = seen.get(&pid_of(&event)?)?.as_ref()?;
+            if crate::auth::is_masked(obligations) {
+                event.name.clear();
+            }
+            Some(event)
+        })
+        .collect())
+}
+
 /// Recent events from the active event transport.
 ///
 /// `GET /api/care-pathways/events/recent` — the last 100
 /// [`streaming::EventView`]s, served from the process-local ring buffer
 /// (`memory`, not durable across restarts) or the `event_outbox` table
-/// (`outbox`). The wire shape is identical either way.
+/// (`outbox`). The wire shape is identical either way. An event about a
+/// pathway the caller may not read is left out ([`visible_events`]).
 ///
 /// # Errors
 ///
 /// Propagates the outbox query error under the `outbox` transport
 /// (`memory` never errors).
 #[debug_handler]
-async fn recent_events(State(ctx): State<AppContext>) -> Result<Response> {
-    format::json(streaming::recent_events(&ctx.db, 100).await?)
+async fn recent_events(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let events = streaming::recent_events(&ctx.db, 100).await?;
+    format::json(visible_events(&ctx.db, &caller, events).await?)
 }
 
 /// Echo the verified claims of the bearer token — `401` when the token is

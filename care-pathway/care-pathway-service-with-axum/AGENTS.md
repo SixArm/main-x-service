@@ -409,6 +409,9 @@ only the credential changed. See
    tables are plain-SQL `migrations/<version>_<name>.up.sql` / `.down.sql`
    pairs, run by `sqlx::migrate!`; every statement lives in `src/models/`.
 3. **Reuse the matcher type.** Do not fork a `CarePathway` DTO.
+   A write to a stored pathway locks its row, takes
+   `auth::authorize_record_write` on what is stored, and writes on that
+   transaction (spec §6.22).
 4. **Auth** comes from the central
    [authentication-service](../../authentication/authentication-service-with-axum):
    cookie sessions + offline PASETO v4.public verification.

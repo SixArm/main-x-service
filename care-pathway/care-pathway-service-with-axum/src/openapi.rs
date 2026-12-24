@@ -109,6 +109,7 @@ fn crud_paths() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MergeRequest" } } } },
                     "responses": {
                         "200": { "description": "The survivor's merged payload + the merged pids" },
+                        "403": { "description": "Record-level policy denied the merge of one of the two, or masks it for the caller" },
                         "404": { "description": "main_pid or duplicate_pid not found" },
                         "422": { "description": "main_pid and duplicate_pid are equal" }
                     }
@@ -138,7 +139,7 @@ fn aux_paths() -> Value {
                 "get": { "tags": ["audit"], "summary": "Recent audit-log entries across all pathways", "responses": { "200": { "description": "Audit entries" } } }
             },
             "/api/care-pathways/events/recent": {
-                "get": { "tags": ["audit"], "summary": "Recent events from the in-memory stream", "responses": { "200": { "description": "Events" } } }
+                "get": { "tags": ["audit"], "summary": "Recent events; one about a pathway the caller may not read is left out", "responses": { "200": { "description": "Events" } } }
             },
             "/api/care-pathways/{pid}": {
                 "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
@@ -146,12 +147,12 @@ fn aux_paths() -> Value {
                     "responses": { "200": { "description": "CarePathway", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CarePathway" } } } }, "404": { "description": "Not found" } } },
                 "put": { "tags": ["care-pathways"], "summary": "Replace a care pathway's payload",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CarePathway" } } } },
-                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PathwayRef" } } } }, "404": { "description": "Not found" }, "422": { "description": "Validation failure: blank name or malformed condition_codes" } } },
-                "delete": { "tags": ["care-pathways"], "summary": "Soft-delete a care pathway", "responses": { "200": { "description": "Deleted" } } }
+                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PathwayRef" } } } }, "403": { "description": "Record-level policy denied the write, or masks the record for the caller" }, "404": { "description": "Not found" }, "422": { "description": "Validation failure: blank name or malformed condition_codes" } } },
+                "delete": { "tags": ["care-pathways"], "summary": "Soft-delete a care pathway", "responses": { "200": { "description": "Deleted" }, "403": { "description": "Record-level policy denied the delete, or masks the record for the caller" }, "404": { "description": "Not found, or already deleted" } } }
             },
             "/api/care-pathways/{pid}/audit": {
                 "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-                "get": { "tags": ["audit"], "summary": "Audit trail for one care pathway", "responses": { "200": { "description": "Audit entries" } } }
+                "get": { "tags": ["audit"], "summary": "Audit trail for one care pathway", "responses": { "200": { "description": "Audit entries" }, "403": { "description": "Record-level policy denied the read" } } }
             },
             "/metrics.prom": {
                 "get": {
@@ -214,7 +215,7 @@ fn compliance_paths() -> Value {
                     "tags": ["compliance"],
                     "summary": "Accounting of disclosures for one care pathway (HIPAA §164.528)",
                     "description": "Only audit rows classified as an outward disclosure, newest first. The response states whether the accounting is complete, or INCOMPLETE because CARE_PATHWAY_AUDIT_READS is off — an empty list must not be read as 'nothing was disclosed'.",
-                    "responses": { "200": { "description": "Disclosure accounting" }, "400": { "description": "pid is not a UUID" } }
+                    "responses": { "200": { "description": "Disclosure accounting" }, "400": { "description": "pid is not a UUID" }, "403": { "description": "Record-level policy denied the read" } }
                 }
             },
             "/api/care-pathways/{pid}/erase": {
@@ -222,12 +223,12 @@ fn compliance_paths() -> Value {
                 "post": {
                     "tags": ["compliance"],
                     "summary": "Erase a care pathway under GDPR Art. 17 (irreversible)",
-                    "description": "Replaces the payload with a tombstone, retires the record, destroys the payload snapshots of every merge that names it and the content of every audit row about it, and appends a chained 'erased' accountability row — the audit chain still verifies. This is NOT the reversible soft delete (DELETE /{pid}); it is a DESTRUCTIVE action under ABAC and requires access=admin under the default policy. Idempotent, and complete for an already-deleted or merged-away pid, whose row still holds its payload.",
+                    "description": "Replaces the payload with a tombstone, retires the record, destroys the payload snapshots of every merge that names it, its name in the event outbox and the content of every audit row about it, and appends a chained 'erased' accountability row — the audit chain still verifies. This is NOT the reversible soft delete (DELETE /{pid}); it is a DESTRUCTIVE action under ABAC and requires access=admin under the default policy. Idempotent, and complete for an already-deleted or merged-away pid, whose row still holds its payload. Records it was merged with are not erased: `also_held_by` names each that may still hold its content, and the erasure is complete only once each of those has been erased too.",
                     "security": [{ "bearer": [] }],
                     "responses": {
-                        "200": { "description": "Erasure outcome (pid, rows redacted, irreversible: true)" },
+                        "200": { "description": "Erasure outcome (pid, rows redacted, also_held_by, irreversible: true)" },
                         "400": { "description": "pid is not a UUID" },
-                        "403": { "description": "Valid credential, but the policy denies a destructive action" }
+                        "403": { "description": "Valid credential, but the policy denies a destructive action, on this record or at all, or masks the record for the caller" }
                     }
                 }
             }
@@ -302,7 +303,7 @@ fn bulk_paths() -> Value {
                 "get": {
                     "tags": ["bulk"],
                     "summary": "List the stored duplicate-review queue",
-                    "description": "Written by the bulk-import pipeline (provenance = import) when a keyless row matches a likely duplicate. Newest first.",
+                    "description": "Written by the bulk-import pipeline (provenance = import) when a keyless row matches a likely duplicate. Newest first. An item naming a pathway the caller may not read is left out.",
                     "parameters": [
                         { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["pending", "confirmed", "rejected", "automerged"] } },
                         { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 100, "maximum": 500 } }
@@ -319,7 +320,7 @@ fn bulk_paths() -> Value {
                     "summary": "Decide one pending review item",
                     "description": "Body: {status: confirmed|rejected}. First-writer-wins: only a pending item can be decided.",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "status": { "type": "string", "enum": ["confirmed", "rejected"] } } } } } },
-                    "responses": { "200": { "description": "Decided item" }, "404": { "description": "Unknown id" }, "422": { "description": "Item is not pending" } }
+                    "responses": { "200": { "description": "Decided item" }, "403": { "description": "Record-level policy denied the write on one of the two, or masks it for the caller" }, "404": { "description": "Unknown id, or an item naming a pathway the caller may not read" }, "422": { "description": "Item is not pending" } }
                 }
             }
     })

@@ -19,6 +19,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::MaybeAuthUser;
 use crate::bulk::pipeline::{
     ExportParams, ImportOutcome, ImportParams, process_export_job, process_import_job,
 };
@@ -124,6 +125,7 @@ async fn run_import(db: &PgPool, store: &dyn ArtifactStore, job: &bulk_jobs::Mod
         &ImportParams {
             dry_run,
             actor: job.actor.clone(),
+            caller: MaybeAuthUser::from_job_param(job.params.get("caller")),
         },
     )
     .await?;
@@ -247,6 +249,7 @@ fn export_params_from_json(params: &Value, job_format: &str) -> ExportParams {
             .and_then(Value::as_bool)
             .unwrap_or(defaults.include_soft_deleted),
         format: BulkFormat::parse(job_format).unwrap_or(defaults.format),
+        caller: MaybeAuthUser::from_job_param(params.get("caller")),
     }
 }
 

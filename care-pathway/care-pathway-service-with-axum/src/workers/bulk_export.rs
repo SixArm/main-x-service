@@ -26,6 +26,7 @@ use axa::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::auth::MaybeAuthUser;
 use crate::compliance::bulk;
 use crate::fhir::to_fhir_plan_definition;
 use crate::models::bulk_jobs::Model as JobModel;
@@ -76,12 +77,22 @@ impl BackgroundWorker<BulkExportArgs> for BulkExportWorker {
             return Ok(());
         }
         let job = job.start(&self.ctx.db).await?;
+        let caller = MaybeAuthUser::from_job_param(job.params.get("caller"));
 
         let rows = PathwayModel::list(&self.ctx.db, bulk::MAX_RESOURCES as u64).await?;
         let resources: Vec<_> = rows
             .iter()
             .filter_map(|model| {
                 let pathway = model.to_pathway().ok()?;
+                // UPD-2: the read `GET /fhir/PlanDefinition/{id}` would
+                // give whoever asked for the export: a pathway it may not
+                // read is left out, one masked for it is masked.
+                let obligations = crate::auth::read_visibility(&caller, &pathway)?;
+                let pathway = if crate::auth::is_masked(&obligations) {
+                    crate::privacy::mask_pathway(&pathway)
+                } else {
+                    pathway
+                };
                 Some(to_fhir_plan_definition(
                     &pathway,
                     &model.pid.to_string(),

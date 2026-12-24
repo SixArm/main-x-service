@@ -56,6 +56,7 @@ use uuid::Uuid;
 use axa::Error;
 use care_pathway_matcher::{CarePathway, Confidence, MatchConfig, MatchResult, MatchingEngine};
 
+use crate::auth::MaybeAuthUser;
 use crate::controllers::care_pathways::candidate_pids;
 use crate::models::care_pathways::Model as PathwayModel;
 use crate::models::review_queue::{self, NewReviewItem};
@@ -75,6 +76,10 @@ pub struct ImportParams {
     /// The acting user pid (bearer `sub`), threaded into every emitted
     /// event/audit row, when known.
     pub actor: Option<String>,
+    /// Who submitted the job, for the record-level decision on each
+    /// care pathway a row would replace. With `CARE_PATHWAY_REQUIRE_AUTH` on,
+    /// no caller means every such row is refused.
+    pub caller: MaybeAuthUser,
 }
 
 /// The reconciled outcome of an import run. Invariant:
@@ -125,6 +130,10 @@ pub struct ExportParams {
     /// (the operator/spreadsheet format, shared with `tsv`). Defaults to
     /// [`BulkFormat::Jsonl`].
     pub format: BulkFormat,
+    /// Who submitted the job, for the record-level read decision on each
+    /// care pathway. With `CARE_PATHWAY_REQUIRE_AUTH` on, no caller means
+    /// nothing is exported.
+    pub caller: MaybeAuthUser,
 }
 
 impl Default for ExportParams {
@@ -136,6 +145,7 @@ impl Default for ExportParams {
             masking_profile: MaskingProfile::Masked,
             include_soft_deleted: false,
             format: BulkFormat::Jsonl,
+            caller: MaybeAuthUser::default(),
         }
     }
 }
@@ -269,6 +279,36 @@ async fn lock_stable_key(conn: &mut PgConnection, key: &StableKey) -> axa::Resul
     Ok(())
 }
 
+/// Refuse a row that would replace a care pathway `caller` may not write
+/// (UPD-2). A no-op while `CARE_PATHWAY_REQUIRE_AUTH` is off.
+///
+/// # Errors
+///
+/// The refusal, as the `401` or `403` the interactive write gives; or a
+/// stored payload that does not parse.
+fn write_refusal(caller: &MaybeAuthUser, stored: &PathwayModel) -> axa::Result<()> {
+    crate::auth::authorize_record_write(
+        caller,
+        authentication_verifier::Action::Write,
+        &stored.to_pathway()?,
+    )
+    .map_err(|(status, message)| {
+        Error::CustomError(status, axa::error::ErrorDetail::new("forbidden", &message))
+    })
+}
+
+/// The error-report row for a write that failed: `forbidden` where the
+/// caller may not write the stored record, `database` for anything else.
+fn write_error(row_number: usize, error: &Error) -> ErrorRow {
+    match error {
+        Error::CustomError(
+            axum::http::StatusCode::UNAUTHORIZED | axum::http::StatusCode::FORBIDDEN,
+            _,
+        ) => ErrorRow::forbidden(row_number),
+        other => ErrorRow::database(row_number, other.to_string()),
+    }
+}
+
 /// The idempotent per-row upsert for a **keyed** row, serialized per
 /// stable key (SEC-B3): on its own transaction, take the stable-key
 /// advisory lock, find the existing record by stable key, then update or
@@ -277,21 +317,28 @@ async fn lock_stable_key(conn: &mut PgConnection, key: &StableKey) -> axa::Resul
 /// gets the same event, audit and index side effects as one written
 /// interactively. Returns `(saved, was_upsert)`.
 ///
+/// A row that would replace a stored care pathway first takes the
+/// record-level `write` decision for `caller` on what is stored (UPD-2),
+/// as `PUT` does.
+///
 /// Without the lock, two importers of one stable key could both miss in
 /// [`find_existing`] and both create a row.
 ///
 /// # Errors
 ///
-/// When the lock, the lookup, the write or the commit fails; the
-/// transaction rolls back and the lock is released.
+/// When the lock, the lookup, the write or the commit fails, or the
+/// decision is a refusal ([`write_refusal`]); the transaction rolls back
+/// and the lock is released.
 async fn import_upsert(
     db: &PgPool,
     key: &StableKey,
     pathway: &CarePathway,
+    caller: &MaybeAuthUser,
     actor: Option<&str>,
 ) -> axa::Result<(PathwayModel, bool)> {
     let mut txn = db.begin().await.map_err(crate::models::ModelError::from)?;
-    let (saved, was_upsert, after) = import_upsert_on(&mut txn, key, pathway, actor).await?;
+    let (saved, was_upsert, after) =
+        import_upsert_on(&mut txn, key, pathway, caller, actor).await?;
     txn.commit()
         .await
         .map_err(crate::models::ModelError::from)?;
@@ -308,15 +355,21 @@ async fn import_upsert(
 ///
 /// # Errors
 ///
-/// When the lock, the lookup or the write fails.
+/// When the lock, the lookup or the write fails, or the decision is a
+/// refusal ([`write_refusal`]).
 async fn import_upsert_on(
     conn: &mut PgConnection,
     key: &StableKey,
     pathway: &CarePathway,
+    caller: &MaybeAuthUser,
     actor: Option<&str>,
 ) -> axa::Result<(PathwayModel, bool, streaming::AfterCommit)> {
     lock_stable_key(&mut *conn, key).await?;
-    if let Some(existing) = find_existing(&mut *conn, key).await? {
+    if let Some(found) = find_existing(&mut *conn, key).await? {
+        // Decided on the locked row, so an edit committing in between
+        // cannot change what the decision was about.
+        let existing = PathwayModel::find_for_update(&mut *conn, found.pid).await?;
+        write_refusal(caller, &existing)?;
         let (saved, after) = streaming::update_on(&mut *conn, existing, pathway, actor).await?;
         Ok((saved, true, after))
     } else {
@@ -574,13 +627,16 @@ pub async fn process_import_job(
         };
 
         if params.dry_run {
-            match find_existing(db, &key).await {
-                Ok(Some(_)) => outcome.rows_upserted += 1,
-                Ok(None) => outcome.rows_created += 1,
+            let would_upsert = match find_existing(db, &key).await {
+                Ok(Some(existing)) => write_refusal(&params.caller, &existing).map(|()| true),
+                Ok(None) => Ok(false),
+                Err(e) => Err(e),
+            };
+            match would_upsert {
+                Ok(true) => outcome.rows_upserted += 1,
+                Ok(false) => outcome.rows_created += 1,
                 Err(e) => {
-                    outcome
-                        .errors
-                        .push(ErrorRow::database(row_number, e.to_string()));
+                    outcome.errors.push(write_error(row_number, &e));
                     outcome.rows_errored += 1;
                 }
             }
@@ -589,7 +645,7 @@ pub async fn process_import_job(
 
         // Find + create/update by stable key, serialized per key by the
         // SEC-B3 advisory lock (see `import_upsert`).
-        match import_upsert(db, &key, &pathway, actor).await {
+        match import_upsert(db, &key, &pathway, &params.caller, actor).await {
             Ok((_saved, was_upsert)) => {
                 if was_upsert {
                     outcome.rows_upserted += 1;
@@ -598,9 +654,7 @@ pub async fn process_import_job(
                 }
             }
             Err(e) => {
-                outcome
-                    .errors
-                    .push(ErrorRow::database(row_number, e.to_string()));
+                outcome.errors.push(write_error(row_number, &e));
                 outcome.rows_errored += 1;
             }
         }
@@ -662,7 +716,16 @@ pub async fn process_export_job(db: &PgPool, params: &ExportParams) -> axa::Resu
     let mut rows = Vec::with_capacity(models.len());
     for model in models {
         let pathway = model.to_pathway()?;
-        rows.push((model.pid, model.active, pathway));
+        // UPD-2: the read `GET /{pid}` would give this caller. One it may
+        // not read is left out, and one masked for it is masked whatever
+        // the profile asked for.
+        match crate::auth::read_visibility(&params.caller, &pathway) {
+            None => {}
+            Some(obligations) if crate::auth::is_masked(&obligations) => {
+                rows.push((model.pid, model.active, mask_pathway(&pathway)));
+            }
+            Some(_) => rows.push((model.pid, model.active, pathway)),
+        }
     }
     let rows = apply_masking(rows, params.masking_profile);
     let count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
@@ -754,6 +817,7 @@ mod tests {
 #[cfg(test)]
 mod stable_key_lock_tests {
     use super::{import_upsert, import_upsert_on, stable_key_lock_string};
+    use crate::auth::MaybeAuthUser;
     use crate::bulk::stable_key::{StableKey, resolve_stable_key};
     use care_pathway_matcher::CarePathway;
     use sqlx::{Connection as _, PgConnection, PgPool};
@@ -811,15 +875,16 @@ mod stable_key_lock_tests {
         let opts = db.connect_options();
         let mut first_conn = PgConnection::connect_with(&opts).await.unwrap();
         let mut first = first_conn.begin().await.unwrap();
-        let (_, first_was_upsert, first_after) = import_upsert_on(&mut first, &key, &pathway, None)
-            .await
-            .expect("first upsert");
+        let (_, first_was_upsert, first_after) =
+            import_upsert_on(&mut first, &key, &pathway, &MaybeAuthUser::default(), None)
+                .await
+                .expect("first upsert");
         assert!(!first_was_upsert, "the first import creates the row");
 
         let second = tokio::spawn({
             let (db, key, pathway) = (db.clone(), key.clone(), pathway.clone());
             async move {
-                import_upsert(&db, &key, &pathway, None)
+                import_upsert(&db, &key, &pathway, &MaybeAuthUser::default(), None)
                     .await
                     .map(|(_, up)| up)
             }

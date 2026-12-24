@@ -54,13 +54,14 @@ async fn outbox_transport_merged_event_carries_merged_from() {
             .await
             .expect("create duplicate org");
         let dup_pid = duplicate.pid;
-        let merged_org = Organization::new("Beta Main");
 
-        let (survivor, returned_dup_pid, _dup_name) =
-            streaming::merge_and_emit(&ctx.db, main, duplicate, &merged_org, None)
+        let (txn, main, duplicate) =
+            OrgModel::lock_pair(&ctx.db, &main.pid.to_string(), &dup_pid.to_string())
                 .await
-                .expect("merge_and_emit under outbox transport");
-        assert_eq!(returned_dup_pid, dup_pid);
+                .expect("lock both rows");
+        let survivor = streaming::merge_and_emit(&ctx.db, txn, main, duplicate, None, None)
+            .await
+            .expect("merge_and_emit under outbox transport");
 
         let rows: Vec<_> = event_outbox::Model::for_entity(&ctx.db, survivor.pid)
             .await

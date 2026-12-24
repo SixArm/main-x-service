@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM event_outbox\n             WHERE published_at IS NOT NULL AND entity_pid = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b937bfffce1a5bc4cc35f69a6362c99df4128c8656c9115fd51bf4e99712d8f9"
+}

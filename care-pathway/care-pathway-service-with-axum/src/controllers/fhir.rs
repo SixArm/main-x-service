@@ -12,6 +12,7 @@
 //! as the native REST controller (§8). These routes sit behind the blanket
 //! auth+ABAC guard (`/fhir/*` is not on the public allow-list).
 
+use authentication_verifier::Action;
 use axa::AppContext;
 use axa::prelude::{delete, get, post, put};
 use axa::routes::Routes;
@@ -23,6 +24,7 @@ use axum::{
     response::Response,
 };
 use serde::Serialize;
+use sqlx::{Postgres, Transaction};
 
 use crate::auth::MaybeAuthUser;
 use crate::compliance::disclosure::{self, AccessContext};
@@ -32,6 +34,7 @@ use crate::fhir::resources::{FhirBundle, FhirOperationOutcome, FhirPlanDefinitio
 use crate::fhir::search::FhirPlanSearchParams;
 use crate::fhir::{from_fhir_plan_definition, status_for, to_fhir_plan_definition};
 use crate::metrics::Metrics;
+use crate::models::ModelError;
 use crate::models::bulk_jobs::{self, Model as JobModel};
 use crate::models::care_pathways::Model as PathwayModel;
 use crate::streaming;
@@ -73,6 +76,60 @@ fn fhir_json<T: Serialize>(status: StatusCode, body: &T) -> Response {
 /// A FHIR error response: an `OperationOutcome` with one issue.
 fn fhir_error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     fhir_json(status, &FhirOperationOutcome::error(code, message))
+}
+
+/// The answer when a record could not be loaded: `500` when the database
+/// failed, `404` for an id that is unknown, deleted, or not an id.
+fn lookup_failed(id: &str, err: &ModelError) -> Response {
+    if let ModelError::Sqlx(e) = err {
+        return fhir_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "exception",
+            e.to_string(),
+        );
+    }
+    fhir_error(
+        StatusCode::NOT_FOUND,
+        "not-found",
+        format!("PlanDefinition/{id} not found"),
+    )
+}
+
+/// A refused record-level decision as an `OperationOutcome`: `login` with
+/// no valid token, `forbidden` when the policy says no.
+fn record_refusal((status, reason): (StatusCode, String)) -> Response {
+    let code = if status == StatusCode::UNAUTHORIZED {
+        "login"
+    } else {
+        "forbidden"
+    };
+    fhir_error(status, code, reason)
+}
+
+/// Lock the care pathway a FHIR write names and take the record-level
+/// decision its REST write takes (UPD-2), on the row the write then
+/// relies on: the open transaction and that row, or the
+/// `OperationOutcome` to answer with.
+#[allow(clippy::result_large_err)]
+async fn lock_for_write(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    action: Action,
+    id: &str,
+) -> std::result::Result<(Transaction<'static, Postgres>, PathwayModel), Response> {
+    let failed = |e: ModelError| {
+        fhir_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "exception",
+            e.to_string(),
+        )
+    };
+    let (txn, model) = PathwayModel::lock(&ctx.db, id)
+        .await
+        .map_err(|e| lookup_failed(id, &e))?;
+    let pathway = model.to_pathway().map_err(failed)?;
+    crate::auth::authorize_record_write(caller, action, &pathway).map_err(record_refusal)?;
+    Ok((txn, model))
 }
 
 /// A refused read-audit write, as a FHIR `503` `OperationOutcome`.
@@ -128,12 +185,9 @@ async fn read(
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> Response {
-    let Ok(model) = PathwayModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("PlanDefinition/{id} not found"),
-        );
+    let model = match PathwayModel::find_by_pid(&ctx.db, &id).await {
+        Ok(model) => model,
+        Err(e) => return lookup_failed(&id, &e),
     };
     let pathway = match model.to_pathway() {
         Ok(p) => p,
@@ -152,18 +206,11 @@ async fn read(
     // with CARE_PATHWAY_REQUIRE_AUTH off.
     let obligations = match crate::auth::authorize_record(
         &caller,
-        authentication_verifier::Action::Read,
+        Action::Read,
         &crate::auth::care_pathway_resource_attrs(&pathway),
     ) {
         Ok(obligations) => obligations,
-        Err((status, reason)) => {
-            let code = if status == StatusCode::UNAUTHORIZED {
-                "login"
-            } else {
-                "forbidden"
-            };
-            return fhir_error(status, code, reason);
-        }
+        Err(refusal) => return record_refusal(refusal),
     };
     let pathway = if crate::auth::is_masked(&obligations) {
         crate::privacy::mask_pathway(&pathway)
@@ -250,7 +297,8 @@ async fn create(
 
 /// `PUT /fhir/PlanDefinition/{id}` — replace from a FHIR payload. `200`
 /// with the updated resource; `404` unknown id; `400` invalid FHIR; `422`
-/// validation failure. Audits + emits an `Updated` event.
+/// validation failure; `403` where the REST write would be refused. Audits
+/// + emits an `Updated` event.
 async fn update(
     Path(id): Path<String>,
     State(ctx): State<AppContext>,
@@ -274,32 +322,22 @@ async fn update(
     if let Some(resp) = validate_fhir(&fhir, &pathway) {
         return resp;
     }
-    let Ok(model) = PathwayModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("PlanDefinition/{id} not found"),
-        );
+    let (txn, model) = match lock_for_write(&ctx, &caller, Action::Write, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
     // Update + `Updated` event, atomic under the active transport.
-    let updated = match streaming::update_and_emit(&ctx.db, model, &pathway, caller.actor()).await {
-        Ok(m) => m,
-        // Deleted between the lookup and the write.
-        Err(crate::models::ModelError::EntityNotFound) => {
-            return fhir_error(
-                StatusCode::NOT_FOUND,
-                "not-found",
-                format!("PlanDefinition/{id} not found"),
-            );
-        }
-        Err(e) => {
-            return fhir_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "exception",
-                e.to_string(),
-            );
-        }
-    };
+    let updated =
+        match streaming::update_and_emit(&ctx.db, txn, model, &pathway, caller.actor()).await {
+            Ok(m) => m,
+            Err(e) => {
+                return fhir_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "exception",
+                    e.to_string(),
+                );
+            }
+        };
     Metrics::global().care_pathway_updated_total.inc();
     // Audit is written inside `update_and_emit` — see `streaming`.
     let resource = to_fhir_plan_definition(
@@ -312,21 +350,19 @@ async fn update(
 }
 
 /// `DELETE /fhir/PlanDefinition/{id}` — soft-delete. `204` no body; `404`
-/// unknown id. Audits + emits a `Deleted` event.
+/// unknown id; `403` where the REST delete would be refused. Audits + emits
+/// a `Deleted` event.
 async fn remove(
     Path(id): Path<String>,
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Response {
-    let Ok(model) = PathwayModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("PlanDefinition/{id} not found"),
-        );
+    let (txn, model) = match lock_for_write(&ctx, &caller, Action::Delete, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
     // Soft-delete + `Deleted` event, atomic under the active transport.
-    if let Err(e) = streaming::delete_and_emit(&ctx.db, model, caller.actor()).await {
+    if let Err(e) = streaming::delete_and_emit(&ctx.db, txn, model, caller.actor()).await {
         return fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "exception",
@@ -657,7 +693,11 @@ async fn export_kickoff(
         "care_pathway",
         bulk_jobs::kind::EXPORT,
         "ndjson",
-        serde_json::json!({ "_type": "PlanDefinition", "_outputFormat": bulk::NDJSON_CONTENT_TYPE }),
+        serde_json::json!({
+            "_type": "PlanDefinition",
+            "_outputFormat": bulk::NDJSON_CONTENT_TYPE,
+            "caller": caller.to_job_param(),
+        }),
         caller.actor(),
         None,
     )
@@ -913,11 +953,26 @@ pub fn routes() -> Routes {
 
 #[cfg(test)]
 mod tests {
-    use super::{SEARCH_PARAMS, SMART_OAUTH_EXTENSION};
+    use super::{SEARCH_PARAMS, SMART_OAUTH_EXTENSION, StatusCode, lookup_failed};
     use crate::fhir::profile;
     use crate::fhir::resources::FhirPlanDefinition;
     use crate::fhir::to_fhir_plan_definition;
+    use crate::models::ModelError;
     use care_pathway_matcher::CarePathway;
+
+    /// A database that cannot answer is not "not found".
+    #[test]
+    fn a_failed_lookup_is_404_only_when_the_database_answered() {
+        let malformed = ModelError::Any("bad id".into());
+        for err in [ModelError::EntityNotFound, malformed] {
+            assert_eq!(lookup_failed("x", &err).status(), StatusCode::NOT_FOUND);
+        }
+        let outage = ModelError::Sqlx(sqlx::Error::PoolTimedOut);
+        assert_eq!(
+            lookup_failed("x", &outage).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     /// The `CapabilityStatement`'s declared search params are the
     /// supported set. `metadata()` now builds its `searchParam` array from

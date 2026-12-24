@@ -276,8 +276,12 @@ async fn import_organizations(
     let actor = caller.actor().map(str::to_string);
     let (job, reused) = bulk_jobs::Model::create_or_get_idempotent(
         &ctx.db,
-        NewBulkJob::import(format, serde_json::json!({ "dry_run": dry_run }), actor)
-            .with_idempotency_key(idempotency_key),
+        NewBulkJob::import(
+            format,
+            serde_json::json!({ "dry_run": dry_run, "caller": caller.to_job_param() }),
+            actor,
+        )
+        .with_idempotency_key(idempotency_key),
     )
     .await?;
 
@@ -366,6 +370,7 @@ async fn export_organizations(
         "include_soft_deleted".to_string(),
         serde_json::json!(include_soft_deleted),
     );
+    params.insert("caller".to_string(), caller.to_job_param());
 
     let actor = caller.actor().map(str::to_string);
     let (job, reused) = bulk_jobs::Model::create_or_get_idempotent(

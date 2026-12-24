@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM organizations WHERE pid = $1 LIMIT 1 FOR UPDATE",
+  "query": "SELECT pid FROM pathway_instances WHERE pathway_pid = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int8",
+        "name": "pid",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "organizations",
-            "name": "id"
+            "table": "pathway_instances",
+            "name": "pid"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "6df32c32682c0d3f554ffba428dee9275f70af8c0ea9f38199e0741b54318461"
+  "hash": "11a734a9cef529d3807cbb47045a1c09ee0f62d7d6f5ce2bc03de49302e62466"
 }

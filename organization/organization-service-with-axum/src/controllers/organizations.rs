@@ -17,7 +17,6 @@ use organization_matcher::{
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{AuthUser, MaybeAuthUser};
-use crate::merge::merge_orgs;
 use crate::metrics::Metrics;
 use crate::models::ModelError;
 use crate::models::audit_logs::Model as AuditModel;
@@ -231,6 +230,11 @@ fn http_err(err: ModelError) -> Error {
     }
 }
 
+/// A refused record-level decision as the HTTP error it carries.
+fn record_rejection((status, message): (StatusCode, String)) -> Error {
+    Error::CustomError(status, ErrorDetail::new("forbidden", &message))
+}
+
 /// Create an organization.
 ///
 /// `POST /api/organizations`. Body: an `Organization`. Runs real-time
@@ -308,9 +312,7 @@ async fn get_one(
         authentication_verifier::Action::Read,
         &crate::auth::organization_resource_attrs(&org),
     )
-    .map_err(|(status, message)| {
-        Error::CustomError(status, ErrorDetail::new("forbidden", &message))
-    })?;
+    .map_err(record_rejection)?;
     if crate::auth::is_masked(&obligations) {
         return format::json(crate::privacy::mask_organization(&org));
     }
@@ -322,18 +324,30 @@ async fn get_one(
 /// `GET /api/organizations/{pid}/masked`. Returns `200` with the record
 /// redacted per [`crate::privacy::mask_organization`] — telephone,
 /// email, street line, and fiscal identifiers — regardless of the
-/// caller's policy. `404` for an unknown pid.
+/// caller's policy. `404` for an unknown pid, and the refusal `GET /{pid}`
+/// gives to a caller who may not read the record (UPD-2).
 ///
 /// Distinct from the `mask` obligation on `GET /{pid}`: that one is the
 /// deployment deciding what a caller may see, while this endpoint is a
 /// caller *asking* for the redacted form (a screen share, a support
 /// call, an export preview).
 #[debug_handler]
-async fn get_masked(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn get_masked(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     let model = OrgModel::find_by_pid(&ctx.db, &pid)
         .await
         .map_err(http_err)?;
-    format::json(crate::privacy::mask_organization(&model.to_org()?))
+    let org = model.to_org()?;
+    crate::auth::authorize_record(
+        &caller,
+        authentication_verifier::Action::Read,
+        &crate::auth::organization_resource_attrs(&org),
+    )
+    .map_err(record_rejection)?;
+    format::json(crate::privacy::mask_organization(&org))
 }
 
 /// GDPR right-of-access export for one organization.
@@ -367,9 +381,7 @@ async fn get_export(
         authentication_verifier::Action::Read,
         &crate::auth::organization_resource_attrs(&org),
     )
-    .map_err(|(status, message)| {
-        Error::CustomError(status, ErrorDetail::new("forbidden", &message))
-    })?;
+    .map_err(record_rejection)?;
     let masked = crate::auth::is_masked(&obligations);
 
     AuditModel::record(
@@ -393,6 +405,10 @@ async fn get_export(
 /// `PUT /api/organizations/{pid}`. Body: a full `Organization` (replace,
 /// not patch). Returns `200` with an `OrgRef`; `422` for a blank name,
 /// `404` for an unknown pid. Audits and publishes an `Updated` event.
+///
+/// The record-level `write` decision is taken on the **stored**
+/// organization, read under the row lock the write then holds (UPD-2):
+/// `403` when the policy denies it, or masks the record for the caller.
 #[debug_handler]
 async fn update(
     Path(pid): Path<String>,
@@ -401,11 +417,15 @@ async fn update(
     Json(org): Json<Organization>,
 ) -> Result<Response> {
     validate(&org)?;
-    let model = OrgModel::find_by_pid(&ctx.db, &pid)
-        .await
-        .map_err(http_err)?;
+    let (txn, model) = OrgModel::lock(&ctx.db, &pid).await.map_err(http_err)?;
+    crate::auth::authorize_record_write(
+        &caller,
+        authentication_verifier::Action::Write,
+        &model.to_org()?,
+    )
+    .map_err(record_rejection)?;
     // Replace + `Updated` event, atomic under the active transport.
-    let updated = streaming::update_and_emit(&ctx.db, model, &org, caller.actor()).await?;
+    let updated = streaming::update_and_emit(&ctx.db, txn, model, &org, caller.actor()).await?;
     Metrics::global().organization_updated_total.inc();
     // Audit is written by `streaming::update_and_emit` (atomic under outbox).
     format::json(OrgRef::of(&updated))
@@ -415,21 +435,26 @@ async fn update(
 ///
 /// `DELETE /api/organizations/{pid}`. Marks the row inactive and stamps
 /// `deleted_at` (the row is retained for audit). Returns `200` with an
-/// empty JSON body; `404` for an unknown pid. Audits and publishes a
-/// `Deleted` event. The name is captured before delete so the event
-/// still carries a label.
+/// empty JSON body; `404` for an unknown pid, one already deleted
+/// included. Audits and publishes a `Deleted` event. The name is captured
+/// before delete so the event still carries a label. The record-level
+/// `delete` decision is taken on the locked row, as [`update`] does.
 #[debug_handler]
 async fn remove(
     Path(pid): Path<String>,
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Result<Response> {
-    let model = OrgModel::find_by_pid(&ctx.db, &pid)
-        .await
-        .map_err(http_err)?;
+    let (txn, model) = OrgModel::lock(&ctx.db, &pid).await.map_err(http_err)?;
+    crate::auth::authorize_record_write(
+        &caller,
+        authentication_verifier::Action::Delete,
+        &model.to_org()?,
+    )
+    .map_err(record_rejection)?;
     // Soft-delete + `Deleted` event + audit, atomic under the active
     // transport (audit is written by `streaming::delete_and_emit`).
-    streaming::delete_and_emit(&ctx.db, model, caller.actor()).await?;
+    streaming::delete_and_emit(&ctx.db, txn, model, caller.actor()).await?;
     Metrics::global().organization_deleted_total.inc();
     format::empty_json()
 }
@@ -1058,13 +1083,50 @@ struct ReviewDecisionRequest {
     status: ReviewDecision,
 }
 
+/// Whether `caller` may decide the pair `row` names (UPD-2). A no-op while
+/// enforcement is off.
+///
+/// # Errors
+///
+/// `404` where the review queue would not list the item to this caller (an
+/// organization it may not read, or one that no longer exists), so a
+/// refusal tells it nothing the list hides; `403` where it may not write
+/// one of the two.
+async fn authorize_review(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    row: &crate::models::review_queue::ReviewQueueRow,
+) -> Result<()> {
+    if !crate::auth::require_auth() {
+        return Ok(());
+    }
+    let pair = OrgModel::find_by_pids(db, &[row.record_id_a, row.record_id_b]).await?;
+    if pair.len() < 2
+        || pair
+            .iter()
+            .any(|side| row_visibility(caller, side) == Visibility::Hidden)
+    {
+        return Err(Error::NotFound);
+    }
+    for side in &pair {
+        crate::auth::authorize_record_write(
+            caller,
+            authentication_verifier::Action::Write,
+            &side.to_org()?,
+        )
+        .map_err(record_rejection)?;
+    }
+    Ok(())
+}
+
 /// Decide one `pending` review item (`confirmed` or `rejected`).
 ///
 /// `POST /api/organizations/review-queue/{id}/decision`. The transition
 /// guard is first-writer-wins in SQL: only a `pending` item can be
 /// decided; an already-decided item is `422`, an unknown id `404`.
 /// The reviewer identity is the verified bearer `sub` when present, and
-/// each decision writes a `review_decision` audit row.
+/// each decision writes a `review_decision` audit row. The caller must be
+/// allowed to read and write both organizations ([`authorize_review`]).
 #[debug_handler]
 async fn review_decision(
     State(ctx): State<AppContext>,
@@ -1076,6 +1138,10 @@ async fn review_decision(
         ReviewDecision::Confirmed => ReviewStatus::Confirmed,
         ReviewDecision::Rejected => ReviewStatus::Rejected,
     });
+    let row = crate::models::review_queue::find(&ctx.db, id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    authorize_review(&ctx.db, &caller, &row).await?;
     let reviewed_by = caller.0.as_ref().map(|c| c.sub.clone());
     match crate::models::review_queue::decide(&ctx.db, id, token, reviewed_by.as_deref()).await? {
         crate::models::review_queue::DecideOutcome::Decided(row) => {
@@ -1243,7 +1309,13 @@ fn is_self_merge(main_pid: &str, duplicate_pid: &str) -> bool {
 /// `POST /api/organizations/merge`. Body: a [`MergeRequest`]. Returns
 /// `200` with `{main_pid, duplicate_pid, main}`; `422` when the two pids
 /// are equal (self-merge); `404` when either pid is unknown. The pure
-/// fold lives in [`merge_orgs`]; this handler does the DB orchestration.
+/// fold lives in [`crate::merge::merge_orgs`], and the writes in
+/// [`streaming::merge_and_emit`].
+///
+/// Both rows are locked before either is read, and the record-level
+/// `destructive` decision is taken on each (UPD-2). The caller must also be
+/// allowed to read both unmasked, since a merge copies one's content into
+/// the other and answers with the result.
 #[debug_handler]
 async fn merge(
     State(ctx): State<AppContext>,
@@ -1256,36 +1328,40 @@ async fn merge(
             ErrorDetail::new("validation", "main_pid and duplicate_pid must differ"),
         ));
     }
-    let main = OrgModel::find_by_pid(&ctx.db, &req.main_pid)
+    let (txn, main, duplicate) = OrgModel::lock_pair(&ctx.db, &req.main_pid, &req.duplicate_pid)
         .await
         .map_err(http_err)?;
-    let duplicate = OrgModel::find_by_pid(&ctx.db, &req.duplicate_pid)
-        .await
-        .map_err(http_err)?;
+    for side in [&main, &duplicate] {
+        let org = side.to_org()?;
+        crate::auth::authorize_record(
+            &caller,
+            authentication_verifier::Action::Read,
+            &crate::auth::organization_resource_attrs(&org),
+        )
+        .map_err(record_rejection)?;
+        crate::auth::authorize_record_write(
+            &caller,
+            authentication_verifier::Action::Destructive,
+            &org,
+        )
+        .map_err(record_rejection)?;
+    }
+    let dup_pid = duplicate.pid;
 
-    let outcome = merge_orgs(&main.to_org()?, &duplicate.to_org()?);
-
-    // Update survivor + soft-delete duplicate + `Merged`/`Deleted` events,
-    // all atomic under the active transport (one transaction for `outbox`).
-    let (merged, dup_pid, _dup_name) =
-        streaming::merge_and_emit(&ctx.db, main, duplicate, &outcome.merged, caller.actor())
-            .await?;
-    Metrics::global().organization_merged_total.inc();
-
-    if let Err(err) = MergeRecordModel::record(
+    // Update survivor + soft-delete duplicate + merge-history row in one
+    // transaction, then the `Merged`/`Deleted` events and the audit rows
+    // (survivor "merged", duplicate "merged_into") under the active
+    // transport.
+    let merged = streaming::merge_and_emit(
         &ctx.db,
-        merged.pid,
-        dup_pid,
+        txn,
+        main,
+        duplicate,
         req.reason.as_deref(),
         caller.actor(),
-        Some(outcome.transferred),
     )
-    .await
-    {
-        tracing::warn!(error = %err, "failed to write merge record");
-    }
-    // Audit (survivor "merged" + duplicate "merged_into") is written by
-    // `streaming::merge_and_emit` (atomic under outbox).
+    .await?;
+    Metrics::global().organization_merged_total.inc();
 
     format::json(serde_json::json!({
         "main_pid": merged.pid.to_string(),
@@ -1416,7 +1492,8 @@ async fn recent_audit(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> R
 /// `GET /api/organizations/{pid}/audit`. Returns `200` with that
 /// organization's audit rows (newest first), `snapshot` `null` where the
 /// caller may not read it unmasked; `400` when the path `pid` is not a
-/// valid UUID.
+/// valid UUID. A caller who may not read the organization, deleted or not,
+/// gets the refusal `GET /{pid}` gives rather than the rows (UPD-2).
 #[debug_handler]
 async fn entity_audit(
     Path(pid): Path<String>,
@@ -1428,8 +1505,61 @@ async fn entity_audit(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
+    if crate::auth::require_auth() {
+        // A deleted organization is decided on the attributes its row still
+        // holds; an id with no row (a review decision, a bulk job), as a
+        // read of no particular organization.
+        let attrs = match OrgModel::find_by_pids_with_deleted(&ctx.db, &[uuid])
+            .await?
+            .first()
+        {
+            Some(model) => crate::auth::organization_resource_attrs(&model.to_org()?),
+            None => std::collections::BTreeMap::new(),
+        };
+        crate::auth::authorize_record(&caller, authentication_verifier::Action::Read, &attrs)
+            .map_err(record_rejection)?;
+    }
     let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
     format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
+}
+
+/// `events` as `caller` may see them (UPD-2): one about an organization it
+/// may not read is left out, and one about an organization masked for it
+/// keeps its kind and id but not the name. A deleted organization is
+/// decided on the attributes its row still holds. One with no row, or
+/// whose payload does not parse, is left out, because no decision can be
+/// made on it. All of them while enforcement is off.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn visible_events(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    events: Vec<streaming::EventView>,
+) -> Result<Vec<streaming::EventView>> {
+    if !crate::auth::require_auth() || events.is_empty() {
+        return Ok(events);
+    }
+    let pid_of = |event: &streaming::EventView| uuid::Uuid::parse_str(&event.pid).ok();
+    let pids: Vec<uuid::Uuid> = events.iter().filter_map(pid_of).collect();
+    let seen: std::collections::HashMap<uuid::Uuid, Visibility> =
+        OrgModel::find_by_pids_with_deleted(db, &pids)
+            .await?
+            .iter()
+            .map(|row| (row.pid, row_visibility(caller, row)))
+            .collect();
+    Ok(events
+        .into_iter()
+        .filter_map(|mut event| {
+            match pid_of(&event).and_then(|pid| seen.get(&pid)) {
+                None | Some(Visibility::Hidden) => return None,
+                Some(Visibility::Masked) => event.name.clear(),
+                Some(Visibility::Full) => {}
+            }
+            Some(event)
+        })
+        .collect())
 }
 
 /// Recent events from the active event transport.
@@ -1438,10 +1568,12 @@ async fn entity_audit(
 /// `EventView`s (`{kind, pid, name, seq}`). Under the `memory` transport
 /// these come from the process-wide ring buffer (no DB, not durable);
 /// under `outbox` they are the most recent `event_outbox` rows. The wire
-/// shape is identical either way.
+/// shape is identical either way. An event about an organization the
+/// caller may not read is left out ([`visible_events`]).
 #[debug_handler]
-async fn recent_events(State(ctx): State<AppContext>) -> Result<Response> {
-    format::json(streaming::recent_events(&ctx.db, 100).await?)
+async fn recent_events(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let events = streaming::recent_events(&ctx.db, 100).await?;
+    format::json(visible_events(&ctx.db, &caller, events).await?)
 }
 
 /// All organization routes, mounted under `/api/organizations`: CRUD,

@@ -88,6 +88,7 @@ fn crud_paths() -> Value {
                     "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "responses": {
                         "200": { "description": "The redacted organization", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Organization" } } } },
+                        "403": { "description": "Record-level policy denied the read" },
                         "404": { "description": "Unknown pid" }
                     }
                 }
@@ -174,7 +175,8 @@ fn crud_paths() -> Value {
                         "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "enum": ["confirmed", "rejected"] } } } } } },
                     "responses": {
                         "200": { "description": "The decided item", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewQueueItem" } } } },
-                        "404": { "description": "No review item with that id" },
+                        "403": { "description": "Record-level policy denied the write on one of the two" },
+                        "404": { "description": "No review item with that id, or one naming a record the caller may not read" },
                         "422": { "description": "Item already decided" }
                     }
                 }
@@ -186,6 +188,7 @@ fn crud_paths() -> Value {
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MergeRequest" } } } },
                     "responses": {
                         "200": { "description": "The survivor's merged payload + the merged pids" },
+                        "403": { "description": "Record-level policy denied the merge of one of the two, or masks it for the caller" },
                         "404": { "description": "main_pid or duplicate_pid not found" },
                         "422": { "description": "main_pid and duplicate_pid are equal" }
                     }
@@ -215,7 +218,7 @@ fn aux_paths() -> Value {
                 "get": { "tags": ["audit"], "summary": "Recent audit-log entries", "responses": { "200": { "description": "Audit entries" } } }
             },
             "/api/organizations/events/recent": {
-                "get": { "tags": ["audit"], "summary": "Recent events from the in-memory stream", "responses": { "200": { "description": "Events" } } }
+                "get": { "tags": ["audit"], "summary": "Recent events; one about a record the caller may not read is left out", "responses": { "200": { "description": "Events" } } }
             },
             "/api/organizations/{pid}": {
                 "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
@@ -223,12 +226,12 @@ fn aux_paths() -> Value {
                     "responses": { "200": { "description": "Organization", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Organization" } } } }, "404": { "description": "Not found" } } },
                 "put": { "tags": ["organizations"], "summary": "Replace an organization's payload",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Organization" } } } },
-                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrgRef" } } } }, "404": { "description": "Not found" }, "422": { "description": "Validation failure: name is required" } } },
-                "delete": { "tags": ["organizations"], "summary": "Soft-delete an organization", "responses": { "200": { "description": "Deleted" } } }
+                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrgRef" } } } }, "403": { "description": "Record-level policy denied the write, or masks the record for the caller" }, "404": { "description": "Not found" }, "422": { "description": "Validation failure: name is required" } } },
+                "delete": { "tags": ["organizations"], "summary": "Soft-delete an organization", "responses": { "200": { "description": "Deleted" }, "403": { "description": "Record-level policy denied the delete, or masks the record for the caller" }, "404": { "description": "Not found, or already deleted" } } }
             },
             "/api/organizations/{pid}/audit": {
                 "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-                "get": { "tags": ["audit"], "summary": "Audit trail for one organization", "responses": { "200": { "description": "Audit entries" } } }
+                "get": { "tags": ["audit"], "summary": "Audit trail for one organization", "responses": { "200": { "description": "Audit entries" }, "403": { "description": "Record-level policy denied the read" } } }
             },
             "/metrics.prom": {
                 "get": {

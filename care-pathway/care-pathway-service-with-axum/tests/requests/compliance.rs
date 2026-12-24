@@ -352,6 +352,130 @@ async fn erasing_either_side_of_a_merge_clears_its_snapshot() {
     .await;
 }
 
+/// Merge `duplicate` into `main` over the API.
+async fn merge(request: &TestServer, main: &str, duplicate: &str) {
+    let merged = request
+        .post("/api/care-pathways/merge")
+        .json(&json!({"main_pid": main, "duplicate_pid": duplicate}))
+        .await;
+    assert_eq!(merged.status_code(), 200, "{}", merged.text());
+}
+
+/// Erase `pid` over the API and return the outcome.
+async fn erase(request: &TestServer, pid: &str) -> Value {
+    let erased = request
+        .post(&format!("/api/care-pathways/{pid}/erase"))
+        .await;
+    assert_eq!(erased.status_code(), 200, "{}", erased.text());
+    erased.json()
+}
+
+/// The context of the last `erased` audit row for `pid`.
+async fn erased_context(db: &sqlx::PgPool, pid: &str) -> Value {
+    sqlx::query_scalar(
+        "SELECT context FROM audit_logs WHERE entity_pid = $1 AND action = 'erased' \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(pid.parse::<uuid::Uuid>().unwrap())
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+/// UPD-4: a merge leaves the content in both records, so an erasure names
+/// every other record it is connected to, in both directions and through
+/// any number of merges, until each has been erased too.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_erasure_names_every_record_that_still_holds_the_content() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let mut pids = Vec::new();
+        for _ in 0..4 {
+            pids.push(create(&request, &rich_pathway()).await);
+        }
+        let [first, middle, last, unrelated] = [0, 1, 2, 3].map(|i: usize| pids[i].clone());
+        // `first` went into `middle`, which went into `last`.
+        merge(&request, &middle, &first).await;
+        merge(&request, &last, &middle).await;
+
+        let mut others = [first.clone(), last.clone()];
+        others.sort();
+        let outcome = erase(&request, &middle).await;
+        assert_eq!(outcome["also_held_by"], json!(others), "both directions");
+        let context = erased_context(&ctx.db, &middle).await;
+        assert_eq!(context["also_held_by"], 2, "{context}");
+        assert_eq!(context["outbox_rows_cleared"], 0, "{context}");
+        // Neither neighbour was touched.
+        for pid in [&first, &last] {
+            let (name, _, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+            assert_ne!(name, "(erased)", "no cascade");
+        }
+
+        // Reached through `middle`, which is itself no longer listed.
+        let outcome = erase(&request, &first).await;
+        assert_eq!(
+            outcome["also_held_by"],
+            json!([last]),
+            "through an erased one"
+        );
+        let outcome = erase(&request, &last).await;
+        assert_eq!(outcome["also_held_by"], json!([]), "nothing left");
+        let outcome = erase(&request, &unrelated).await;
+        assert_eq!(outcome["also_held_by"], json!([]), "never merged");
+    })
+    .await;
+}
+
+/// UPD-4: the in-memory event stream names records too, so an erasure
+/// takes the name out of it, the enrolments' link events included.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_erasure_takes_the_name_out_of_recent_events() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let mut body = rich_pathway();
+        body["name"] = json!(format!("Ring {}", uuid::Uuid::new_v4().simple()));
+        let erased = create(&request, &body).await;
+        let kept = create(&request, &body).await;
+        let enrolled = request
+            .post(&format!("/api/care-pathways/{erased}/instances"))
+            .json(&json!({"subject_ref": format!("person:{}", uuid::Uuid::new_v4())}))
+            .await;
+        assert_eq!(enrolled.status_code(), 200, "{}", enrolled.text());
+        let instance = enrolled.json::<Value>()["pid"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let linked = request
+            .post(&format!("/api/instances/{instance}/links"))
+            .json(&json!({
+                "kind": "continues_as",
+                "to_ref": format!("patient_flow_stay:{}", uuid::Uuid::new_v4()),
+            }))
+            .await;
+        assert_eq!(linked.status_code(), 200, "{}", linked.text());
+
+        erase(&request, &erased).await;
+        let events: Value = request.get("/api/care-pathways/events/recent").await.json();
+        let names = |pid: &str| -> Vec<Value> {
+            events
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["pid"] == pid)
+                .map(|e| e["name"].clone())
+                .collect()
+        };
+        assert_eq!(names(&erased), [json!("(erased)")], "the pathway");
+        assert_eq!(names(&instance), [json!("(erased)")], "its enrolment");
+        assert_eq!(names(&kept), [body["name"].clone()], "another record");
+    })
+    .await;
+}
+
 /// A lookup that fails is an error, never "there was nothing to erase":
 /// otherwise an outage answers `200` with the payload still stored.
 #[tokio::test]

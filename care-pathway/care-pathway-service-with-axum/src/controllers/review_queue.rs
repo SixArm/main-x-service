@@ -33,7 +33,9 @@ use care_pathway_matcher::{Evidence, MatchConfig, MatchStrength, MatchingEngine}
 use serde::{Deserialize, Serialize};
 
 use crate::auth::MaybeAuthUser;
-use crate::controllers::care_pathways::{CHECK_DUPLICATES_SCAN_CAP, candidate_pids};
+use crate::controllers::care_pathways::{
+    CHECK_DUPLICATES_SCAN_CAP, candidate_pids, record_rejection,
+};
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::care_pathways::Model as PathwayModel;
 
@@ -126,6 +128,46 @@ fn review_row_to_item(row: &crate::models::review_queue::ReviewQueueRow) -> Revi
         created_at: row.created_at,
         reviewed_at: row.reviewed_at,
     }
+}
+
+/// The items of `rows` `caller` may see (UPD-2): one naming a pathway it
+/// may not read, or one that no longer exists, is left out. All of them
+/// while enforcement is off.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn visible_items(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    rows: &[crate::models::review_queue::ReviewQueueRow],
+) -> Result<Vec<ReviewQueueItem>> {
+    if !crate::auth::require_auth() {
+        return Ok(rows.iter().map(review_row_to_item).collect());
+    }
+    let pids: Vec<uuid::Uuid> = rows
+        .iter()
+        .flat_map(|row| [row.record_id_a, row.record_id_b])
+        .collect();
+    let readable: std::collections::HashSet<uuid::Uuid> = PathwayModel::find_by_pids(db, &pids)
+        .await?
+        .iter()
+        .filter(|row| is_readable(caller, row))
+        .map(|row| row.pid)
+        .collect();
+    Ok(rows
+        .iter()
+        .filter(|row| readable.contains(&row.record_id_a) && readable.contains(&row.record_id_b))
+        .map(review_row_to_item)
+        .collect())
+}
+
+/// Whether `caller` may read the stored `row`, masked or not. A payload
+/// that does not parse is not readable, since no policy can be evaluated on
+/// it.
+fn is_readable(caller: &MaybeAuthUser, row: &PathwayModel) -> bool {
+    row.to_pathway()
+        .is_ok_and(|pathway| crate::auth::read_visibility(caller, &pathway).is_some())
 }
 
 /// Request body for the batch-scan endpoint; every field optional.
@@ -235,7 +277,8 @@ fn search_unavailable() -> Error {
 /// over successive calls (AUD-M22). Hits are **persisted** in the stored
 /// `review_queue` (normalized-pair upsert: re-scans refresh scores,
 /// decided rows keep their decision, ids stay stable). The response
-/// reports the STORED rows. Does not merge anything — confirming a pair
+/// reports the STORED rows, without those the caller may not see
+/// ([`visible_items`]). Does not merge anything — confirming a pair
 /// is a separate, manual step (`POST .../review-queue/{id}/decision`
 /// then the pathway's own `POST /merge`).
 ///
@@ -247,6 +290,7 @@ fn search_unavailable() -> Error {
 #[allow(clippy::too_many_lines)] // linear scan + persist + report walk
 async fn deduplicate(
     State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
     Json(req): Json<BatchDeduplicationRequest>,
 ) -> Result<Response> {
     let limit = req.limit.unwrap_or(CHECK_DUPLICATES_SCAN_CAP);
@@ -344,7 +388,7 @@ async fn deduplicate(
         }
     }
     let stored = crate::models::review_queue::upsert(&ctx.db, &new_items).await?;
-    let review_items: Vec<ReviewQueueItem> = stored.iter().map(review_row_to_item).collect();
+    let review_items = visible_items(&ctx.db, &caller, &stored).await?;
     let queued_for_review = review_items
         .iter()
         .filter(|i| i.status == ReviewStatus::Pending)
@@ -400,11 +444,13 @@ struct ReviewQueueListResponse {
 /// page at a time by signed cursor like `GET /api/care-pathways`: a
 /// `Link: rel="next"` header while more rows follow, and a `422` for a
 /// `limit` above 500, a cursor this service did not sign, or an unknown
-/// status token.
+/// status token. An item naming a pathway the caller may not read is left
+/// out ([`visible_items`]).
 async fn get_review_queue(
     OriginalUri(uri): OriginalUri,
     Query(query): Query<ReviewQueueListQuery>,
     State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
 ) -> Result<Response> {
     if let Some(status) = query.status.as_deref()
         && !matches!(status, "pending" | "confirmed" | "rejected" | "automerged")
@@ -426,7 +472,7 @@ async fn get_review_queue(
     )
     .await?;
     let (rows, more_follow) = page.split(rows);
-    let items: Vec<ReviewQueueItem> = rows.iter().map(review_row_to_item).collect();
+    let items = visible_items(&ctx.db, &caller, &rows).await?;
     let total = items.len();
     let mut response = Json(ReviewQueueListResponse { items, total }).into_response();
     if more_follow && let Some(link) = page.next_link() {
@@ -454,13 +500,46 @@ struct ReviewDecisionRequest {
     status: ReviewDecision,
 }
 
+/// Whether `caller` may decide the pair `row` names (UPD-2). A no-op while
+/// enforcement is off.
+///
+/// # Errors
+///
+/// `404` where the review queue would not list the item to this caller (a
+/// pathway it may not read, or one that no longer exists), so a refusal
+/// tells it nothing the list hides; `403` where it may not write one of the
+/// two.
+async fn authorize_review(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    row: &crate::models::review_queue::ReviewQueueRow,
+) -> Result<()> {
+    if !crate::auth::require_auth() {
+        return Ok(());
+    }
+    let pair = PathwayModel::find_by_pids(db, &[row.record_id_a, row.record_id_b]).await?;
+    if pair.len() < 2 || !pair.iter().all(|side| is_readable(caller, side)) {
+        return Err(Error::NotFound);
+    }
+    for side in &pair {
+        crate::auth::authorize_record_write(
+            caller,
+            authentication_verifier::Action::Write,
+            &side.to_pathway()?,
+        )
+        .map_err(record_rejection)?;
+    }
+    Ok(())
+}
+
 /// Decide one `pending` review item (`confirmed` or `rejected`).
 ///
 /// `POST /api/care-pathways/review-queue/{id}/decision`. The transition
 /// guard is first-writer-wins in SQL: only a `pending` item can be
 /// decided; an already-decided item is `422`, an unknown id `404`. The
 /// reviewer identity is the verified bearer `sub` when present, and each
-/// decision writes a `review_decision` audit row.
+/// decision writes a `review_decision` audit row. The caller must be allowed
+/// to read and write both pathways ([`authorize_review`]).
 async fn review_decision(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
@@ -471,6 +550,10 @@ async fn review_decision(
         ReviewDecision::Confirmed => ReviewStatus::Confirmed,
         ReviewDecision::Rejected => ReviewStatus::Rejected,
     });
+    let row = crate::models::review_queue::find(&ctx.db, id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    authorize_review(&ctx.db, &caller, &row).await?;
     let reviewed_by = caller.actor().map(str::to_string);
     match crate::models::review_queue::decide(&ctx.db, id, token, reviewed_by.as_deref()).await? {
         crate::models::review_queue::DecideOutcome::Decided(row) => {

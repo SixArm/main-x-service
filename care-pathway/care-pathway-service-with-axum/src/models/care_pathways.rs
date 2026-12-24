@@ -12,7 +12,7 @@ use axa::postgres_sqlx::Db;
 use care_pathway_matcher::CarePathway as MatchPathway;
 use chrono::{DateTime, FixedOffset, SubsecRound as _};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{ModelError, ModelResult, to_i64, updated};
@@ -579,37 +579,74 @@ impl Model {
         updated(done.rows_affected())
     }
 
-    /// Lock one row `FOR UPDATE` until the caller's transaction ends: the
-    /// SEC-B5 merge guard (CP-M1, as case's). A missing row locks nothing
-    /// and is not an error; the caller re-checks liveness with
-    /// [`Self::is_active`].
+    /// Find an active care pathway and lock its row until `conn`'s
+    /// transaction ends, so what the caller decides on the row (whether
+    /// this caller may write it, what a merge folds) still holds when it
+    /// writes.
     ///
     /// # Errors
     ///
-    /// When the query fails.
-    pub async fn lock_for_update(conn: &mut PgConnection, pid: Uuid) -> ModelResult<()> {
-        sqlx::query_scalar!(
-            "SELECT id FROM care_pathways WHERE pid = $1 LIMIT 1 FOR UPDATE",
-            pid
+    /// [`ModelError::EntityNotFound`] when no active row has that id,
+    /// including one deleted while this waited for the lock; a database
+    /// error when the query fails.
+    pub async fn find_for_update(conn: &mut PgConnection, pid: Uuid) -> ModelResult<Self> {
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM care_pathways
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
         )
         .fetch_optional(conn)
         .await?;
-        Ok(())
+        row.ok_or(ModelError::EntityNotFound)
     }
 
-    /// Whether an active (not soft-deleted) row carries `pid`.
+    /// Open a transaction holding the lock on one active care pathway
+    /// (see [`Self::find_for_update`]). Dropping the transaction releases
+    /// it and writes nothing.
     ///
     /// # Errors
     ///
-    /// When the query fails.
-    pub async fn is_active(conn: &mut PgConnection, pid: Uuid) -> ModelResult<bool> {
-        let hit = sqlx::query_scalar!(
-            "SELECT id FROM care_pathways WHERE pid = $1 AND deleted_at IS NULL LIMIT 1",
-            pid
-        )
-        .fetch_optional(conn)
-        .await?;
-        Ok(hit.is_some())
+    /// As [`Self::find_for_update`], and [`ModelError::Any`] when `pid` is
+    /// not a UUID.
+    pub async fn lock(
+        db: &PgPool,
+        pid: &str,
+    ) -> ModelResult<(Transaction<'static, Postgres>, Self)> {
+        let pid = Uuid::parse_str(pid).map_err(|e| ModelError::Any(e.into()))?;
+        let mut txn = db.begin().await?;
+        let row = Self::find_for_update(&mut txn, pid).await?;
+        Ok((txn, row))
+    }
+
+    /// Open a transaction holding the locks on both sides of a merge,
+    /// returned as `(transaction, main, duplicate)`. The locks are taken
+    /// in pid order, so two opposing merges cannot deadlock.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::lock`], for either row.
+    pub async fn lock_pair(
+        db: &PgPool,
+        main_pid: &str,
+        duplicate_pid: &str,
+    ) -> ModelResult<(Transaction<'static, Postgres>, Self, Self)> {
+        let main_pid = Uuid::parse_str(main_pid).map_err(|e| ModelError::Any(e.into()))?;
+        let duplicate_pid =
+            Uuid::parse_str(duplicate_pid).map_err(|e| ModelError::Any(e.into()))?;
+        let mut txn = db.begin().await?;
+        let first = Self::find_for_update(&mut txn, main_pid.min(duplicate_pid)).await?;
+        let second = Self::find_for_update(&mut txn, main_pid.max(duplicate_pid)).await?;
+        if first.pid == main_pid {
+            Ok((txn, first, second))
+        } else {
+            Ok((txn, second, first))
+        }
     }
 
     /// Replace the payload of this care pathway, returning the updated
@@ -666,13 +703,16 @@ impl Model {
 
     /// Soft-delete: mark inactive and stamp `deleted_at`.
     ///
+    /// Deletes only a live row, so a second delete changes nothing and its
+    /// caller publishes no second event.
+    ///
     /// Takes a [`Db`], so the soft-delete can run on a transaction
     /// alongside the outbox insert (see [`Model::create`]).
     ///
     /// # Errors
     ///
-    /// When the update fails, including when the row is gone
-    /// (`RowNotFound`).
+    /// [`ModelError::EntityNotFound`] when the row is gone or already
+    /// deleted; otherwise when the update fails.
     pub async fn soft_delete(self, db: impl Into<Db<'_>>) -> ModelResult<Self> {
         // Truncated to microseconds so the value hashed here is the value
         // Postgres returns (see `compliance::record_integrity`).
@@ -690,7 +730,7 @@ impl Model {
             r#"UPDATE care_pathways
                SET active = false, deleted_at = $2,
                    content_hash = $3, content_hash_sha3 = $4, content_mac = $5
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, name, data, active,
                          deleted_at AS "deleted_at: _",
@@ -703,7 +743,7 @@ impl Model {
         )
         .fetch_optional(&mut *conn)
         .await?;
-        row.ok_or(ModelError::Sqlx(sqlx::Error::RowNotFound))
+        row.ok_or(ModelError::EntityNotFound)
     }
 
     /// GDPR Art. 17: replace this row's name and payload with the

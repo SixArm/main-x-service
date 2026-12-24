@@ -97,9 +97,11 @@ are never fed to the matcher. See §8 and
    required (422 if blank).
    Written only to a live record: if a delete commits after this
    request read it, the answer is `404` and nothing is written. FHIR
-   `PUT` is the same.
+   `PUT` is the same. The record-level decision of §6.16 applies.
 5. `DELETE /api/organizations/{pid}` — soft-delete (`active=false`,
-   `deleted_at` stamped).
+   `deleted_at` stamped). A second delete, one that waited for the first
+   included, is `404` and publishes no second event. FHIR `DELETE` is the
+   same. The record-level decision of §6.16 applies.
 6. `POST /api/organizations/match` — rank an explicit `{query,
    candidates}` set (no persistence).
 7. `POST /api/organizations/check-duplicates` — match a query against
@@ -134,7 +136,8 @@ are never fed to the matcher. See §8 and
     `pending` item (`{"status": "confirmed" | "rejected"}`);
     first-writer-wins in SQL (`404` unknown id, `422` already decided).
     The reviewer identity is the verified bearer `sub` when present, and
-    each decision writes a `review_decision` audit row.
+    each decision writes a `review_decision` audit row. The record-level
+    decision of §6.16 applies to both organizations.
 11. `GET /api/organizations/search?q=…[&fuzzy=true][&phonetic=true]` —
     **Tantivy full-text search**, ranked by relevance, capped at 50.
     Indexed fields: `name`, `legal_name`, `alternate_names`, identifier
@@ -150,7 +153,8 @@ are never fed to the matcher. See §8 and
     `street_address` dropped, and `TaxId` / `Vat` identifier values
     masked. Public registry identifiers (LEI, DUNS, ROR, ISNI,
     Wikidata, …), the names, `url`, and `jurisdiction` are untouched —
-    masking them would break the lookups a registry exists for.
+    masking them would break the lookups a registry exists for. A caller
+    denied the read (§6.3) is denied this view too.
 13. `GET /api/organizations/{pid}/export` — **GDPR right-of-access**
     export: an envelope of `{entity, pid, exported_at, masked, record,
     note}`. **Audited** on every call (`exported`, with whether it was
@@ -173,6 +177,40 @@ are never fed to the matcher. See §8 and
     as `identifier:lei` — never field values — so it is safe beside the
     masked view; it does reveal that both records hold a value under a
     named scheme.
+16. **Record-level decision on writes** (UPD-2; a no-op while
+    `ORGANIZATION_REQUIRE_AUTH` is off). A write to a stored organization
+    takes the decision on the **stored** record's resource attributes
+    (§6.3), read under the row lock the write then relies on, never on
+    those of the submitted body:
+
+    | Write | Action |
+    |---|---|
+    | `PUT /api/organizations/{pid}`, FHIR `PUT`, a bulk-import row that matches a stored record | `write` |
+    | `DELETE /api/organizations/{pid}`, FHIR `DELETE` | `delete` |
+    | `POST /merge`, on both records | `destructive`, and `read` |
+    | `POST /review-queue/{id}/decision`, on both records | `write` |
+
+    A denial is `403` (over FHIR an `OperationOutcome` with code
+    `forbidden`) and nothing is written. A caller under a mask
+    obligation, on the write or on its read of the record, is refused the
+    same way: it cannot send back what it was not shown. A merge also
+    needs both reads, because it copies one record into the other and
+    answers with the result. A review decision answers `404` where the
+    queue would not list the item to the caller.
+17. `POST /api/organizations/merge` — fold a duplicate into a survivor.
+    Both rows are locked, in pid order, before either is read, so the
+    fold uses what is stored at that moment; `404` if either is gone.
+    The survivor's update, the duplicate's soft-delete and the
+    `merge_records` row commit together or not at all (UPD-3).
+18. **Audit trail and events follow the read** (UPD-2).
+    `GET /api/organizations/{pid}/audit` answers a caller who may not
+    read the organization as `GET /{pid}` does (`403`), rather than
+    listing rows without their payloads. A deleted organization is
+    decided on the attributes its row still holds, and its trail stays
+    readable. `GET /api/organizations/events/recent` leaves out an event
+    about an organization the caller may not read, or on which no decision
+    can be made (no row, or a payload that does not parse), and blanks
+    the `name` of one masked for the caller.
     - **Auto-merge only on `Proven`** (§4 of the contract). A pair is
       `automerged` only when `score >= auto_merge_threshold` and
       `evidence.strength == proven`. `consistent` (alike, short of
@@ -510,6 +548,17 @@ whole export job before the artifact is stored or `result_url` is set.
 Import audit (`"bulk_imported"`) is best-effort (the rows are already
 individually audited via `streaming::create_and_emit`/`update_and_emit`).
 
+**Record-level decisions (UPD-2).** A job acts with its submitter's
+rights on each record. The submitting caller's verified claims are kept
+in `bulk_jobs.params.caller`, without the session id and display name,
+and no endpoint returns them. An import row that matches a stored
+organization takes the §6.16 `write` decision on it, in a dry run too; a
+refusal is an error-report row with code `forbidden`. An export leaves out
+an organization the submitter may not read and masks one that is masked
+for it, whatever `masking_profile` asked for. A job queued with no caller
+recorded, before this was added, is refused every such record while
+enforcement is on.
+
 **Concurrency (SEC-B3, closed 2026-11-08).** The per-row upsert
 (`bulk::pipeline::import_upsert`) runs on one transaction that first
 takes `pg_advisory_xact_lock(hashtext('organization' || ':' || key))`,
@@ -592,6 +641,9 @@ run with `cargo test --test <name> -- --ignored`):
   carrying the `mask` obligation redacts the ordinary `GET`, carries into
   the export, and both are audited. Mutation-checked (dropping the
   obligation branch fails the suite).
+- `tests/record_level_writes.rs` — the §6.16 and §6.18 decisions: update,
+  delete, their FHIR twins, merge, a review decision, the masked view, the
+  audit trail, recent events, and bulk import and export.
 - `tests/outbox_audit.rs` — under the `outbox` transport, `create_and_emit`
   writes the entity, its `event_outbox` row, and its `audit_logs` row in
   one transaction.
@@ -618,10 +670,9 @@ organization is not a data subject.
       bypassed the required-name and identifier rules and the SEC-M1
       input-size caps (a 5,000-character name was stored with `201`). A
       failure is now a `422` `processing` `OperationOutcome`, one issue per
-      problem. The record-level half of SEC-G10 does not apply here: this
-      service takes the record-level decision on reads only (§6.3), so
-      the FHIR writes already match the native ones. Repo `tasks.md`
-      SEC-G10.
+      problem. The record-level half of SEC-G10 did not apply then, because
+      this service took the record-level decision on reads only; UPD-2
+      (below) added it to every write. Repo `tasks.md` SEC-G10.
 
 - [x] **ORG-T6 (S, security) — Record-level reads on the FHIR surface.**
   *(Found and done 2026-11-10, after ORG-T2.)* `GET /fhir/Organization/{id}`
@@ -632,8 +683,8 @@ organization is not a data subject.
   `auth::read_visibility` per row: a denied record is left out, so the
   Bundle's `total` counts only what is shown, and a masked one is matched
   **as shown**, so a search on a masked field cannot confirm the hidden
-  value. FHIR update and delete stay behind the blanket guard only, as
-  REST `PUT` and `DELETE` do. `tests/visibility.rs` covers the `403`, the
+  value. FHIR update and delete stayed behind the blanket guard only, as
+  REST `PUT` and `DELETE` did, until UPD-2 (2026-12-24). `tests/visibility.rs` covers the `403`, the
   masked read and the search omission, and fails with either check
   disabled. The original finding: `GET /fhir/Organization/{id}`
   and `GET /fhir/Organization?…` (`src/controllers/fhir.rs` `read`,
@@ -1003,6 +1054,20 @@ organization is not a data subject.
   for consent is worse than none. Tests: 10 DB-free masking/export pins
   + a dedicated `tests/masking.rs` binary proving the obligation
   redacts the ordinary `GET`, carries into the export, and audits both.
+- [x] **UPD-2 and UPD-3 (2026-12-24) — Record-level decisions on writes,
+  and merge and delete races.** Update, delete, merge, the review
+  decision, the masked view, FHIR update and delete, and bulk import and
+  export took no record-level decision; §6.16 to §6.18 and §10.7 now say
+  which each takes. `/{pid}/audit` listed rows to a caller denied the
+  read, and `/events/recent` showed every record's name. The merge folded
+  payloads read before it held the locks, so it could undo an edit, and
+  wrote its history row after the commit, best-effort; a delete that
+  waited for another delete published a second event. Tests:
+  `tests/record_level_writes.rs`, and in `tests/requests/organizations.rs`
+  `a_merge_keeps_an_edit_that_commits_while_it_waits`,
+  `a_merge_whose_history_row_fails_merges_nothing` and
+  `a_delete_racing_a_delete_is_404_and_publishes_nothing`; each fails with
+  its fix taken out.
 - [x] **2026-12-24 — Merge, update and masking defects.** The self-merge
   guard compared ids as text, so one UUID in two spellings merged a
   record into itself and retired it; it now compares UUIDs and stays
@@ -1019,8 +1084,7 @@ organization is not a data subject.
   whole payloads. The row is still listed, and a deleted organization is
   decided on the attributes its row still holds. Tests in
   `tests/requests/organizations.rs` (`merge_with_one_pid_spelled_two_ways_is_422`,
-  `merge_refuses_a_duplicate_retired_after_it_was_read`,
-  `merge_waits_for_a_concurrent_lock_then_fails_closed`,
+  `a_merge_racing_a_delete_is_404_and_writes_nothing`,
   `an_update_racing_a_delete_is_404_and_writes_nothing`) and
   `tests/masking.rs` each failed before.
 - [x] Record merge — `POST /merge` folds a duplicate into a survivor

@@ -276,7 +276,7 @@ async fn import_pathways(
         crate::streaming::ENTITY,
         bulk_jobs::kind::IMPORT,
         format.as_str(),
-        serde_json::json!({ "dry_run": dry_run }),
+        serde_json::json!({ "dry_run": dry_run, "caller": caller.to_job_param() }),
         actor,
         idempotency_key.as_deref(),
         bulk_jobs::NATIVE_BULK_TTL_SECS,
@@ -366,6 +366,7 @@ async fn export_pathways(
         "include_soft_deleted".to_string(),
         serde_json::json!(include_soft_deleted),
     );
+    params.insert("caller".to_string(), caller.to_job_param());
 
     let actor = caller.actor();
     let (job, reused) = bulk_jobs::Model::submit_with_ttl(

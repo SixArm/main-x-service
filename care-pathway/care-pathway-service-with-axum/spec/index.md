@@ -112,8 +112,11 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    `in_language` entry is malformed).
    Written only to a live record: if a delete or an erasure commits after this
    request read it, the answer is `404` and nothing is written. FHIR
-   `PUT` is the same.
-5. `DELETE /api/care-pathways/{pid}` — soft-delete.
+   `PUT` is the same. The record-level decision of §6.22 applies.
+5. `DELETE /api/care-pathways/{pid}` — soft-delete. A second delete, one
+   that waited for the first included, is `404` and publishes no second
+   event. FHIR `DELETE` is the same. The record-level decision of §6.22
+   applies.
 6. `POST /api/care-pathways/match` — rank an explicit `{query,
    candidates}` set (no persistence). Each result carries the matcher's
    `evidence` (§6.21), with no value frequencies.
@@ -124,7 +127,11 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    (union fields, former-title alias, soft-delete the duplicate,
    `merge_records` history, `Merged` event carrying `merged_from`, the
    duplicate's pid); `422` equal pids, however each is spelled, `404`
-   unknown. `GET /api/care-pathways/merges/recent` — merge history.
+   unknown. Both rows are locked, in pid order, before either is read, so
+   the fold uses what is stored at that moment, and the survivor's update,
+   the duplicate's soft-delete and the `merge_records` row commit together
+   or not at all (UPD-3). The record-level decision of §6.22 applies to
+   both. `GET /api/care-pathways/merges/recent` — merge history.
 9. `GET /api/care-pathways/audit/recent` + `/{pid}/audit` — audit-log
    query; `GET /api/care-pathways/events/recent` — in-memory event
    stream. Each create/update/delete/merge writes an `audit_logs` row
@@ -165,7 +172,9 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    shrunk. `GET /api/care-pathways/{pid}/audit/disclosures` — HIPAA
    §164.528 accounting, stating its own completeness.
    `POST /api/care-pathways/{pid}/erase` — GDPR Art. 17 erasure
-   (**destructive** under ABAC; irreversible; idempotent).
+   (**destructive** under ABAC, on the stored record too (§6.22);
+   irreversible; idempotent). Records it was merged with are named in
+   `also_held_by`, not erased (§12.2).
 14. **FHIR conformance additions** (§12.3).
    `POST /fhir/PlanDefinition/$validate` — profile + terminology +
    payload validation without persisting (always `200` with an
@@ -175,7 +184,9 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    `OperationOutcome`. `GET /fhir/$export` (`202` + `Content-Location`)
    → `GET /fhir/$export-status/{id}` (manifest) →
    `GET /fhir/$export-file/{id}/{file}` (NDJSON), with
-   `DELETE /fhir/$export-status/{id}` to cancel. `/fhir/metadata` and
+   `DELETE /fhir/$export-status/{id}` to cancel. The export leaves out a
+   pathway the caller may not read and masks one that is masked for it
+   (§6.22). `/fhir/metadata` and
    `/fhir/.well-known/smart-configuration` are **public** under blanket
    enforcement (discovery must precede the credential).
 15. Bulk import/export (§13 T-10) — **Done**, 2026-09-12 — async,
@@ -196,14 +207,16 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    [§9.4](../../spec/09-api-surface.md) and
    [§10.4](../../spec/10-persistence.md), and implemented in `src/bulk/`
    (§13 T-10 has the full landing detail, including three disclosed
-   scope decisions).
+   scope decisions). A job takes its submitter's record-level decisions
+   (§6.22).
 16. `GET /api/care-pathways/{pid}/masked` — the **masked view**:
    `provider_name` and `provider_id` masked to their tail; every clinical
    field (`name`, `condition_codes`, `interventions`, `keywords`,
    `identifiers`) untouched — redacting those would defeat the registry
    for no privacy gain, since a pathway *template* names no patient
    (§12.2; see §16 for the patient-identifying linkage this does **not**
-   cover). `404` for an unknown `pid`.
+   cover). `404` for an unknown `pid`. A caller denied the read (§6.3) is
+   denied this view too.
 17. `GET /api/care-pathways/{pid}/export` — **GDPR right-of-access**
    export: an envelope of `{entity, pid, exported_at, masked, record,
    note}`. **Every export is audited** as a disclosure
@@ -749,6 +762,52 @@ matcher's own `frequency_key` form into a `FrequencyTable`:
 Frequencies change only `evidence`, never `score`, `is_match` or
 `confidence`.
 
+### 6.22 Record-level decisions on writes, trails and jobs (UPD-2)
+
+A no-op while `CARE_PATHWAY_REQUIRE_AUTH` is off. A write to a stored
+pathway takes the decision on the **stored** record's resource attributes,
+read under the row lock the write then relies on, never on those of the
+submitted body:
+
+| Write | Action |
+|---|---|
+| `PUT /api/care-pathways/{pid}`, FHIR `PUT`, a bulk-import row that matches a stored record | `write` |
+| `DELETE /api/care-pathways/{pid}`, FHIR `DELETE` | `delete` |
+| `POST /merge`, on both records | `destructive`, and `read` |
+| `POST /{pid}/erase`, on a live or deleted record | `destructive` |
+| `POST /review-queue/{id}/decision`, on both records | `write` |
+
+A denial is `403` (over FHIR an `OperationOutcome` with code `forbidden`)
+and nothing is written. A caller under a mask obligation, on the write or
+on its read of the record, is refused the same way: it cannot send back
+what it was not shown. A merge also needs both reads, because it copies one
+record into the other and answers with the result.
+
+**The review queue** leaves out an item naming a pathway the caller may not
+read or that no longer exists, in `GET /review-queue` and in a
+`deduplicate` answer; its decision endpoint then answers `404`.
+
+**Trails follow the read.** `GET /{pid}/audit` and
+`/{pid}/audit/disclosures` answer a caller who may not read the pathway as
+`GET /{pid}` does (`403`), rather than listing rows without their payloads.
+A deleted pathway is decided on the attributes its row still holds, and its
+trail stays readable. An id that names an enrolment is decided on its
+pathway, and a denial is `404`, as the enrolment's own reads answer; erase
+is the same. `GET /events/recent` leaves out an event about a pathway or
+enrolment the caller may not read, or on which no decision can be made (no
+row, or a payload that does not parse), and blanks the `name` of one masked
+for the caller.
+
+**Bulk jobs, the FHIR `$export` included, act with their submitter's
+rights** on each record. The submitting caller's verified claims are kept in
+`bulk_jobs.params.caller`, without the session id and display name, and no
+endpoint returns them. An import row that matches a stored pathway takes the
+`write` decision on it, in a dry run too; a refusal is an error-report row
+with code `forbidden`. An export leaves out a pathway the submitter may not
+read and masks one that is masked for it, whatever `masking_profile` asked
+for. A job queued with no caller recorded, before this was added, is refused
+every such record while enforcement is on.
+
 ### 6.x Per-clinician utilisation (permitted, not yet buildable)
 
 **Decision 2026-08-25.** Per-person utilisation — recorded effort
@@ -1049,6 +1108,11 @@ and [`tests/outbox_audit.rs`](../tests/outbox_audit.rs) cover the
 durable-bus outbox path and its audit-in-same-transaction property;
 [`tests/enforcement.rs`](../tests/enforcement.rs) is the blanket-guard
 activation proof described above by behaviour rather than by name.
+[`tests/record_level_writes.rs`](../tests/record_level_writes.rs) covers the
+decisions of §6.22, and
+[`tests/erasure_outbox.rs`](../tests/erasure_outbox.rs) what an erasure does
+to the outbox (§12.2); each is its own binary, because the policy and the
+transport are read once per process.
 
 ## 12. Compliance
 
@@ -1168,7 +1232,8 @@ building anything further. Landed 2026-07-27.
   `POST /api/care-pathways/{pid}/erase` tombstones the payload (a valid,
   data-free `CarePathway`, so read paths degrade cleanly), soft-deletes
   the record, sets `transferred` to `NULL` on every `merge_records` row
-  naming it as survivor or duplicate, redacts every audit `snapshot` about it, and appends a
+  naming it as survivor or duplicate, takes its name out of the event
+  outbox, redacts every audit `snapshot` about it, and appends a
   chained `erased` row, **in one transaction**: a failure at any step
   leaves the record exactly as it was, and the `erased` row commits only
   with the erasure it records (the chain's advisory lock is held from
@@ -1183,7 +1248,29 @@ building anything further. Landed 2026-07-27.
   right does not lapse when the record is retired; `payload_erased` is
   `false` only when no such record was ever stored. A failed lookup is an
   error, never an empty erasure. **Destructive** under ABAC (`/erase` is in
-  `DESTRUCTIVE_POST_SUFFIXES`), so `access=write` cannot reach it.
+  `DESTRUCTIVE_POST_SUFFIXES`), so `access=write` cannot reach it, and it
+  takes the record-level decision of §6.22.
+- **Erasure and the event stream** (UPD-4). Every event carries the
+  record's name. In the erasure's transaction, the `event_outbox` rows
+  about the pathway and about its enrolments (whose `linked` and
+  `unlinked` events carry the pathway's name) are deleted where already
+  published, and where still to be sent their `name` becomes
+  `(erased)`; the rest of the envelope, `merged_from` and the edge
+  references included, is kept, because the link graph needs it. After the
+  commit the in-memory stream's entries are renamed the same way, in this
+  process only. An erasure of an id with no record does the same.
+- **Erasure does not cascade through merges** (UPD-4). A merge leaves the
+  content in both records, so the answer's `also_held_by` names every
+  other record connected to this one through merges, in either direction
+  and through any number of steps, that is not itself erased. The caller
+  **must erase each of those for the erasure to be complete.** Doing it
+  automatically would irreversibly destroy another record, and a wrong
+  merge could no longer be undone. The `erased` row's context records
+  how many there were, and `outbox_rows_cleared`.
+- **What an erasure does not reach.** Files a bulk import or export already
+  wrote hold their content until they expire (`expires_at`), and
+  `merge_records.reason` keeps the operator's own free text. The review
+  queue, the search change table and `bulk_jobs` hold no pathway content.
 - **Declarations** ([`src/compliance/mod.rs`](../src/compliance/mod.rs)).
   `CARE_PATHWAY_DATA_RESIDENCY`, `_LAWFUL_BASIS`, `_ART9_CONDITION`, and
   `_TRANSFER_SAFEGUARD` default to `undeclared` rather than to a
@@ -1297,6 +1384,27 @@ the evidence bundle.
 
 ## 13. Tasks (live work queue)
 
+- [x] **UPD-2, UPD-3 and UPD-4 (2026-12-24) — Record-level decisions on
+  writes, merge and delete races, and what an erasure left behind.** Update,
+  delete, merge, erase, the review decision, the masked view, FHIR update
+  and delete, bulk import and export and `$export` took no record-level
+  decision; `/{pid}/audit` and `/audit/disclosures` listed rows to a caller
+  denied the read; and `/events/recent` showed every pathway's name
+  (§6.22). The merge folded payloads read before it held the locks, so it
+  could undo an edit, and wrote its history row after the commit,
+  best-effort; a delete that waited for another delete published a second
+  event (§6.5, §6.8). An erasure left the name in the outbox and the
+  in-memory stream, and did not say that merged records still held the
+  content (§12.2). Tests: `tests/record_level_writes.rs`,
+  `tests/erasure_outbox.rs`, in `tests/requests/care_pathways.rs`
+  `a_merge_keeps_an_edit_that_commits_while_it_waits`,
+  `a_merge_whose_history_row_fails_merges_nothing`,
+  `a_merge_racing_a_delete_is_404_and_writes_nothing` and
+  `a_delete_racing_a_delete_is_404_and_publishes_nothing`, and in
+  `tests/requests/compliance.rs`
+  `an_erasure_names_every_record_that_still_holds_the_content` and
+  `an_erasure_takes_the_name_out_of_recent_events`; each fails with its
+  fix taken out.
 - [x] **2026-12-24 — Erasure, update, merge and masking defects.**
   Erasure looked up only live rows, so a soft-deleted or merged-away
   pathway kept its name and payload while the answer said it was handled,
@@ -1390,8 +1498,8 @@ the evidence bundle.
   case's, it locks under both transports (the memory transport's two
   writes now share a transaction too, with the events and audit rows
   after the commit) and re-checks the survivor as well as the
-  duplicate. `merge_refuses_a_duplicate_retired_after_it_was_read` and
-  `merge_waits_for_a_concurrent_lock_then_fails_closed` failed before.
+  duplicate. The two tests that failed before are now
+  `a_merge_racing_a_delete_is_404_and_writes_nothing` (UPD-3).
 - [x] **SEC-B3: the bulk upsert is serialized per stable key
   (2026-11-08).** The per-row upsert was a plain find-then-write, so two
   importers of one stable key could both create a row. `import_upsert`

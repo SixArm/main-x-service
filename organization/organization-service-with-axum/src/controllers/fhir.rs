@@ -12,6 +12,7 @@
 //! native REST controller (§8). These routes sit behind the blanket
 //! auth+ABAC guard (`/fhir/*` is not on the public allow-list).
 
+use authentication_verifier::Action;
 use axa::AppContext;
 use axa::prelude::{delete, get, post, put};
 use axa::routes::Routes;
@@ -22,12 +23,14 @@ use axum::{
     response::Response,
 };
 use serde::Serialize;
+use sqlx::{Postgres, Transaction};
 
 use crate::auth::MaybeAuthUser;
 use crate::fhir::resources::{FhirBundle, FhirOperationOutcome, FhirOrganization};
 use crate::fhir::search::FhirOrgSearchParams;
 use crate::fhir::{from_fhir_organization, to_fhir_organization};
 use crate::metrics::Metrics;
+use crate::models::ModelError;
 use crate::models::organizations::Model as OrgModel;
 use crate::streaming;
 
@@ -68,6 +71,60 @@ fn fhir_error(status: StatusCode, code: &str, message: impl Into<String>) -> Res
     fhir_json(status, &FhirOperationOutcome::error(code, message))
 }
 
+/// The answer when a record could not be loaded: `500` when the database
+/// failed, `404` for an id that is unknown, deleted, or not an id.
+fn lookup_failed(id: &str, err: &ModelError) -> Response {
+    if let ModelError::Sqlx(e) = err {
+        return fhir_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "exception",
+            e.to_string(),
+        );
+    }
+    fhir_error(
+        StatusCode::NOT_FOUND,
+        "not-found",
+        format!("Organization/{id} not found"),
+    )
+}
+
+/// A refused record-level decision as an `OperationOutcome`: `login` with
+/// no valid token, `forbidden` when the policy says no.
+fn record_refusal((status, reason): (StatusCode, String)) -> Response {
+    let code = if status == StatusCode::UNAUTHORIZED {
+        "login"
+    } else {
+        "forbidden"
+    };
+    fhir_error(status, code, reason)
+}
+
+/// Lock the organization a FHIR write names and take the record-level
+/// decision its REST write takes (UPD-2), on the row the write then
+/// relies on: the open transaction and that row, or the
+/// `OperationOutcome` to answer with.
+#[allow(clippy::result_large_err)]
+async fn lock_for_write(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    action: Action,
+    id: &str,
+) -> std::result::Result<(Transaction<'static, Postgres>, OrgModel), Response> {
+    let failed = |e: ModelError| {
+        fhir_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "exception",
+            e.to_string(),
+        )
+    };
+    let (txn, model) = OrgModel::lock(&ctx.db, id)
+        .await
+        .map_err(|e| lookup_failed(id, &e))?;
+    let org = model.to_org().map_err(failed)?;
+    crate::auth::authorize_record_write(caller, action, &org).map_err(record_refusal)?;
+    Ok((txn, model))
+}
+
 /// `GET /fhir/Organization/{id}` — render a stored organization as a FHIR
 /// `Organization`, or a `404` `OperationOutcome` when the id is unknown.
 async fn read(
@@ -75,12 +132,9 @@ async fn read(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Response {
-    let Ok(model) = OrgModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Organization/{id} not found"),
-        );
+    let model = match OrgModel::find_by_pid(&ctx.db, &id).await {
+        Ok(model) => model,
+        Err(e) => return lookup_failed(&id, &e),
     };
     let org = match model.to_org() {
         Ok(org) => org,
@@ -98,18 +152,11 @@ async fn read(
     // masked record. A no-op with ORGANIZATION_REQUIRE_AUTH off.
     let obligations = match crate::auth::authorize_record(
         &caller,
-        authentication_verifier::Action::Read,
+        Action::Read,
         &crate::auth::organization_resource_attrs(&org),
     ) {
         Ok(obligations) => obligations,
-        Err((status, reason)) => {
-            let code = if status == StatusCode::UNAUTHORIZED {
-                "login"
-            } else {
-                "forbidden"
-            };
-            return fhir_error(status, code, reason);
-        }
+        Err(refusal) => return record_refusal(refusal),
     };
     let org = if crate::auth::is_masked(&obligations) {
         crate::privacy::mask_organization(&org)
@@ -220,24 +267,14 @@ async fn update(
     if let Some(refused) = validation_refusal(&org) {
         return refused;
     }
-    let Ok(model) = OrgModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Organization/{id} not found"),
-        );
+    let (txn, model) = match lock_for_write(&ctx, &caller, Action::Write, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
     // Replace + `Updated` event, atomic under the active transport.
-    let updated = match streaming::update_and_emit(&ctx.db, model, &org, caller.actor()).await {
+    let updated = match streaming::update_and_emit(&ctx.db, txn, model, &org, caller.actor()).await
+    {
         Ok(m) => m,
-        // Deleted between the lookup and the write.
-        Err(crate::models::ModelError::EntityNotFound) => {
-            return fhir_error(
-                StatusCode::NOT_FOUND,
-                "not-found",
-                format!("Organization/{id} not found"),
-            );
-        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -264,16 +301,13 @@ async fn remove(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Response {
-    let Ok(model) = OrgModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Organization/{id} not found"),
-        );
+    let (txn, model) = match lock_for_write(&ctx, &caller, Action::Delete, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
     // Soft-delete + `Deleted` event + audit, atomic under the active
     // transport (audit is written by `streaming::delete_and_emit`).
-    if let Err(e) = streaming::delete_and_emit(&ctx.db, model, caller.actor()).await {
+    if let Err(e) = streaming::delete_and_emit(&ctx.db, txn, model, caller.actor()).await {
         return fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "exception",
@@ -458,4 +492,23 @@ pub fn routes() -> Routes {
         .add("/Organization/{id}", get(read))
         .add("/Organization/{id}", put(update))
         .add("/Organization/{id}", delete(remove))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelError, StatusCode, lookup_failed};
+
+    /// A database that cannot answer is not "not found".
+    #[test]
+    fn a_failed_lookup_is_404_only_when_the_database_answered() {
+        let malformed = ModelError::Any("bad id".into());
+        for err in [ModelError::EntityNotFound, malformed] {
+            assert_eq!(lookup_failed("x", &err).status(), StatusCode::NOT_FOUND);
+        }
+        let outage = ModelError::Sqlx(sqlx::Error::PoolTimedOut);
+        assert_eq!(
+            lookup_failed("x", &outage).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 }

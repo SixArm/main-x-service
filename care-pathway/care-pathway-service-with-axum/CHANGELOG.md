@@ -9,6 +9,48 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — record-level decisions on writes (UPD-2)
+
+- Update, delete, merge, erase and a review decision, and FHIR update and
+  delete, now take the record-level policy decision on the stored pathway. A
+  denial is `403`, and so is a write by a caller for whom the record is masked.
+  A policy on `resource.*` used to govern reads only.
+- `GET /{pid}/masked`, `/{pid}/audit` and `/{pid}/audit/disclosures` answer
+  `403` to a caller who may not read the pathway. The two trails used to list
+  its rows.
+- `GET /events/recent` leaves out pathways and enrolments the caller may not
+  read and blanks the name of a masked one. `GET /review-queue` and
+  `deduplicate` leave out an item naming a pathway the caller may not read.
+- Bulk import refuses a row that would replace a pathway the submitter may not
+  write (`forbidden` in the error report). Bulk export, and the FHIR `$export`,
+  leave out what the submitter may not read and mask what is masked for it,
+  `full` profile included.
+
+### Fixed — a FHIR read during a database outage
+
+- `GET /fhir/PlanDefinition/{id}` answers `500` when the database fails. It
+  answered `404`, which tells a client the record does not exist.
+
+### Fixed — merge and delete races (UPD-3)
+
+- A merge reads both pathways after locking them, so it no longer undoes an edit
+  that committed while it waited.
+- The merge-history row commits with the merge. It used to be written afterwards
+  and its failure only logged.
+- A delete that waited for another delete is `404` and publishes no second
+  `deleted` event.
+
+### Fixed — what an erasure left behind (UPD-4)
+
+- An erasure takes the pathway's name out of the event outbox and the in-memory
+  event stream, journey-link events included. Published outbox rows are deleted;
+  one still to be sent ships with the name `(erased)`.
+- The answer has a new field, `also_held_by`: the records this one was merged
+  with that are not erased and may still hold its content. **The erasure is
+  complete only once each of those has been erased too**; it does not cascade.
+- The `erased` audit row records `outbox_rows_cleared` and the `also_held_by`
+  count.
+
 ### Fixed — erasure, merge, update and masking
 
 - Erasing a pathway that is already deleted or merged away now destroys its stored

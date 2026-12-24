@@ -31,13 +31,14 @@ use std::sync::{Mutex, OnceLock};
 use axa::postgres_sqlx::Db;
 use organization_matcher::Organization;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::models::ModelResult;
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::event_outbox::{Model as OutboxRow, OutboxInsert};
+use crate::models::merge_records::Model as MergeRecordModel;
 use crate::models::organizations::Model as OrgModel;
-use crate::models::{ModelError, ModelResult};
 
 /// The entity this service publishes events for.
 pub const ENTITY: &str = "organization";
@@ -588,18 +589,20 @@ pub async fn create_and_emit(
 
 /// Replace an organization's payload and emit its `Updated` event,
 /// atomically under the active transport (see [`create_and_emit`] for the
-/// two paths). Consumes the fetched `model`.
+/// two paths). `txn` holds the lock on `model`'s row
+/// ([`OrgModel::lock`]), so what the caller decided about that row still
+/// holds; this commits it.
 ///
 /// # Errors
 ///
 /// When the update (or, for `outbox`, the outbox / audit insert) fails.
 pub async fn update_and_emit(
     db: &PgPool,
+    mut txn: Transaction<'static, Postgres>,
     model: OrgModel,
     org: &Organization,
     actor: Option<&str>,
 ) -> ModelResult<OrgModel> {
-    let mut txn = db.begin().await?;
     let (updated, after) = update_on(&mut txn, model, org, actor).await?;
     txn.commit().await?;
     after.run(db).await;
@@ -607,85 +610,76 @@ pub async fn update_and_emit(
 }
 
 /// Soft-delete an organization and emit its `Deleted` event, atomically
-/// under the active transport. Returns the record's `(pid, name)` — captured
-/// before the delete — so the caller can audit and respond.
+/// under the active transport. `txn` holds the lock on `model`'s row
+/// ([`OrgModel::lock`]); this commits it.
 ///
 /// # Errors
 ///
-/// When the soft-delete (or, for `outbox`, the transaction / outbox
-/// insert) fails.
+/// When the soft-delete (or, for `outbox`, the outbox / audit insert)
+/// fails; nothing is written then, and no event is published.
 pub async fn delete_and_emit(
     db: &PgPool,
+    mut txn: Transaction<'static, Postgres>,
     model: OrgModel,
     actor: Option<&str>,
-) -> ModelResult<(Uuid, String)> {
+) -> ModelResult<()> {
     let (pid, name) = (model.pid, model.name.clone());
-    match transport() {
-        EventTransport::Memory => {
-            model.soft_delete(db).await?;
-            publish_with_actor(EventKind::Deleted, &pid.to_string(), &name, actor);
-            audit_best_effort(db, pid, "deleted", actor, None).await;
-        }
-        EventTransport::Outbox => {
-            let mut txn = db.begin().await?;
-            model.soft_delete(&mut *txn).await?;
-            let env = envelope(EventKind::Deleted, &pid.to_string(), &name, actor);
-            OutboxPublisher.publish(&mut *txn, &env).await?;
-            AuditModel::record(&mut *txn, pid, "deleted", actor, None).await?;
-            txn.commit().await?;
-        }
+    let outbox = transport().is_outbox();
+    model.soft_delete(&mut *txn).await?;
+    if outbox {
+        let env = envelope(EventKind::Deleted, &pid.to_string(), &name, actor);
+        OutboxPublisher.publish(&mut *txn, &env).await?;
+        AuditModel::record(&mut *txn, pid, "deleted", actor, None).await?;
+    }
+    txn.commit().await?;
+    if !outbox {
+        publish_with_actor(EventKind::Deleted, &pid.to_string(), &name, actor);
+        audit_best_effort(db, pid, "deleted", actor, None).await;
     }
     // A soft-deleted row is invisible to lookups, so it must stop being a
     // search hit too.
     deindex_best_effort(pid).await;
-    Ok((pid, name))
+    Ok(())
 }
 
 /// Fold a duplicate into a survivor and emit the pair of events (`Merged`
 /// on the survivor, `Deleted` on the duplicate), atomically under the
-/// active transport. Both writes share one transaction under either
-/// transport; under `outbox` the outbox and audit rows join it, and under
-/// `memory` the in-memory events and best-effort audit rows follow the
-/// commit. Returns `(merged_survivor, duplicate_pid, duplicate_name)` for
-/// the caller's merge-record follow-up.
+/// active transport. Both row writes and the merge-history row share
+/// `txn` under either transport; under `outbox` the outbox and audit rows
+/// join it, and under `memory` the in-memory events and best-effort audit
+/// rows follow the commit. Returns the survivor as merged.
 ///
-/// SEC-B5: `main` and `duplicate` were read, unlocked, by the handler
-/// before this runs, so a second merge or a delete could retire either in
-/// between. The transaction first locks both rows `FOR UPDATE`, in pid
-/// order so two opposing merges cannot deadlock, then re-checks that both
-/// are still active. A merge that lost the race fails closed and writes
-/// nothing.
+/// `txn` holds the locks on both rows and `main` and `duplicate` were read
+/// under them ([`OrgModel::lock_pair`]), so the fold uses what is stored
+/// now: a payload read earlier would undo an edit that committed since, and
+/// a merge or delete that retired either row has already been refused.
 ///
 /// # Errors
 ///
-/// [`ModelError::EntityNotFound`] when either row is no longer active
-/// once locked; otherwise when either write (or, for `outbox`, the
-/// outbox / audit inserts) fails. The transaction rolls back the whole
-/// merge on any error.
+/// When a stored payload does not parse, or any write fails. The
+/// transaction rolls back the whole merge.
 pub async fn merge_and_emit(
     db: &PgPool,
+    mut txn: Transaction<'static, Postgres>,
     main: OrgModel,
     duplicate: OrgModel,
-    merged_org: &Organization,
+    reason: Option<&str>,
     actor: Option<&str>,
-) -> ModelResult<(OrgModel, Uuid, String)> {
+) -> ModelResult<OrgModel> {
     let (dup_pid, dup_name) = (duplicate.pid, duplicate.name.clone());
-    let main_pid = main.pid;
     let outbox = transport().is_outbox();
-    let mut txn = db.begin().await?;
-    let mut lock_pids = [main_pid, dup_pid];
-    lock_pids.sort();
-    for pid in lock_pids {
-        OrgModel::lock_for_update(&mut txn, pid).await?;
-    }
-    if !OrgModel::is_active(&mut txn, main_pid).await?
-        || !OrgModel::is_active(&mut txn, dup_pid).await?
-    {
-        txn.rollback().await?;
-        return Err(ModelError::EntityNotFound);
-    }
-    let merged = main.update_data(&mut *txn, merged_org).await?;
+    let folded = crate::merge::merge_orgs(&main.to_org()?, &duplicate.to_org()?);
+    let merged = main.update_data(&mut *txn, &folded.merged).await?;
     duplicate.soft_delete(&mut *txn).await?;
+    MergeRecordModel::record(
+        &mut *txn,
+        merged.pid,
+        dup_pid,
+        reason,
+        actor,
+        Some(folded.transferred),
+    )
+    .await?;
     if outbox {
         let merged_env = merge_envelope(&merged.pid.to_string(), &merged.name, actor, &dup_pid);
         OutboxPublisher.publish(&mut *txn, &merged_env).await?;
@@ -718,9 +712,9 @@ pub async fn merge_and_emit(
     // re-indexed with the merged payload; the duplicate is soft-deleted
     // and leaves the index. Doing only one of the two would let a merged
     // pair keep matching as two records.
-    index_best_effort(merged.pid, merged_org).await;
+    index_best_effort(merged.pid, &folded.merged).await;
     deindex_best_effort(dup_pid).await;
-    Ok((merged, dup_pid, dup_name))
+    Ok(merged)
 }
 
 /// DB-free pins for the event stream: global round-trip + monotonic
