@@ -1,6 +1,9 @@
-# Codeberg CI (Woodpecker).
+# CodeFloe CI (Crow CI, a fork of Woodpecker).
 #
-# `origin` pushes to both Codeberg and GitHub, so both remotes need their
+# Crow looks for `.crow/` and `.crow.yaml` first, then reads this file, so
+# Woodpecker can still run it too.
+#
+# `origin` pushes to both CodeFloe and GitHub, so both remotes need their
 # own pipeline or one of them shows no checks at all. Every step shells out
 # to `scripts/ci-check.sh`, the same entry point `.github/workflows/ci.yml`
 # uses, so the two platforms run byte-identical commands.

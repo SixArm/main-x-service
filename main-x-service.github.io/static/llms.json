@@ -4,7 +4,7 @@
   "notes": "Each crate is self-contained (own REST API, own persistence, own matching algorithm) and shares an architecture and documentation layout, not code. Every subproject's spec/ directory is the single source of truth for that subproject; code conforms to the spec, not the reverse. This file describes the published documentation site (main-x-service.github.io), a curated front door \u2014 not the git checkout; every entry links to its GitHub source since the site itself renders only a handful of overview pages (see \"This site\" below).",
   "repository": [
     "https://github.com/SixArm/main-x-service",
-    "https://codeberg.org/SixArm/main-x-service"
+    "https://codefloe.com/SixArm/main-x-service"
   ],
   "license": {
     "rust_crates": "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-NC-SA-4.0",
@@ -517,7 +517,7 @@
         {
           "title": ".woodpecker.yml",
           "url": "https://github.com/SixArm/main-x-service/blob/main/.woodpecker.yml",
-          "description": "Codeberg CI pipeline \u2014 byte-identical stages to ci.yml"
+          "description": "CodeFloe CI pipeline \u2014 byte-identical stages to ci.yml"
         },
         {
           "title": "scripts/ci-check.sh",

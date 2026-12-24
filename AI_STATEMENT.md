@@ -106,7 +106,7 @@ once:
    or version bump with no behavioural change).
 2. CI is green on both platforms this repository runs it on — the same
    `scripts/ci-check.sh` stages, via GitHub Actions and the
-   Woodpecker/Codeberg mirror (§7).
+   Crow CI/CodeFloe mirror (§7).
 3. The PR description documents what was verified, to the same
    evidence bar [CONTRIBUTING.md](CONTRIBUTING.md)'s "Green gate" asks
    of any contributor.

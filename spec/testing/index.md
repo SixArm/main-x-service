@@ -405,7 +405,7 @@ crate runs; what actually drives **family-wide** CI is the root
 no root `Cargo.toml` and so nothing can `--workspace` across the whole
 tree. `scripts/ci-crates.sh` discovers all 25 crates and their 16 `fuzz/` sub-crates and feeds them to
 `scripts/ci-check.sh`, which both `.github/workflows/ci.yml` and
-`.woodpecker.yml` (Codeberg) call identically, stage by stage: `fmt`,
+`.woodpecker.yml` (CodeFloe) call identically, stage by stage: `fmt`,
 `docs`, `clippy`, `test`, `test-db`, `deny`, `evidence`, `fuzz`, `msrv`,
 `bench`. See the root [`AGENTS.md`](../../AGENTS.md) "Continuous
 integration" section for the full stage table and how to run any stage

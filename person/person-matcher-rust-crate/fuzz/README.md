@@ -42,7 +42,7 @@ with `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>`.
 ## CI
 
 `.github/workflows/fuzz.yml` (GitHub) and the `fuzz-smoke` step in
-`.woodpecker.yml` (Codeberg) run every target in every matcher's `fuzz/`
+`.woodpecker.yml` (CodeFloe) run every target in every matcher's `fuzz/`
 crate — plus authentication-verifier's and person's bulk-import parser —
 for a short, fixed time bound (`FUZZ_SECONDS`, default 30s per target)
 via `scripts/ci-check.sh fuzz [crate-path]`. This is a **smoke run**, not

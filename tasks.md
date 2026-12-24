@@ -8671,7 +8671,7 @@ then protect.
   `spec/local-ci` §6. Also verify the Woodpecker change-aware half, which
   its own header calls unverified. Depends: nothing.
 - [ ] **LCI-7 (L)** Self-hosted Woodpecker/Forgejo runner on a dedicated
-  machine/VM linked to Codeberg: ephemeral containers per job, no secrets
+  machine/VM linked to CodeFloe: ephemeral containers per job, no secrets
   for fork PRs, never the dev laptop (`spec/local-ci` §5). Needs a named
   owner and a machine — split before starting. Depends: LCI-1..LCI-5
   stable, LCI-6.
@@ -8708,6 +8708,13 @@ then protect.
   `llms.txt` / `llms.json`. `llms.json` still called the services
   loco.rs in four places, where `llms.txt` already said axa; fixed.
   Both stay under 40 KB (12,140 and 17,892 bytes).
+- [ ] **LCI-11 (S)** Finish the move from Codeberg to CodeFloe (2026-12-24).
+  The files and the push address name `SixArm/main-x-service` on CodeFloe, but
+  the organization and repository do not exist there yet, so its links answer
+  `404`. Create both, push, then activate the repository at `ci.codefloe.com`.
+  `.woodpecker.yml` has never run there, and may not fit the free minutes or
+  the 120-minute limit (`spec/local-ci` §1): measure one run before leaving it
+  on for every push.
 
 Suggested order: LCI-1 → LCI-2 → LCI-9 → LCI-3 → LCI-6 → LCI-5 → LCI-4 →
 LCI-8 → LCI-10 → LCI-7. The first three are what would have caught this

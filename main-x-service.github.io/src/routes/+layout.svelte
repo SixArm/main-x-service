@@ -152,7 +152,7 @@
     <footer>
         <p>
             <a href="https://github.com/SixArm/main-x-service">GitHub</a> ·
-            <a href="https://codeberg.org/SixArm/main-x-service">Codeberg</a> ·
+            <a href="https://codefloe.com/SixArm/main-x-service">CodeFloe</a> ·
             source published from the
             <code>main-x-service.github.io/</code> subproject via
             <code>git subtree</code>.

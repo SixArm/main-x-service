@@ -178,7 +178,7 @@ for the site's own scope.
 
 ## Continuous integration
 
-Both remotes run the same checks, because `origin` pushes to Codeberg
+Both remotes run the same checks, because `origin` pushes to CodeFloe
 **and** GitHub: `.github/workflows/ci.yml` and `.woodpecker.yml`. Every
 step shells out to `scripts/ci-check.sh`, so the two platforms run
 byte-identical commands — a check that only fails on one platform is a

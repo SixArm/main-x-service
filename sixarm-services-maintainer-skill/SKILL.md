@@ -129,7 +129,7 @@ scripts/ci-check.sh test-db  <crate>     # cargo test -- --ignored, against Post
 scripts/ci-check.sh bench    <crate>     # cargo bench --no-run (benches compile+link)
 ```
 
-Every stage shells out through `scripts/ci-crates.sh` so Codeberg
+Every stage shells out through `scripts/ci-crates.sh` so CodeFloe
 (`.woodpecker.yml`) and GitHub (`.github/workflows/ci.yml`) run
 byte-identical commands. Verify independently rather than trusting a
 port compiled the first time — a clean `cargo build` does not imply
@@ -169,7 +169,7 @@ decided, outward step. Each subproject keeps its own `CHANGELOG.md`; the root
 specs live in the root `spec/` (for example `local-ci`, `rust-msrv-n-minus-2`,
 `monorepo-github-pages`, `tech-stack`, `testing`); the docs site subtree
 (`main-x-service.github.io/`) publishes with `make github-pages`. CI runs on
-GitHub (`.github/workflows/ci.yml`, `fuzz.yml`) and Codeberg (`.woodpecker.yml`).
+GitHub (`.github/workflows/ci.yml`, `fuzz.yml`) and CodeFloe (`.woodpecker.yml`).
 
 ## Family-wide conventions that are easy to violate by accident
 

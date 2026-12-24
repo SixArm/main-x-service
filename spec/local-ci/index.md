@@ -1,7 +1,7 @@
 # Local CI/CD — run the gate on our own machines first
 
 Goal: make the **local machine the primary place the full gate runs**, and
-treat hosted CI (GitHub Actions, Codeberg Woodpecker) as a mirror and
+treat hosted CI (GitHub Actions, CodeFloe Crow CI) as a mirror and
 backstop rather than the only place a check ever executes. Hosted CI is
 unreliable and metered; the checks themselves are not — they are already
 shell scripts.
@@ -25,7 +25,7 @@ shell scripts.
   crate and front-end lists to what a diff affects, and fails *open*.
 - **Local databases.** `scripts/test-db.sh` + a `compose.test.yaml` per
   service stand up the same Postgres 18 CI uses, under Podman.
-- **Two pipelines already.** `origin` pushes to Codeberg and GitHub, so we
+- **Two pipelines already.** `origin` pushes to CodeFloe and GitHub, so we
   already depend on neither being the only one.
 
 **What the evidence says about hosted CI (measured this session, not
@@ -60,12 +60,14 @@ assumed):**
   if the repository goes private, if larger/arm runners are used, or if
   the self-hosted-runner charge returns — keep the design cost-robust,
   but do not oversell it as a saving.
-- Codeberg's **Forgejo Actions** runners are open to everyone with default
-  anti-abuse limits; hosted **Woodpecker** needs an approved per-account
-  access request, a public free/libre repository, and frugal resource use
-  (cap Rust builds with `-j`). Codeberg also allows linking a
-  self-hosted Woodpecker instance. (Source:
-  [Codeberg CI docs](https://docs.codeberg.org/ci/).)
+- CodeFloe offers **Crow CI** (a Woodpecker fork that still reads
+  `.woodpecker.yml`) and **Forgejo Actions**. An account or organization gets
+  **2,500 CI minutes a month** across both; past that, new jobs do not start.
+  A step container gets 7 GiB and at most four cores, and a pipeline at most
+  120 minutes. Jobs on our own runners are not counted. Our pipeline builds
+  every crate in one run on each push, so it may not fit (LCI-11). (Sources,
+  read 2026-12-24: [quotas](https://docs.codefloe.com/usage-quotas/),
+  [hardware](https://docs.codefloe.com/cicd/hardware/).)
 
 **Honest limits of "local":**
 
@@ -106,7 +108,7 @@ assumed):**
 | **B. Attested local results** | After a green full run, post a commit status (or sign a note) for that SHA so hosted branch protection / reviewers can see it. | **Adopt second.** Turns A from private habit into evidence. Needs a trust decision (§4). |
 | **C. Container parity** | Run the same `ci-check.sh` inside the pinned CI image (`rust:1.100-bookworm`, `node:26-bookworm`) under Podman, optionally `--platform linux/amd64`. | **Adopt third.** Closes the Linux/arch gap. amd64 emulation on Apple Silicon is slow — use it for a nightly/full run, not every push. |
 | **D. `woodpecker-cli exec`** | Run the existing `.woodpecker.yml` from a checkout. Official docs show `docker` and `local` backends; **no Podman backend is documented**. | **Evaluate** (LCI-6). Possible via Podman's Docker-compatible socket — **unverified**. Value: reproduces the real pipeline file, catching YAML drift. Secrets are passed explicitly, not pulled. |
-| **E. Self-hosted Woodpecker/Forgejo runner** | An agent on an always-on box (home server/VPS) linked to Codeberg. | **Adopt when the above is stable.** Moves the metered/queued part off shared infrastructure while keeping the pipeline file. Costs a machine to run and secure. |
+| **E. Self-hosted Woodpecker/Forgejo runner** | An agent on an always-on box (home server/VPS) linked to CodeFloe. | **Adopt when the above is stable.** Moves the metered/queued part off shared infrastructure while keeping the pipeline file. Costs a machine to run and secure. |
 | **F. Self-hosted GitHub runner** | Register our own runner for `ci.yml`. | **Defer.** Free *today*, but exposed to GitHub's postponed-not-cancelled charge, and a runner on a public repo executing PR code is a security risk (§5). |
 | **G. Dagger / Nix / Bazel** | A portable pipeline engine or hermetic build system. | **Reject for now.** `dagger` is installed locally but adds an engine dependency and a second pipeline language over scripts that already work; the problem here is *not running* checks, not *describing* them. Revisit if the scripts outgrow shell. |
 | **H. `act` (run GitHub Actions locally)** | Executes workflow YAML in Docker. | **Reject.** Our workflows are thin wrappers over `ci-check.sh`; running the script directly is more faithful and cheaper. |
@@ -229,7 +231,7 @@ refused, never passed.
   Emulation costs about 3× for a compile-heavy run. A single crate is
   tolerable on demand; the whole tree, with `test`, is an overnight job.
   One host, one crate each: not a benchmark.
-- **What it found at once:** the Codeberg front-end step ran `corepack`, which
+- **What it found at once:** the `.woodpecker.yml` front-end step ran `corepack`, which
   `node:26-bookworm` does not have (Node 25 dropped it), so that step could not
   have run. It now installs the pinned pnpm with npm.
 
@@ -274,4 +276,5 @@ refused, never passed.
 - Replacing hosted CI or removing `.github/workflows/ci.yml` /
   `.woodpecker.yml`. They stay as the independent second opinion.
 - A new pipeline language or build system (see option G).
-- Moving the code host. Codeberg + GitHub mirroring is unchanged.
+- Moving the code host. Local CI needs no particular host: replacing
+  Codeberg with CodeFloe (2026-12-24) changed nothing above.

@@ -4,7 +4,7 @@
   "notes": "Each crate is self-contained (own REST API, own persistence, own matching algorithm) and shares an architecture and documentation layout, not code. Every subproject's spec/ directory is the single source of truth for that subproject; code conforms to the spec, not the reverse.",
   "repository": [
     "https://github.com/SixArm/main-x-service",
-    "https://codeberg.org/SixArm/main-x-service"
+    "https://codefloe.com/SixArm/main-x-service"
   ],
   "license": {
     "rust_crates": "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-NC-SA-4.0",
@@ -145,7 +145,7 @@
       "title": "Continuous integration & policy",
       "items": [
         { "title": ".github/workflows/ci.yml", "url": ".github/workflows/ci.yml", "description": "GitHub CI pipeline (fmt, clippy, test, test-db, deny, evidence, fuzz, msrv, bench)" },
-        { "title": ".woodpecker.yml", "url": ".woodpecker.yml", "description": "Codeberg CI pipeline — byte-identical stages to ci.yml" },
+        { "title": ".woodpecker.yml", "url": ".woodpecker.yml", "description": "CodeFloe CI pipeline — byte-identical stages to ci.yml" },
         { "title": "scripts/ci-check.sh", "url": "scripts/ci-check.sh", "description": "Run any CI stage locally, exactly as CI runs it" },
         { "title": "spec/local-ci", "url": "spec/local-ci/index.md", "description": "The local gate (scripts/ci-local.sh fast|full) and the opt-in pre-push hook (scripts/install-hooks.sh)" },
         { "title": "ci/msrv.txt", "url": "ci/msrv.txt", "description": "The declared Minimum Supported Rust Version (current stable minus two)" },

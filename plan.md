@@ -414,7 +414,7 @@ stitched journeys generally.
   on touched crates. Front-ends: `pnpm check` + `pnpm test` + `pnpm build`.
 - **Workflow**: branch from `main` per task (or small task group) →
   verify → commit (`Co-Authored-By` trailer per repo convention) → push
-  (origin mirrors to Codeberg + GitHub) → `--no-ff` merge to `main` →
+  (origin mirrors to CodeFloe + GitHub) → `--no-ff` merge to `main` →
   delete the branch. Never commit directly to `main`.
 - **Three-part changes**: behavioural change = spec §13 edit + code +
   tests, in the same commit/branch; plus the crate CHANGELOG.

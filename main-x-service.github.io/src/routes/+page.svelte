@@ -46,7 +46,7 @@
 
 <ul>
     <li><a href="https://github.com/SixArm/main-x-service">Source on GitHub</a></li>
-    <li><a href="https://codeberg.org/SixArm/main-x-service">Source on Codeberg</a></li>
+    <li><a href="https://codefloe.com/SixArm/main-x-service">Source on CodeFloe</a></li>
     <li><a href="https://github.com/SixArm/main-x-service/blob/main/llms.txt">llms.txt</a> / <a href="https://github.com/SixArm/main-x-service/blob/main/llms.json">llms.json</a> — a curated, size-bounded map of the repo for AI agents</li>
 </ul>
 

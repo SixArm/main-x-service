@@ -43,7 +43,7 @@ family's operator-front-end concerns.
   (inert while nested in the monorepo; becomes the live Pages-deploy
   workflow once `git subtree split` promotes this directory to its own
   repo root).
-- R5: Every page links back to the real GitHub/Codeberg source rather
+- R5: Every page links back to the real GitHub/CodeFloe source rather
   than re-hosting content that would drift.
 
 ## 4. Design

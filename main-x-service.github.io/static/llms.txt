@@ -124,7 +124,7 @@ Each crate is self-contained (own REST API, own persistence, own matching algori
 ## Continuous integration & policy
 
 - [.github/workflows/ci.yml](https://github.com/SixArm/main-x-service/blob/main/.github/workflows/ci.yml): GitHub CI pipeline (fmt, clippy, test, test-db, deny, evidence, fuzz, msrv, bench)
-- [.woodpecker.yml](https://github.com/SixArm/main-x-service/blob/main/.woodpecker.yml): Codeberg CI pipeline — byte-identical stages to ci.yml
+- [.woodpecker.yml](https://github.com/SixArm/main-x-service/blob/main/.woodpecker.yml): CodeFloe CI pipeline — byte-identical stages to ci.yml
 - [scripts/ci-check.sh](https://github.com/SixArm/main-x-service/blob/main/scripts/ci-check.sh): Run any CI stage locally, exactly as CI runs it
 - [ci/msrv.txt](https://github.com/SixArm/main-x-service/blob/main/ci/msrv.txt): The declared Minimum Supported Rust Version (current stable minus two)
 - [ci/db-suites.txt](https://github.com/SixArm/main-x-service/blob/main/ci/db-suites.txt): The allowlist of crates whose --ignored Postgres suite runs in CI
