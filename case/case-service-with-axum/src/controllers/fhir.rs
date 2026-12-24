@@ -98,12 +98,9 @@ async fn read(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Response {
-    let Ok(model) = CaseModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Task/{id} not found"),
-        );
+    let model = match CaseModel::find_by_pid(&ctx.db, &id).await {
+        Ok(model) => model,
+        Err(e) => return lookup_failed(&id, &e),
     };
     let case = match model.to_case() {
         Ok(case) => case,
@@ -184,6 +181,55 @@ fn authorized_write(caller: &MaybeAuthUser, action: Action, stored: &Case) -> Re
         })
 }
 
+/// The answer when a lookup by id fails: `404` for an unknown or malformed
+/// id, `500` when the database could not answer, since "not found" would be
+/// a claim about the record.
+fn lookup_failed(id: &str, err: &crate::models::ModelError) -> Response {
+    if let crate::models::ModelError::Sqlx(e) = err {
+        return fhir_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "exception",
+            e.to_string(),
+        );
+    }
+    fhir_error(
+        StatusCode::NOT_FOUND,
+        "not-found",
+        format!("Task/{id} not found"),
+    )
+}
+
+/// A `500` for a write that failed on the database.
+fn write_failed(err: &dyn std::error::Error) -> Response {
+    fhir_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "exception",
+        err.to_string(),
+    )
+}
+
+/// Open the write's transaction, lock the live case `id` on it, and take
+/// the record-level decision on the locked row, so a change that commits
+/// first is decided on. The caller writes on the transaction and commits.
+///
+/// `404` for an unknown id or a case deleted while this waited; `403` /
+/// `401` when refused.
+#[allow(clippy::result_large_err)]
+async fn lock_for_write(
+    ctx: &AppContext,
+    caller: &MaybeAuthUser,
+    action: Action,
+    id: &str,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, CaseModel), Response> {
+    let mut txn = ctx.db.begin().await.map_err(|e| write_failed(&e))?;
+    let model = CaseModel::find_and_lock(&mut txn, id)
+        .await
+        .map_err(|e| lookup_failed(id, &e))?;
+    let stored = model.to_case().map_err(|e| write_failed(&e))?;
+    authorized_write(caller, action, &stored)?;
+    Ok((txn, model))
+}
+
 async fn create(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
@@ -259,46 +305,21 @@ async fn update(
     if let Err(refused) = validated(&case) {
         return refused;
     }
-    let Ok(model) = CaseModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Task/{id} not found"),
-        );
+    let (mut txn, model) = match lock_for_write(&ctx, &caller, Action::Write, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
-    let stored = match model.to_case() {
-        Ok(stored) => stored,
-        Err(e) => {
-            return fhir_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "exception",
-                e.to_string(),
-            );
-        }
+    let (updated, after) = match streaming::update_on(&mut txn, model, &case, caller.actor()).await
+    {
+        Ok(written) => written,
+        Err(e) => return write_failed(&e),
     };
-    if let Err(refused) = authorized_write(&caller, Action::Write, &stored) {
-        return refused;
+    if let Err(e) = txn.commit().await {
+        return write_failed(&e);
     }
-    let updated = match streaming::update_and_emit(&ctx.db, model, &case, caller.actor()).await {
-        Ok(m) => m,
-        // Deleted between the lookup and the write.
-        Err(crate::models::ModelError::EntityNotFound) => {
-            return fhir_error(
-                StatusCode::NOT_FOUND,
-                "not-found",
-                format!("Task/{id} not found"),
-            );
-        }
-        Err(e) => {
-            return fhir_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "exception",
-                e.to_string(),
-            );
-        }
-    };
+    after.run(&ctx.db).await;
     Metrics::global().case_updated_total.inc();
-    // Audit is written by `streaming::update_and_emit` (see `create`).
+    // Audit is written by `streaming` (see `create`).
     let resource = to_fhir_task(
         &case,
         &updated.pid.to_string(),
@@ -314,34 +335,19 @@ async fn remove(
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Response {
-    let Ok(model) = CaseModel::find_by_pid(&ctx.db, &id).await else {
-        return fhir_error(
-            StatusCode::NOT_FOUND,
-            "not-found",
-            format!("Task/{id} not found"),
-        );
+    let (mut txn, model) = match lock_for_write(&ctx, &caller, Action::Delete, &id).await {
+        Ok(locked) => locked,
+        Err(refused) => return refused,
     };
-    let stored = match model.to_case() {
-        Ok(stored) => stored,
-        Err(e) => {
-            return fhir_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "exception",
-                e.to_string(),
-            );
-        }
+    // Audit is written by `streaming` (see `create`).
+    let after = match streaming::delete_on(&mut txn, model, caller.actor()).await {
+        Ok(after) => after,
+        Err(e) => return write_failed(&e),
     };
-    if let Err(refused) = authorized_write(&caller, Action::Delete, &stored) {
-        return refused;
+    if let Err(e) = txn.commit().await {
+        return write_failed(&e);
     }
-    // Audit is written by `streaming::delete_and_emit` (see `create`).
-    if let Err(e) = streaming::delete_and_emit(&ctx.db, model, caller.actor()).await {
-        return fhir_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "exception",
-            e.to_string(),
-        );
-    }
+    after.run(&ctx.db).await;
     Metrics::global().case_deleted_total.inc();
     fhir_response(StatusCode::NO_CONTENT, Vec::new(), None)
 }
@@ -457,6 +463,23 @@ pub fn routes() -> Routes {
 
 #[cfg(test)]
 mod tests {
+    use super::{StatusCode, lookup_failed};
+    use crate::models::ModelError;
+
+    /// A database that cannot answer is not "not found".
+    #[test]
+    fn a_failed_lookup_is_404_only_when_the_database_answered() {
+        let malformed = ModelError::Any("bad id".into());
+        for err in [ModelError::EntityNotFound, malformed] {
+            assert_eq!(lookup_failed("x", &err).status(), StatusCode::NOT_FOUND);
+        }
+        let outage = ModelError::Sqlx(sqlx::Error::PoolTimedOut);
+        assert_eq!(
+            lookup_failed("x", &outage).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
     /// The `CapabilityStatement` search params match the params the
     /// service actually supports (`FhirTaskSearchParams`) and the spec's
     /// declared set — a drift guard between the doc and the routes.

@@ -24,6 +24,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The audit trail and the merge history no longer show case payloads to a caller
   who may read the case only masked, or not at all: `snapshot` and
   `transferred` are `null`.
+- `GET /api/cases/events/recent` no longer shows a caller the titles of cases it
+  may not read. With `CASE_REQUIRE_AUTH` on, events about such a case, or one
+  that is erased or gone, are left out, and `name` is blank where the caller may
+  read the case only masked.
+- An update or a delete, over REST and FHIR, now takes its record-level decision
+  on the case as locked for the write. Before, a case closed just before the
+  write could still be changed by a caller who may not change a closed case.
+- A FHIR read, update or delete answers `500`, not `404`, when the database
+  cannot look the case up.
+- A merge now reads both cases under its locks, so an edit that commits just
+  before it is kept, and its history row commits with it: if that row cannot be
+  written, nothing is merged.
+- A delete that lost a race to another is `404`, over REST and FHIR, and is no
+  longer reported twice. Linking a case that has just been deleted, or
+  withdrawing an edge twice, is `404` too.
+- Erasure now clears the case's title from the event outbox and the
+  recent-events buffer, and the free-text `role` of its links and `reason` of
+  its merges.
+- Erasure now emits `unlinked` for each link it withdraws and `deleted` for a
+  case that was live. Before, the link-graph kept showing the person as the
+  subject of the case until its next reconciliation.
+
+### Added — `also_held_by` on an erasure
+
+- The answer to `POST /api/cases/{pid}/erase` lists the other cases that merges
+  connect to this one and that are not themselves erased. They may still hold the
+  same content. Erase each of them too: until then the erasure is not complete.
 
 ### Removed — an unused dependency
 

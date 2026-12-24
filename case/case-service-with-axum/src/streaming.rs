@@ -13,7 +13,7 @@
 //!   write and its event commit or roll back together (no committed
 //!   change without its event, and vice versa). The transaction-aware
 //!   write+emit path is exposed as [`create_and_emit`] /
-//!   [`update_and_emit`] / [`delete_and_emit`] / [`merge_and_emit`], which
+//!   [`update_on`] / [`delete_on`] / [`merge_on`], which
 //!   both the native and FHIR controllers call so neither has to know the
 //!   transport. Phase 3 (the Fluvio relay worker) is roadmap.
 //!
@@ -34,11 +34,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::compliance::erasure::TOMBSTONE_TITLE;
+use crate::models::ModelResult;
 use crate::models::audit_logs::Model as AuditModel;
 use crate::models::cases::Model as CaseModel;
 use crate::models::entity_links::{Model as EntityLinkModel, NewEdge};
 use crate::models::event_outbox::{Model as OutboxRow, OutboxInsert};
-use crate::models::{ModelError, ModelResult};
 
 /// Envelope schema version (§4). Bumped only on a breaking change to the
 /// envelope shape; additive fields do not bump it.
@@ -167,6 +168,23 @@ pub struct InMemoryPublisher {
 }
 
 impl InMemoryPublisher {
+    /// Replace the label of every buffered event about `pid` with `name`,
+    /// and clear an edge's free-text `role`: the buffer's half of an
+    /// erasure. A poisoned lock is recovered, not skipped, or the title
+    /// would stay readable.
+    fn relabel(&self, pid: &str, name: &str) {
+        let mut buf = self
+            .buffer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for env in buf.iter_mut().filter(|env| env.pid == pid) {
+            env.name = name.to_string();
+            if let Some(role) = env.data.as_mut().and_then(|data| data.get_mut("role")) {
+                *role = serde_json::Value::Null;
+            }
+        }
+    }
+
     /// Create an empty publisher.
     #[must_use]
     pub fn new() -> Self {
@@ -443,7 +461,7 @@ pub(crate) async fn deindex_best_effort(pid: Uuid) {
 /// What a write made on a caller's transaction still owes once that
 /// transaction commits: under `memory`, the event and the best-effort
 /// audit row; under both transports, the search index. Returned by
-/// [`create_on`] and [`update_on`].
+/// [`create_on`], [`update_on`] and [`delete_on`].
 ///
 /// None of it may happen before the commit. An event or an index entry
 /// for a row a rolled-back transaction never wrote would advertise a
@@ -459,12 +477,13 @@ pub struct AfterCommit {
     pid: Uuid,
     /// The written row's title, the envelope's label.
     title: String,
-    /// The written row's payload, the audit snapshot.
-    snapshot: serde_json::Value,
+    /// The written row's payload, the audit snapshot; none for a delete.
+    snapshot: Option<serde_json::Value>,
     /// The acting user, if any.
     actor: Option<String>,
-    /// The case as written, for the search index.
-    case: Case,
+    /// The case as written, for the search index; none for a delete,
+    /// which takes it out of the index.
+    case: Option<Case>,
 }
 
 impl AfterCommit {
@@ -474,9 +493,12 @@ impl AfterCommit {
         if !transport().is_outbox() {
             let actor = self.actor.as_deref();
             publish_with_actor(self.kind, &self.pid.to_string(), &self.title, actor);
-            audit_best_effort(db, self.pid, self.action, actor, Some(self.snapshot)).await;
+            audit_best_effort(db, self.pid, self.action, actor, self.snapshot).await;
         }
-        index_best_effort(self.pid, &self.case).await;
+        match &self.case {
+            Some(case) => index_best_effort(self.pid, case).await,
+            None => deindex_best_effort(self.pid).await,
+        }
     }
 }
 
@@ -520,16 +542,18 @@ pub async fn create_on(
         action: "created",
         pid: model.pid,
         title: model.title.clone(),
-        snapshot: model.data.clone(),
+        snapshot: Some(model.data.clone()),
         actor: actor.map(str::to_string),
-        case: case.clone(),
+        case: Some(case.clone()),
     };
     Ok((model, after))
 }
 
 /// Replace a case's payload on the caller's open transaction `conn`,
 /// with its `Updated` outbox and audit rows on the same transaction under
-/// `outbox` (see [`create_on`]). Consumes the fetched `model`.
+/// `outbox` (see [`create_on`]). Consumes the fetched `model`, which a
+/// caller that authorizes on it reads with [`CaseModel::lock_live`] on
+/// `conn`, so the row decided on is the row replaced.
 ///
 /// # Errors
 ///
@@ -563,9 +587,9 @@ pub async fn update_on(
         action: "updated",
         pid: updated.pid,
         title: updated.title.clone(),
-        snapshot: updated.data.clone(),
+        snapshot: Some(updated.data.clone()),
         actor: actor.map(str::to_string),
-        case: case.clone(),
+        case: Some(case.clone()),
     };
     Ok((updated, after))
 }
@@ -594,172 +618,234 @@ pub async fn create_and_emit(
     Ok(model)
 }
 
-/// Replace a case's payload and emit its `Updated` event, atomically
-/// under the active transport (see [`create_and_emit`] for the two
-/// paths). Consumes the fetched `model`.
+/// Soft-delete a case on the caller's open transaction `conn`, with its
+/// `Deleted` outbox and audit rows on the same transaction under `outbox`
+/// (see [`create_on`]).
+///
+/// `model` must have been read with [`CaseModel::lock_live`] on `conn`, so
+/// the row decided on is the row deleted, and the digest covers its latest
+/// payload.
 ///
 /// # Errors
 ///
-/// When the update (or, for `outbox`, the outbox / audit insert) fails.
-pub async fn update_and_emit(
-    db: &PgPool,
-    model: CaseModel,
-    case: &Case,
-    actor: Option<&str>,
-) -> ModelResult<CaseModel> {
-    let mut txn = db.begin().await?;
-    let (updated, after) = update_on(&mut txn, model, case, actor).await?;
-    txn.commit().await?;
-    after.run(db).await;
-    Ok(updated)
-}
-
-/// Soft-delete a case and emit its `Deleted` event, atomically under the
-/// active transport. Returns the record's `(pid, title)` — captured before
-/// the delete — so the caller can audit and respond.
-///
-/// # Errors
-///
-/// When the soft-delete (or, for `outbox`, the transaction / outbox
+/// [`ModelError::EntityNotFound`] when the case is no longer live;
+/// otherwise when the soft-delete (or, for `outbox`, the outbox / audit
 /// insert) fails.
-pub async fn delete_and_emit(
-    db: &PgPool,
+///
+/// [`ModelError::EntityNotFound`]: crate::models::ModelError::EntityNotFound
+pub async fn delete_on(
+    conn: &mut PgConnection,
     model: CaseModel,
     actor: Option<&str>,
-) -> ModelResult<(Uuid, String)> {
-    let (pid, title) = (model.pid, model.title.clone());
-    match transport() {
-        EventTransport::Memory => {
-            model.soft_delete(db).await?;
-            publish_with_actor(EventKind::Deleted, &pid.to_string(), &title, actor);
-            audit_best_effort(db, pid, "deleted", actor, None).await;
-        }
-        EventTransport::Outbox => {
-            let mut txn = db.begin().await?;
-            model.soft_delete(&mut *txn).await?;
-            let env = envelope(EventKind::Deleted, &pid.to_string(), &title, actor);
-            OutboxPublisher.publish(&mut *txn, &env).await?;
-            AuditModel::record(&mut *txn, pid, "deleted", actor, None).await?;
-            txn.commit().await?;
-        }
+) -> ModelResult<AfterCommit> {
+    let deleted = model.soft_delete(&mut *conn).await?;
+    if transport().is_outbox() {
+        let env = envelope(
+            EventKind::Deleted,
+            &deleted.pid.to_string(),
+            &deleted.title,
+            actor,
+        );
+        OutboxPublisher.publish(&mut *conn, &env).await?;
+        AuditModel::record(&mut *conn, deleted.pid, "deleted", actor, None).await?;
     }
-    // A soft-deleted row is invisible to lookups, so it must stop being
-    // a search hit too.
-    deindex_best_effort(pid).await;
-    Ok((pid, title))
+    Ok(AfterCommit {
+        kind: EventKind::Deleted,
+        action: "deleted",
+        pid: deleted.pid,
+        title: deleted.title,
+        snapshot: None,
+        actor: actor.map(str::to_string),
+        case: None,
+    })
 }
 
-/// Fold a duplicate into a survivor and emit the pair of events (`Merged`
-/// on the survivor, `Deleted` on the duplicate), atomically under the
-/// active transport. Both writes share one transaction under either
-/// transport; under `outbox` the outbox and audit rows join it, and under
-/// `memory` the in-memory events and best-effort audit rows follow the
-/// commit. Returns `(merged_survivor, duplicate_pid, duplicate_title)`
-/// for the caller's merge-record follow-up.
+/// What [`merge_on`] still owes once the caller's transaction commits:
+/// under `memory`, the events and the best-effort audit rows; under both
+/// transports, the search index.
+#[must_use = "run it once the caller's transaction has committed"]
+pub struct AfterMerge {
+    /// The survivor as stored.
+    merged: CaseModel,
+    /// The survivor's payload, for the search index.
+    merged_case: Case,
+    /// The retired duplicate's pid.
+    dup_pid: Uuid,
+    /// One event and audit row per write, in order: the envelope, its
+    /// record, the audit action and the snapshot.
+    events: Vec<(Envelope, Uuid, &'static str, Option<serde_json::Value>)>,
+    /// The acting user, if any.
+    actor: Option<String>,
+}
+
+impl AfterMerge {
+    /// Run the side effects. Call only after the merge has committed;
+    /// dropping it on a rollback is correct.
+    pub async fn run(self, db: &PgPool) {
+        if !transport().is_outbox() {
+            for (env, pid, action, snapshot) in self.events {
+                publisher().publish(env);
+                audit_best_effort(db, pid, action, self.actor.as_deref(), snapshot).await;
+            }
+        }
+        // The survivor absorbed the duplicate's title and identifiers, so
+        // it is re-indexed with the merged payload; the duplicate is
+        // soft-deleted and leaves the index. Doing only one of the two
+        // would let a merged pair keep matching as two records.
+        index_best_effort(self.merged.pid, &self.merged_case).await;
+        deindex_best_effort(self.dup_pid).await;
+    }
+}
+
+/// Fold a duplicate into a survivor on the caller's open transaction
+/// `conn`, with the events (`Merged` on the survivor, `Deleted` on the
+/// duplicate, then one per cross-service edge) and their audit rows on the
+/// same transaction under `outbox`. The caller writes the merge-history
+/// row, commits, then runs the returned [`AfterMerge`].
 ///
-/// SEC-B5 (CS-M1): `main` and `duplicate` were read, unlocked, by the
-/// handler before this runs, so a second merge could retire either in
-/// between. Under both transports the transaction first locks both rows
-/// `FOR UPDATE`, in pid order so two opposing merges cannot deadlock,
-/// then re-checks that both are still active. A merge that lost the race
-/// fails closed with [`ModelError::EntityNotFound`] and writes nothing,
-/// rather than folding a retired duplicate's data into the survivor or
-/// writing the merge into a survivor that is itself gone. This used to
-/// happen only under `outbox`, and checked only the duplicate.
+/// `main` and `duplicate` must have been read with
+/// [`CaseModel::lock_live`] on `conn`, in pid order, and `merged_case`
+/// folded from them: an edit committed after an unlocked read would be
+/// lost from the survivor, or the merge written into a retired one.
 ///
 /// # Errors
 ///
-/// [`ModelError::EntityNotFound`] when either row is no longer active
-/// once locked; otherwise when either write (or, for `outbox`, the
-/// outbox / audit inserts) fails. The transaction rolls back the whole
-/// merge on any error.
-pub async fn merge_and_emit(
-    db: &PgPool,
+/// When either write (or, for `outbox`, an outbox / audit insert) fails.
+pub async fn merge_on(
+    conn: &mut PgConnection,
     main: CaseModel,
     duplicate: CaseModel,
     merged_case: &Case,
     actor: Option<&str>,
-) -> ModelResult<(CaseModel, Uuid, String)> {
+) -> ModelResult<(CaseModel, AfterMerge)> {
     let (dup_pid, dup_title) = (duplicate.pid, duplicate.title.clone());
-    let main_pid = main.pid;
-    let outbox = transport().is_outbox();
-    let mut txn = db.begin().await?;
-    let mut lock_pids = [main_pid, dup_pid];
-    lock_pids.sort();
-    for pid in lock_pids {
-        CaseModel::lock_for_update(&mut txn, pid).await?;
-    }
-    if !CaseModel::is_active(&mut txn, main_pid).await?
-        || !CaseModel::is_active(&mut txn, dup_pid).await?
-    {
-        txn.rollback().await?;
-        return Err(ModelError::EntityNotFound);
-    }
-    let merged = main.update_data(&mut *txn, merged_case).await?;
-    duplicate.soft_delete(&mut *txn).await?;
-    let (moved, withdrawn) = EntityLinkModel::move_to_survivor(&mut txn, dup_pid, main_pid).await?;
-    // One event per edge, after the merge's own, so consumers see the
-    // merge first.
-    let link_events: Vec<(EventKind, &str, Uuid, serde_json::Value)> = moved
-        .iter()
-        .map(|l| (EventKind::Linked, "linked", l.from_pid, edge_data(l)))
-        .chain(
-            withdrawn
-                .iter()
-                .map(|l| (EventKind::Unlinked, "unlinked", l.from_pid, unlink_data(l))),
-        )
-        .collect();
-    if outbox {
-        let merged_env = merge_envelope(&merged.pid.to_string(), &merged.title, actor, dup_pid);
-        OutboxPublisher.publish(&mut *txn, &merged_env).await?;
-        let deleted_env = envelope(EventKind::Deleted, &dup_pid.to_string(), &dup_title, actor);
-        OutboxPublisher.publish(&mut *txn, &deleted_env).await?;
-        // Both audit rows join the same transaction as the merge.
-        AuditModel::record(
-            &mut *txn,
+    let merged = main.update_data(&mut *conn, merged_case).await?;
+    duplicate.soft_delete(&mut *conn).await?;
+    let (moved, withdrawn) =
+        EntityLinkModel::move_to_survivor(&mut *conn, dup_pid, merged.pid).await?;
+    let (main_id, duplicate_id) = (merged.pid.to_string(), dup_pid.to_string());
+    let mut events = vec![
+        (
+            merge_envelope(&main_id, &merged.title, actor, dup_pid),
             merged.pid,
             "merged",
-            actor,
             Some(merged.data.clone()),
-        )
-        .await?;
-        AuditModel::record(&mut *txn, dup_pid, "merged_into", actor, None).await?;
-        for (kind, action, pid, data) in &link_events {
-            let env =
-                envelope_with_data(*kind, &pid.to_string(), &merged.title, actor, data.clone());
-            OutboxPublisher.publish(&mut *txn, &env).await?;
-            AuditModel::record(&mut *txn, *pid, action, actor, Some(data.clone())).await?;
-        }
-    }
-    txn.commit().await?;
-    if !outbox {
-        publisher().publish(merge_envelope(
-            &merged.pid.to_string(),
+        ),
+        (
+            envelope(EventKind::Deleted, &duplicate_id, &dup_title, actor),
+            dup_pid,
+            "merged_into",
+            None,
+        ),
+    ];
+    // One event per edge, after the merge's own, so consumers see the
+    // merge first. Each carries the title of the case it is about, so an
+    // erasure of that case finds every event naming it.
+    for link in &moved {
+        let data = edge_data(link);
+        let env = envelope_with_data(
+            EventKind::Linked,
+            &main_id,
             &merged.title,
             actor,
-            dup_pid,
-        ));
-        publish_with_actor(EventKind::Deleted, &dup_pid.to_string(), &dup_title, actor);
-        audit_best_effort(db, merged.pid, "merged", actor, Some(merged.data.clone())).await;
-        audit_best_effort(db, dup_pid, "merged_into", actor, None).await;
-        for (kind, action, pid, data) in link_events {
-            publisher().publish(envelope_with_data(
-                kind,
-                &pid.to_string(),
-                &merged.title,
-                actor,
-                data.clone(),
-            ));
-            audit_best_effort(db, pid, action, actor, Some(data)).await;
+            data.clone(),
+        );
+        events.push((env, merged.pid, "linked", Some(data)));
+    }
+    for link in &withdrawn {
+        let data = unlink_data(link);
+        let env = envelope_with_data(
+            EventKind::Unlinked,
+            &duplicate_id,
+            &dup_title,
+            actor,
+            data.clone(),
+        );
+        events.push((env, dup_pid, "unlinked", Some(data)));
+    }
+    if transport().is_outbox() {
+        for (env, pid, action, snapshot) in &events {
+            OutboxPublisher.publish(&mut *conn, env).await?;
+            AuditModel::record(&mut *conn, *pid, action, actor, snapshot.clone()).await?;
         }
     }
-    // The survivor absorbed the duplicate's title and identifiers, so it
-    // is re-indexed with the merged payload; the duplicate is
-    // soft-deleted and leaves the index. Doing only one of the two would
-    // let a merged pair keep matching as two records.
-    index_best_effort(merged.pid, merged_case).await;
-    deindex_best_effort(dup_pid).await;
-    Ok((merged, dup_pid, dup_title))
+    let after = AfterMerge {
+        merged: merged.clone(),
+        merged_case: merged_case.clone(),
+        dup_pid,
+        events,
+        actor: actor.map(str::to_string),
+    };
+    Ok((merged, after))
+}
+
+/// What an erasure still owes once its transaction commits.
+#[must_use = "run it once the caller's transaction has committed"]
+pub struct AfterErasure {
+    /// The erased case's pid.
+    pid: Uuid,
+    /// The events to publish under `memory`.
+    events: Vec<Envelope>,
+}
+
+impl AfterErasure {
+    /// Blank the recent-events buffer, publish the erasure's own events
+    /// under `memory`, and take the case out of the search index. Call only
+    /// after the erasure has committed.
+    pub async fn run(self) {
+        publisher().relabel(&self.pid.to_string(), TOMBSTONE_TITLE);
+        if !transport().is_outbox() {
+            for env in self.events {
+                publisher().publish(env);
+            }
+        }
+        deindex_best_effort(self.pid).await;
+    }
+}
+
+/// Clear the outbox of what it holds about an erased case, and announce
+/// what the erasure did, on the erasure's transaction `conn`: `unlinked`
+/// for each edge in `withdrawn`, then `deleted` if the case was still
+/// live. Without them the link-graph aggregator would keep showing a
+/// person as the subject of the case. Every label is the tombstone title.
+///
+/// Returns how many outbox rows were cleared. The events add no audit row
+/// of their own: the `erased` row counts the edges, and a row per edge
+/// would put the refs back in the trail the erasure has just redacted.
+///
+/// # Errors
+///
+/// When the sweep or an outbox insert fails.
+pub(crate) async fn erase_on(
+    conn: &mut PgConnection,
+    pid: Uuid,
+    was_active: bool,
+    withdrawn: &[EntityLinkModel],
+    actor: Option<&str>,
+) -> ModelResult<(u64, AfterErasure)> {
+    let cleared = OutboxRow::clear_for_erasure(&mut *conn, pid, TOMBSTONE_TITLE).await?;
+    let id = pid.to_string();
+    let mut events: Vec<Envelope> = withdrawn
+        .iter()
+        .map(|link| {
+            envelope_with_data(
+                EventKind::Unlinked,
+                &id,
+                TOMBSTONE_TITLE,
+                actor,
+                unlink_data(link),
+            )
+        })
+        .collect();
+    if was_active {
+        events.push(envelope(EventKind::Deleted, &id, TOMBSTONE_TITLE, actor));
+    }
+    if transport().is_outbox() {
+        for env in &events {
+            OutboxPublisher.publish(&mut *conn, env).await?;
+        }
+    }
+    Ok((cleared, AfterErasure { pid, events }))
 }
 
 /// The §4.2 `data` payload for a `linked` event — the full edge detail,
@@ -799,40 +885,41 @@ fn unlink_data(link: &EntityLinkModel) -> serde_json::Value {
 ///
 /// # Errors
 ///
-/// When the upsert (or, for `outbox`, the transaction / outbox / audit
-/// insert) fails; the transaction rolls back all writes on any error.
+/// [`ModelError::EntityNotFound`] when the case is no longer live;
+/// otherwise when the upsert (or, for `outbox`, the outbox / audit insert)
+/// fails; the transaction rolls back all writes on any error.
+///
+/// [`ModelError::EntityNotFound`]: crate::models::ModelError::EntityNotFound
 pub async fn link_and_emit(
     db: &PgPool,
     edge: &NewEdge,
     name: &str,
     actor: Option<&str>,
 ) -> ModelResult<EntityLinkModel> {
-    let from_pid = edge.from_pid.to_string();
-    match transport() {
-        EventTransport::Memory => {
-            let link = EntityLinkModel::upsert(db, edge).await?;
-            let data = edge_data(&link);
-            publisher().publish(envelope_with_data(
-                EventKind::Linked,
-                &from_pid,
-                name,
-                actor,
-                data.clone(),
-            ));
-            audit_best_effort(db, edge.from_pid, "linked", actor, Some(data)).await;
-            Ok(link)
-        }
-        EventTransport::Outbox => {
-            let mut txn = db.begin().await?;
-            let link = EntityLinkModel::upsert(&mut *txn, edge).await?;
-            let data = edge_data(&link);
-            let env = envelope_with_data(EventKind::Linked, &from_pid, name, actor, data.clone());
-            OutboxPublisher.publish(&mut *txn, &env).await?;
-            AuditModel::record(&mut *txn, edge.from_pid, "linked", actor, Some(data)).await?;
-            txn.commit().await?;
-            Ok(link)
-        }
+    let outbox = transport().is_outbox();
+    let mut txn = db.begin().await?;
+    // The case row's lock, so an edge cannot be added to a case that a
+    // delete or an erasure has just retired.
+    CaseModel::lock_live(&mut txn, edge.from_pid).await?;
+    let link = EntityLinkModel::upsert(&mut *txn, edge).await?;
+    let data = edge_data(&link);
+    let env = envelope_with_data(
+        EventKind::Linked,
+        &edge.from_pid.to_string(),
+        name,
+        actor,
+        data.clone(),
+    );
+    if outbox {
+        OutboxPublisher.publish(&mut *txn, &env).await?;
+        AuditModel::record(&mut *txn, edge.from_pid, "linked", actor, Some(data)).await?;
+        txn.commit().await?;
+    } else {
+        txn.commit().await?;
+        publisher().publish(env);
+        audit_best_effort(db, edge.from_pid, "linked", actor, Some(data)).await;
     }
+    Ok(link)
 }
 
 /// Withdraw (soft-delete) a cross-service outbound edge and emit its
@@ -842,8 +929,11 @@ pub async fn link_and_emit(
 ///
 /// # Errors
 ///
-/// When the soft-delete (or, for `outbox`, the transaction / outbox /
-/// audit insert) fails.
+/// [`ModelError::EntityNotFound`] when the edge is already withdrawn;
+/// otherwise when the soft-delete (or, for `outbox`, the transaction /
+/// outbox / audit insert) fails.
+///
+/// [`ModelError::EntityNotFound`]: crate::models::ModelError::EntityNotFound
 pub async fn unlink_and_emit(
     db: &PgPool,
     link: EntityLinkModel,

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_records\n             SET transferred = NULL, reason = NULL, updated_at = CURRENT_TIMESTAMP\n             WHERE (main_pid = $1 OR duplicate_pid = $1)\n               AND (transferred IS NOT NULL OR reason IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1480d1f9d5dc67b4022c83938bf308f63a5ef31597e5f350948167ca00c07f44"
+}

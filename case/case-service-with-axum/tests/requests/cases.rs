@@ -1944,145 +1944,18 @@ async fn two_cases(
     (main, duplicate)
 }
 
-/// Retire `pid` the way a concurrent merge or delete would, on `conn`.
-async fn retire(conn: &mut sqlx::PgConnection, pid: uuid::Uuid) {
-    sqlx::query("UPDATE cases SET active = false, deleted_at = now() WHERE pid = $1")
-        .bind(pid)
-        .execute(conn)
-        .await
-        .expect("retire the row");
-}
-
-// CS-M1 (SEC-B5): the handler reads both rows unlocked, so by the time
-// the merge writes, the duplicate may already have been merged away. The
-// merge must re-check liveness under its lock and fail closed, under the
-// default `memory` transport as well as `outbox`, rather than fold a
-// retired duplicate's data into the survivor.
-#[tokio::test]
-#[serial]
-#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
-async fn merge_refuses_a_duplicate_retired_after_it_was_read() {
-    use case_service::models::{ModelError, cases::Model as CaseModel};
-    use case_service::streaming;
-
-    super::isolate_search_index();
-    request::<App, _, _>(|request, ctx| async move {
-        let (main, duplicate) = two_cases(&request, &ctx.db).await;
-        let (main_pid, dup_pid) = (main.pid, duplicate.pid);
-        let before = main.data.clone();
-        let mut folded = main.to_case().unwrap();
-        folded
-            .keywords
-            .push("folded-from-a-retired-duplicate".to_string());
-
-        // Retired after the read, before the merge runs.
-        let mut conn = ctx.db.acquire().await.unwrap();
-        retire(&mut conn, dup_pid).await;
-        drop(conn);
-
-        let outcome = streaming::merge_and_emit(&ctx.db, main, duplicate, &folded, None).await;
-        assert!(
-            matches!(outcome, Err(ModelError::EntityNotFound)),
-            "a merge whose duplicate is gone must fail closed, got {:?}",
-            outcome.map(|(m, _, _)| m.pid)
-        );
-        let survivor = CaseModel::find_by_pid(&ctx.db, &main_pid.to_string())
-            .await
-            .unwrap();
-        assert_eq!(survivor.data, before, "the survivor must be untouched");
-    })
-    .await;
-}
-
-// CS-M1 (SEC-B5), concurrently: a second connection holds the
-// duplicate's row lock, as a concurrent merge would. The merge must wait
-// for it, and once the holder retires the duplicate and commits, fail
-// closed. Deterministic: the test waits until Postgres reports the merge
-// blocked on a lock before it lets the holder commit.
-#[tokio::test]
-#[serial]
-#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
-async fn merge_waits_for_a_concurrent_lock_then_fails_closed() {
-    use case_service::models::{ModelError, cases::Model as CaseModel};
-    use case_service::streaming;
-    use sqlx::Connection as _;
-
-    super::isolate_search_index();
-    request::<App, _, _>(|request, ctx| async move {
-        let (main, duplicate) = two_cases(&request, &ctx.db).await;
-        let (main_pid, dup_pid) = (main.pid, duplicate.pid);
-        let before = main.data.clone();
-        let folded = main.to_case().unwrap();
-
-        // The holder: its own connection, outside the pool.
-        let mut holder = sqlx::PgConnection::connect_with(&ctx.db.connect_options())
-            .await
-            .unwrap();
-        let mut held = holder.begin().await.unwrap();
-        sqlx::query("SELECT id FROM cases WHERE pid = $1 FOR UPDATE")
-            .bind(dup_pid)
-            .fetch_one(&mut *held)
-            .await
-            .unwrap();
-
-        let merging = tokio::spawn({
-            let db = ctx.db.clone();
-            async move {
-                streaming::merge_and_emit(&db, main, duplicate, &folded, None)
-                    .await
-                    .map(|(m, _, _)| m.pid)
-            }
-        });
-
-        // Wait until the merge is blocked on a row lock (or, wrongly,
-        // already done). Watched from a third connection outside the
-        // pool: the merge holds the pool's connection while it waits.
-        let mut watcher = sqlx::PgConnection::connect_with(&ctx.db.connect_options())
-            .await
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
-                   AND query ILIKE '%cases%'",
-            )
-            .fetch_one(&mut watcher)
-            .await
-            .unwrap();
-            if waiting > 0 || merging.is_finished() {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the merge neither blocked nor finished"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        assert!(!merging.is_finished(), "the merge must wait for the lock");
-
-        retire(&mut held, dup_pid).await;
-        held.commit().await.unwrap();
-
-        let outcome = merging.await.unwrap();
-        assert!(
-            matches!(outcome, Err(ModelError::EntityNotFound)),
-            "the merge that lost the race must fail closed, got {outcome:?}"
-        );
-        let survivor = CaseModel::find_by_pid(&ctx.db, &main_pid.to_string())
-            .await
-            .unwrap();
-        assert_eq!(survivor.data, before, "the survivor must be untouched");
-    })
-    .await;
-}
-
 /// Run `write` while another connection holds the lock on row `pid`, and
-/// retire that row before releasing it: a delete that commits after the
-/// write's handler read the row and before its `UPDATE` ran. Returns what
-/// the write answered. Deterministic: the row is retired only once
-/// Postgres reports the write blocked on the lock.
-async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F) -> F::Output {
+/// run `change` (one statement, the `pid` as `$1`) on that row before
+/// releasing it: a change that commits after the write's handler was
+/// called and before the write took the row. Returns what the write
+/// answered. Deterministic: the row is changed only once Postgres reports
+/// the write blocked on the lock.
+async fn racing<F: Future>(
+    db: &sqlx::PgPool,
+    pid: uuid::Uuid,
+    change: &'static str,
+    write: F,
+) -> F::Output {
     use sqlx::Connection as _;
 
     // Both on connections of their own: the write holds the pool's.
@@ -2095,7 +1968,7 @@ async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F
         .fetch_one(&mut *held)
         .await
         .unwrap();
-    let delete = async {
+    let racer = async {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let waiting: i64 = sqlx::query_scalar(
@@ -2115,11 +1988,280 @@ async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        retire(&mut held, pid).await;
+        sqlx::query(change)
+            .bind(pid)
+            .execute(&mut *held)
+            .await
+            .expect("the racing change");
         held.commit().await.unwrap();
     };
-    let (answer, ()) = tokio::join!(write, delete);
+    let (answer, ()) = tokio::join!(write, racer);
     answer
+}
+
+/// Retire a row the way a concurrent delete or merge would.
+const RETIRE: &str = "UPDATE cases SET active = false, deleted_at = now() WHERE pid = $1";
+
+/// The stored payload of `pid`, and whether its row is live.
+async fn stored_row(db: &sqlx::PgPool, pid: uuid::Uuid) -> (Value, bool) {
+    sqlx::query_as("SELECT data, active FROM cases WHERE pid = $1")
+        .bind(pid)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+// CS-M1 (SEC-B5): a second connection holds the duplicate's row lock, as
+// a concurrent merge would. The merge must wait for it and, once the
+// holder has retired the duplicate, fail closed.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_waits_for_a_concurrent_lock_then_fails_closed() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (main, duplicate) = two_cases(&request, &ctx.db).await;
+        let answer = racing(&ctx.db, duplicate.pid, RETIRE, async {
+            request
+                .post("/api/cases/merge")
+                .json(&json!({"main_pid": main.pid, "duplicate_pid": duplicate.pid}))
+                .await
+        })
+        .await;
+        assert_eq!(answer.status_code(), 404, "{}", answer.text());
+        assert_eq!(
+            stored_row(&ctx.db, main.pid).await,
+            (main.data, true),
+            "the survivor must be untouched"
+        );
+    })
+    .await;
+}
+
+/// An edit to either side that commits while the merge waits for the row
+/// is in the merged record: the merge reads what it folds under its locks
+/// (UPD-3).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn a_merge_keeps_an_edit_committed_while_it_waited() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        for edit_duplicate in [false, true] {
+            let (main, duplicate) = two_cases(&request, &ctx.db).await;
+            let edited = if edit_duplicate { &duplicate } else { &main };
+            let answer = racing(
+                &ctx.db,
+                edited.pid,
+                "UPDATE cases SET data = jsonb_set(data, '{keywords}', '[\"late edit\"]') \
+                 WHERE pid = $1",
+                async {
+                    request
+                        .post("/api/cases/merge")
+                        .json(&json!({"main_pid": main.pid, "duplicate_pid": duplicate.pid}))
+                        .await
+                },
+            )
+            .await;
+            assert_eq!(answer.status_code(), 200, "{}", answer.text());
+            let (data, _) = stored_row(&ctx.db, main.pid).await;
+            assert_eq!(
+                data["keywords"],
+                json!(["late edit"]),
+                "edit_duplicate={edit_duplicate}: {data}"
+            );
+        }
+    })
+    .await;
+}
+
+/// The merge-history row commits with the merge: when it cannot be
+/// written, nothing is merged (UPD-3).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn a_merge_whose_history_cannot_be_written_changes_nothing() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (main, duplicate) = two_cases(&request, &ctx.db).await;
+        sqlx::query("ALTER TABLE merge_records RENAME TO merge_records_unavailable")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        let answer = request
+            .post("/api/cases/merge")
+            .json(&json!({"main_pid": main.pid, "duplicate_pid": duplicate.pid}))
+            .await;
+        // Put the table back before any assertion can fail.
+        sqlx::query("ALTER TABLE merge_records_unavailable RENAME TO merge_records")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        assert!(answer.status_code().is_server_error(), "{}", answer.text());
+        assert_eq!(stored_row(&ctx.db, main.pid).await, (main.data, true));
+        assert_eq!(
+            stored_row(&ctx.db, duplicate.pid).await,
+            (duplicate.data, true)
+        );
+    })
+    .await;
+}
+
+/// A delete, or a new link, whose case is deleted after it was read is
+/// `404` and writes nothing: one deletion is not reported twice, and an
+/// erased case gains no new `subject_of` edge (UPD-3, UPD-4).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn a_delete_or_link_racing_a_delete_is_404_and_writes_nothing() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (first, second) = two_cases(&request, &ctx.db).await;
+        for (pid, path) in [(first.pid, "/api/cases"), (second.pid, "/fhir/Task")] {
+            let answer = racing(&ctx.db, pid, RETIRE, async {
+                request.delete(&format!("{path}/{pid}")).await
+            })
+            .await;
+            assert_eq!(answer.status_code(), 404, "{path}: {}", answer.text());
+            let deletions: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM audit_logs WHERE entity_pid = $1 AND action = 'deleted'",
+            )
+            .bind(pid)
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap();
+            assert_eq!(deletions, 0, "{path}: the lost delete was recorded");
+        }
+
+        let (case, _) = two_cases(&request, &ctx.db).await;
+        let answer = racing(&ctx.db, case.pid, RETIRE, async {
+            request
+                .post(&format!("/api/cases/{}/links", case.pid))
+                .json(&json!({
+                    "to_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                    "kind": "subject_of",
+                }))
+                .await
+        })
+        .await;
+        assert_eq!(answer.status_code(), 404, "{}", answer.text());
+        let links: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM entity_links WHERE from_pid = $1")
+                .bind(case.pid)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+        assert_eq!(links, 0, "a deleted case gained an edge");
+    })
+    .await;
+}
+
+/// Merge `duplicate` into `main`, giving a reason that names the subject.
+async fn merge_with_reason(request: &axa_test::TestServer, main: &str, duplicate: &str) {
+    let merged = request
+        .post("/api/cases/merge")
+        .json(&json!({"main_pid": main, "duplicate_pid": duplicate, "reason": "both are Jane Roe"}))
+        .await;
+    assert_eq!(merged.status_code(), 200, "{}", merged.text());
+}
+
+/// An erasure names every other case that merges connect to the erased
+/// one, in either direction and across several merges, until each is
+/// erased too: a survivor still holds what its duplicate held. It erases
+/// none of them, and it clears the free-text merge reason (UPD-4).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasure_names_the_cases_that_still_hold_the_content() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let mut pids = Vec::new();
+        for _ in 0..5 {
+            pids.push(create_housing_case(&request).await);
+        }
+        let [a, b, c, d, lone] = pids.try_into().unwrap();
+        // a -> b -> c <- d
+        merge_with_reason(&request, &b, &a).await;
+        merge_with_reason(&request, &c, &b).await;
+        merge_with_reason(&request, &c, &d).await;
+
+        let mut others = vec![b.clone(), c.clone(), d.clone()];
+        for (erased, remaining) in [(&a, 3), (&b, 2), (&d, 1), (&c, 0)] {
+            others.retain(|pid| pid != erased);
+            others.sort();
+            let outcome: Value = request
+                .post(&format!("/api/cases/{erased}/erase"))
+                .await
+                .json();
+            assert_eq!(outcome["also_held_by"], json!(others), "{outcome}");
+            assert_eq!(others.len(), remaining);
+            let context: Value = sqlx::query_scalar(
+                "SELECT context FROM audit_logs WHERE entity_pid = $1 AND action = 'erased'",
+            )
+            .bind(erased.parse::<uuid::Uuid>().unwrap())
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap();
+            assert_eq!(context["also_held_by"], remaining, "{context}");
+            for pid in &others {
+                let (title, _, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+                assert_ne!(title, "(erased)", "an erasure must not cascade");
+            }
+        }
+        let reasons: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM merge_records WHERE reason IS NOT NULL")
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+        assert_eq!(reasons, 0, "a merge reason is free text about the subject");
+
+        let outcome: Value = request
+            .post(&format!("/api/cases/{lone}/erase"))
+            .await
+            .json();
+        assert_eq!(outcome["also_held_by"], json!([]), "{outcome}");
+    })
+    .await;
+}
+
+/// Under the in-memory transport the recent-events buffer forgets the
+/// erased case's title, and shows the edge withdrawn and the case deleted
+/// (UPD-4). `tests/erasure_outbox.rs` covers the `outbox` transport.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasure_blanks_the_recent_events_and_reports_itself() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let pid = create_housing_case(&request).await;
+        let link = request
+            .post(&format!("/api/cases/{pid}/links"))
+            .json(&json!({
+                "to_ref": format!("person:{}", uuid::Uuid::new_v4()),
+                "kind": "subject_of",
+            }))
+            .await;
+        assert_eq!(link.status_code(), 200, "{}", link.text());
+        let erased = request.post(&format!("/api/cases/{pid}/erase")).await;
+        assert_eq!(erased.status_code(), 200, "{}", erased.text());
+
+        let events: Vec<Value> = request.get("/api/cases/events/recent").await.json();
+        let seen: Vec<(&str, &str)> = events
+            .iter()
+            .filter(|e| e["pid"] == pid.as_str())
+            .map(|e| (e["kind"].as_str().unwrap(), e["name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("created", "(erased)"),
+                ("linked", "(erased)"),
+                ("unlinked", "(erased)"),
+                ("deleted", "(erased)"),
+            ]
+        );
+    })
+    .await;
 }
 
 /// An update whose record is deleted after it was read is `404` and
@@ -2136,7 +2278,7 @@ async fn an_update_racing_a_delete_is_404_and_writes_nothing() {
             let url = format!("{path}/{}", row.pid);
             let mut body: Value = request.get(&url).await.json();
             body["title"] = json!("Written after the delete");
-            let answer = racing_a_delete(&ctx.db, row.pid, async {
+            let answer = racing(&ctx.db, row.pid, RETIRE, async {
                 request.put(&url).json(&body).await
             })
             .await;

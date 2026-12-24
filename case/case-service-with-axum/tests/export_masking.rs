@@ -284,6 +284,24 @@ async fn mask_obligation_redacts_reads_and_exports() {
             }
         }
 
+        // The recent-events feed keeps the event and blanks its title for a
+        // caller who may read the case only masked.
+        for (dept, name) in [
+            ("", "Housing benefit appeal"),
+            ("partner", ""),
+            ("grouped", ""),
+            ("malformed", ""),
+        ] {
+            let (k, v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+            let answer = request
+                .get("/api/cases/events/recent")
+                .add_header(k, v)
+                .await;
+            let events: Vec<Value> = serde_json::from_str(&answer.text()).unwrap();
+            let event = events.iter().find(|e| e["pid"] == pid);
+            assert_eq!(event.expect("the event is listed")["name"], name, "{dept}");
+        }
+
         // The always-masked view needs no policy to produce the same
         // redaction for an ordinary caller.
         let view: Value = serde_json::from_str(

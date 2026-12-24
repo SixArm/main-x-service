@@ -30,7 +30,7 @@ masked   ──>  GET    /api/cases/{pid}/masked                              ->
 export   ──>  GET    /api/cases/{pid}/export                              -> GDPR right-of-access envelope (audited)
 update   ──>  PUT    /api/cases/{pid}                 {Case}              -> {pid, title}
 delete   ──>  DELETE /api/cases/{pid}                                     -> {}
-erase    ──>  POST   /api/cases/{pid}/erase                               -> GDPR Art. 17 erasure (destructive, access=admin)
+erase    ──>  POST   /api/cases/{pid}/erase                               -> GDPR Art. 17 erasure (destructive, access=admin); erase each pid in also_held_by too
 match    ──>  POST   /api/cases/match                 {query, candidates} -> ranked results
 dedupe   ──>  POST   /api/cases/check-duplicates      {Case query}        -> [{pid, title, score, confidence, is_match}]
 merge    ──>  POST   /api/cases/merge                 {main_pid, duplicate_pid, reason?}

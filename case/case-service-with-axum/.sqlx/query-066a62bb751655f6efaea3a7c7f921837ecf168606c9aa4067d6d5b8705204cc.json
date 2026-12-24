@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE event_outbox\n               SET payload = jsonb_set(\n                       jsonb_set(payload, '{name}', to_jsonb($2::text)),\n                       '{data,role}', 'null', false)\n               WHERE entity_pid = $1 AND published_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "066a62bb751655f6efaea3a7c7f921837ecf168606c9aa4067d6d5b8705204cc"
+}

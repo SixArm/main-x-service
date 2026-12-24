@@ -66,8 +66,11 @@ async fn a_merge_event_names_the_retired_record() {
         assert_eq!(held, expected, "{links}");
 
         // The events after the merge: the moved edge, then the withdrawn one.
-        let events: Vec<(String, String)> = sqlx::query_as(
-            "SELECT payload->>'kind', payload->'data'->>'edge_id' FROM event_outbox
+        // Each is labelled with the title of the case it belongs to, so an
+        // erasure of either case finds every event that names it.
+        let events: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT payload->>'kind', payload->'data'->>'edge_id', payload->>'name'
+             FROM event_outbox
              WHERE payload->'data' IS NOT NULL
                AND id > (SELECT id FROM event_outbox WHERE payload->>'kind' = 'merged')
              ORDER BY id",
@@ -78,8 +81,8 @@ async fn a_merge_event_names_the_retired_record() {
         assert_eq!(
             events,
             [
-                ("linked".to_string(), ids[0].clone()),
-                ("unlinked".to_string(), ids[1].clone()),
+                ("linked".to_string(), ids[0].clone(), "Alpha".to_string()),
+                ("unlinked".to_string(), ids[1].clone(), "Omega".to_string()),
             ]
         );
     })

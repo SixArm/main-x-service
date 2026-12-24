@@ -153,7 +153,7 @@ fn aux_paths() -> Value {
                 "get": { "tags": ["audit"], "summary": "Recent audit-log entries across all cases", "responses": { "200": { "description": "Audit entries" } } }
             },
             "/api/cases/events/recent": {
-                "get": { "tags": ["audit"], "summary": "Recent events from the in-memory stream", "responses": { "200": { "description": "Events" } } }
+                "get": { "tags": ["audit"], "summary": "Recent events about the cases the caller may read", "responses": { "200": { "description": "Events" } } }
             },
             "/api/cases/{pid}": {
                 "parameters": [{ "name": "pid", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],

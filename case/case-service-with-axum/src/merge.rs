@@ -4,9 +4,9 @@
 //! record: list fields are unioned, scalar identity fields keep main's
 //! value (falling back to the duplicate's when main's is empty), and the
 //! duplicate's former title is preserved as an `alternate_titles` entry.
-//! The DB orchestration (update main, soft-delete the duplicate, write
-//! the audit + merge-history rows, publish the event) lives in the
-//! controller; this module is pure and unit-testable.
+//! The DB orchestration (lock both rows, update main, soft-delete the
+//! duplicate, write the audit + merge-history rows, publish the event)
+//! lives in the controller; this module is pure and unit-testable.
 
 use case_matcher::Case;
 use serde_json::Value;

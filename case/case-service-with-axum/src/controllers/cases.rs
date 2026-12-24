@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::compliance::disclosure::{self, AccessContext};
+use crate::compliance::erasure;
 use crate::merge::merge_cases;
 use crate::metrics::Metrics;
 use crate::models::audit_logs::Model as AuditModel;
@@ -523,9 +524,10 @@ async fn get_export(
 ///
 /// # Errors
 ///
-/// `422` on validation failure; `404` when the `pid` is unknown; `403`
-/// when the record-level ABAC policy denies writing this specific case
-/// (evaluated against the *stored* case's attributes) with enforcement on.
+/// `422` on validation failure; `404` when the `pid` is unknown, or is
+/// deleted while the update waits for its row; `403` when the record-level
+/// ABAC policy denies writing this specific case (evaluated against the
+/// *stored* case's attributes) with enforcement on.
 #[debug_handler]
 async fn update(
     Path(pid): Path<String>,
@@ -534,19 +536,24 @@ async fn update(
     Json(case): Json<Case>,
 ) -> Result<Response> {
     validate(&case)?;
-    let model = CaseModel::find_by_pid(&ctx.db, &pid)
+    // Record-level check uses the *existing* stored case's attributes
+    // (e.g. deny modifying a case whose stored status is `closed`), read
+    // under the lock the write holds, so a change that commits first is
+    // decided on.
+    let mut txn = ctx.db.begin().await?;
+    let model = CaseModel::find_and_lock(&mut txn, &pid)
         .await
         .map_err(super::model_not_found)?;
-    // Record-level check uses the *existing* stored case's attributes
-    // (e.g. deny modifying a case whose stored status is `closed`).
     crate::auth::authorize_record(
         &caller,
         Action::Write,
         &crate::auth::case_resource_attrs(&model.to_case()?),
     )
     .map_err(record_rejection)?;
-    let updated = streaming::update_and_emit(&ctx.db, model, &case, caller.actor()).await?;
-    // Audit is written by `streaming::update_and_emit` (see `create`).
+    let (updated, after) = streaming::update_on(&mut txn, model, &case, caller.actor()).await?;
+    txn.commit().await?;
+    // Audit is written by `streaming` (see `create`).
+    after.run(&ctx.db).await;
     Metrics::global().case_updated_total.inc();
     format::json(CaseRef::of(&updated))
 }
@@ -560,15 +567,17 @@ async fn update(
 ///
 /// # Errors
 ///
-/// `404` when the `pid` is unknown; `403` when the record-level ABAC
-/// policy denies deleting this specific case with enforcement on.
+/// `404` when the `pid` is unknown, or another delete won the race for its
+/// row; `403` when the record-level ABAC policy denies deleting this
+/// specific case, as stored when it is locked, with enforcement on.
 #[debug_handler]
 async fn remove(
     Path(pid): Path<String>,
     State(ctx): State<AppContext>,
     caller: MaybeAuthUser,
 ) -> Result<Response> {
-    let model = CaseModel::find_by_pid(&ctx.db, &pid)
+    let mut txn = ctx.db.begin().await?;
+    let model = CaseModel::find_and_lock(&mut txn, &pid)
         .await
         .map_err(super::model_not_found)?;
     crate::auth::authorize_record(
@@ -577,8 +586,10 @@ async fn remove(
         &crate::auth::case_resource_attrs(&model.to_case()?),
     )
     .map_err(record_rejection)?;
-    // Audit is written by `streaming::delete_and_emit` (see `create`).
-    streaming::delete_and_emit(&ctx.db, model, caller.actor()).await?;
+    // Audit is written by `streaming` (see `create`).
+    let after = streaming::delete_on(&mut txn, model, caller.actor()).await?;
+    txn.commit().await?;
+    after.run(&ctx.db).await;
     Metrics::global().case_deleted_total.inc();
     format::empty_json()
 }
@@ -1087,7 +1098,9 @@ fn is_self_merge(main_pid: &str, duplicate_pid: &str) -> bool {
 /// # Errors
 ///
 /// `422` when `main_pid == duplicate_pid` (self-merge); `404` when either
-/// pid is unknown; a DB error on the update/soft-delete.
+/// pid is unknown, or is deleted while the merge waits for its row; a DB
+/// error on any write, the merge history included, in which case nothing
+/// is merged.
 #[debug_handler]
 async fn merge(
     State(ctx): State<AppContext>,
@@ -1100,12 +1113,21 @@ async fn merge(
             ErrorDetail::new("validation", "main_pid and duplicate_pid must differ"),
         ));
     }
-    let main = CaseModel::find_by_pid(&ctx.db, &req.main_pid)
-        .await
-        .map_err(super::model_not_found)?;
-    let duplicate = CaseModel::find_by_pid(&ctx.db, &req.duplicate_pid)
-        .await
-        .map_err(super::model_not_found)?;
+    // Everything below reads and writes on one transaction (UPD-3). Both
+    // rows are locked, in pid order, before the payloads the merge folds
+    // are read, so an edit or another merge that commits first is seen.
+    let mut txn = ctx.db.begin().await?;
+    let main_pid = CaseModel::find_by_pid(&mut *txn, &req.main_pid).await?.pid;
+    let dup_pid = CaseModel::find_by_pid(&mut *txn, &req.duplicate_pid)
+        .await?
+        .pid;
+    let (main, duplicate) = if main_pid < dup_pid {
+        let main = CaseModel::lock_live(&mut txn, main_pid).await?;
+        (main, CaseModel::lock_live(&mut txn, dup_pid).await?)
+    } else {
+        let duplicate = CaseModel::lock_live(&mut txn, dup_pid).await?;
+        (CaseModel::lock_live(&mut txn, main_pid).await?, duplicate)
+    };
 
     let main_case = main.to_case()?;
     let duplicate_case = duplicate.to_case()?;
@@ -1124,28 +1146,23 @@ async fn merge(
 
     let outcome = merge_cases(&main_case, &duplicate_case);
 
-    // Update the survivor + retire the duplicate + emit the `Merged` /
-    // `Deleted` pair in one transaction that locks both rows and
-    // re-checks both are active, so a merge that lost a race to another
-    // answers 404 and writes nothing (SEC-B5, CS-M1).
-    let (merged, dup_pid, _dup_title) =
-        streaming::merge_and_emit(&ctx.db, main, duplicate, &outcome.merged, caller.actor())
-            .await?;
-
-    if let Err(err) = MergeRecordModel::record(
-        &ctx.db,
+    // Update the survivor, retire the duplicate, emit the `Merged` /
+    // `Deleted` pair and record the merge history, all or nothing.
+    let (merged, after) =
+        streaming::merge_on(&mut txn, main, duplicate, &outcome.merged, caller.actor()).await?;
+    MergeRecordModel::record(
+        &mut txn,
         merged.pid,
         dup_pid,
         req.reason.as_deref(),
         caller.actor(),
         Some(outcome.transferred),
     )
-    .await
-    {
-        tracing::warn!(error = %err, "failed to write merge record");
-    }
+    .await?;
+    txn.commit().await?;
     // Both audit rows (`merged` + `merged_into`) are written by
-    // `streaming::merge_and_emit` (see `create`).
+    // `streaming` (see `create`).
+    after.run(&ctx.db).await;
     Metrics::global().case_merged_total.inc();
 
     format::json(serde_json::json!({
@@ -1311,15 +1328,60 @@ async fn entity_audit(
 /// `GET /api/cases/events/recent`. Responds `200` with the flat
 /// `EventView` projection (`{kind, pid, name, seq}`) — served from the
 /// ring buffer (`memory`) or the `event_outbox` table (`outbox`), with an
-/// identical wire shape either way.
+/// identical wire shape either way. With `CASE_REQUIRE_AUTH` on, an event
+/// about a case the caller may not read is left out, and `name` is blank
+/// where it may read the case only masked ([`visible_events`]).
 ///
 /// # Errors
 ///
-/// Propagates the outbox query error under the `outbox` transport
-/// (`memory` never errors).
+/// A DB error when the outbox query or the visibility lookup fails.
 #[debug_handler]
-async fn recent_events(State(ctx): State<AppContext>) -> Result<Response> {
-    format::json(streaming::recent_events(&ctx.db, 100).await?)
+async fn recent_events(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let events = streaming::recent_events(&ctx.db, 100).await?;
+    format::json(visible_events(&ctx.db, &caller, events).await?)
+}
+
+/// The `events` this caller may see: those about a case it may read, the
+/// title blanked where it may read the case only masked. All of them,
+/// unchanged, when enforcement is off.
+///
+/// A deleted case is decided on the attributes its row still holds. An event
+/// whose case cannot be decided on is left out, for every caller: its row is
+/// gone or unreadable, or the case was erased and its classification with it.
+/// One query, however many events.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn visible_events(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    events: Vec<streaming::EventView>,
+) -> Result<Vec<streaming::EventView>> {
+    if !crate::auth::require_auth() || events.is_empty() {
+        return Ok(events);
+    }
+    let pids: Vec<uuid::Uuid> = events.iter().filter_map(|e| e.pid.parse().ok()).collect();
+    // Each readable case, and whether it is read masked.
+    let readable: std::collections::HashMap<String, bool> =
+        CaseModel::find_by_pids_with_deleted(db, &pids)
+            .await?
+            .iter()
+            .filter(|model| !erasure::is_tombstone(model))
+            .filter_map(|model| {
+                let obligations = crate::auth::read_visibility(caller, &model.to_case().ok()?)?;
+                Some((model.pid.to_string(), crate::auth::is_masked(&obligations)))
+            })
+            .collect();
+    Ok(events
+        .into_iter()
+        .filter_map(|mut event| {
+            if *readable.get(&event.pid)? {
+                event.name.clear();
+            }
+            Some(event)
+        })
+        .collect())
 }
 
 /// Echo the verified claims of the bearer token. `GET /api/cases/whoami`.
@@ -1430,9 +1492,11 @@ async fn entity_disclosures(
 ///
 /// `POST /api/cases/{pid}/erase` — replaces the payload with a tombstone,
 /// retires the record, destroys the payload snapshots of every merge that
-/// names it, withdraws its cross-service links, destroys the content of
-/// every audit row about it, and appends a chained `erased`
-/// accountability row. The audit hash chain keeps verifying, because
+/// names it, withdraws its cross-service links, clears its title from the
+/// event outbox and the recent-events buffer, destroys the content of every
+/// audit row about it, and appends a chained `erased` accountability row.
+/// An `unlinked` event per edge, and a `deleted` event for a case that was
+/// live, tell the link-graph aggregator. The audit hash chain keeps verifying, because
 /// redaction preserves each row's stored hash and linkage (see
 /// [`crate::compliance::erasure`]).
 ///
@@ -1449,9 +1513,14 @@ async fn entity_disclosures(
 /// while leaving that edge standing would erase the details and keep the
 /// accusation — the opposite of what the subject asked for.
 ///
-/// Idempotent, and complete for a case that is already soft-deleted or
-/// merged away, whose row still holds its payload: the subject's right
-/// does not lapse when the record is retired.
+/// Idempotent, and it reaches a case that is already soft-deleted or merged
+/// away, whose row still holds its payload: the subject's right does not
+/// lapse when the record is retired.
+///
+/// **`also_held_by` in the answer names every other case that merges
+/// connect to this one and that is not itself erased.** Each may still hold
+/// this case's content, and none is erased here, so the caller must erase
+/// each of them for the subject's erasure to be complete.
 ///
 /// # Errors
 ///
@@ -1477,18 +1546,17 @@ async fn erase(
     // Deleted rows included: a soft-deleted or merged-away case still
     // holds its payload. A failed lookup is an error, not a missing case,
     // or an outage would answer "erased" with the payload still there.
-    let outcome = if let Some(model) = CaseModel::find_for_erasure(&mut txn, uuid).await? {
+    let (outcome, after) = if let Some(model) = CaseModel::find_for_erasure(&mut txn, uuid).await? {
         crate::auth::authorize_record(
             &caller,
             Action::Destructive,
             &crate::auth::case_resource_attrs(&model.to_case()?),
         )
         .map_err(record_rejection)?;
-        crate::compliance::erasure::erase(&mut txn, model, caller.actor(), &access).await?
+        erasure::erase(&mut txn, model, caller.actor(), &access).await?
     } else {
         // Never held here: still sweep whatever names the pid.
-        crate::compliance::erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access)
-            .await?
+        erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access).await?
     };
     txn.commit().await?;
     // CS-E1: the index holds its own copy of the title, subjects and
@@ -1496,7 +1564,8 @@ async fn erase(
     // commit, as for soft delete: the database is the source of truth, and
     // a failed removal is logged and repaired by `search_reindex`, which
     // indexes only live rows.
-    crate::streaming::deindex_best_effort(uuid).await;
+    // The recent-events buffer is blanked here too.
+    after.run().await;
     format::json(outcome)
 }
 

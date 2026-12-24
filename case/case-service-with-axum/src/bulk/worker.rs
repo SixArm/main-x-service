@@ -135,7 +135,7 @@ async fn run_import(ctx: &AppContext, job: &bulk_jobs::Model) -> axa::Result<()>
     // write a job-level import audit row carrying the acting operator and
     // the reconciled counts (best-effort; every written row already has
     // its own per-row audit from `streaming::create_and_emit`/
-    // `update_and_emit`, so an audit-write failure here must not fail the
+    // `update_on`, so an audit-write failure here must not fail the
     // whole import — it is logged instead, matching the asymmetry the
     // export path does not share; see the module docs).
     if let Err(e) = AuditModel::record(

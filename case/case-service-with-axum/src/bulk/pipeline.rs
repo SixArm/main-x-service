@@ -23,7 +23,7 @@
 //! Invalid rows are skipped and recorded in the error report; they never
 //! abort the load. Each written row goes through
 //! [`crate::streaming::create_and_emit`] /
-//! [`crate::streaming::update_and_emit`], which emit the row's normal
+//! [`crate::streaming::update_on`], which emit the row's normal
 //! event + audit exactly as the interactive `POST`/`PUT` handlers do.
 //!
 //! **Concurrency (SEC-B3):** a keyed row's lookup and write run on one
@@ -538,7 +538,7 @@ async fn process_keyless_row(
 /// error report).
 ///
 /// Each successfully written row is persisted through
-/// [`streaming::create_and_emit`] / [`streaming::update_and_emit`], which
+/// [`streaming::create_and_emit`] / [`streaming::update_on`], which
 /// emit the normal `Created`/`Updated` event and audit record. On
 /// `params.dry_run`, rows are parsed, validated, and classified but
 /// nothing is written (including no review-queue row for a keyless

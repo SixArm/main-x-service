@@ -251,6 +251,45 @@ impl Model {
         Ok(done.rows_affected())
     }
 
+    /// GDPR Art. 17: remove what the outbox holds about one record,
+    /// returning how many rows were cleared.
+    ///
+    /// Rows already sent are deleted: they are only a hand-off buffer. Rows
+    /// still to be sent keep everything a consumer acts on (`event_id`,
+    /// `kind`, `seq`, `merged_from`, the edge refs), but their label becomes
+    /// `name` and an edge's free-text `role` is cleared.
+    ///
+    /// The unsent rows go first. The update waits for a relay that is
+    /// sending them, and the delete then finds the ones it marked sent.
+    ///
+    /// # Errors
+    ///
+    /// When either statement fails.
+    pub async fn clear_for_erasure(
+        conn: &mut PgConnection,
+        entity_pid: Uuid,
+        name: &str,
+    ) -> ModelResult<u64> {
+        let relabelled = sqlx::query!(
+            r#"UPDATE event_outbox
+               SET payload = jsonb_set(
+                       jsonb_set(payload, '{name}', to_jsonb($2::text)),
+                       '{data,role}', 'null', false)
+               WHERE entity_pid = $1 AND published_at IS NULL"#,
+            entity_pid,
+            name,
+        )
+        .execute(&mut *conn)
+        .await?;
+        let deleted = sqlx::query!(
+            "DELETE FROM event_outbox WHERE entity_pid = $1 AND published_at IS NOT NULL",
+            entity_pid,
+        )
+        .execute(&mut *conn)
+        .await?;
+        Ok(relabelled.rows_affected() + deleted.rows_affected())
+    }
+
     /// Every outbox row for one record pid, oldest first. Read by the
     /// DB-gated tests that prove a write enqueued its event.
     ///

@@ -52,8 +52,8 @@ API URLs are version-free; select the version with the `Accepts-version` header 
 | GET | `/api/cases/records/verify` | Verify row-level `content_hash` integrity |
 | GET | `/api/cases/checkpoint` | Take an external-witness chain checkpoint (store off-box) |
 | POST | `/api/cases/checkpoint/verify` | Check the chain still honours a recorded checkpoint |
-| POST | `/api/cases/{pid}/erase` | GDPR Art. 17 erasure (destructive, `access=admin`) |
-| GET | `/api/cases/events/recent` | In-memory event stream |
+| POST | `/api/cases/{pid}/erase` | GDPR Art. 17 erasure (destructive, `access=admin`); erase each case in `also_held_by` too |
+| GET | `/api/cases/events/recent` | Recent events, about the cases the caller may read (title blank under `mask`) |
 | POST | `/api/cases/{pid}/links` · GET · `DELETE /{id}` | Cross-service `subject_of` edges (case→person, §8.6) |
 | GET | `/api/cases/links` | Bulk edge pull for reconciliation (privileged, audited — SEC-G1) |
 | POST | `/api/cases/import` | Bulk import (multipart JSONL/CSV upload) → `202 {job_id}` |

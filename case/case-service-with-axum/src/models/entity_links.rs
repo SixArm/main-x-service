@@ -4,7 +4,7 @@
 //! `Model::upsert` is the idempotent create/update on the
 //! `(from_pid, kind, to_ref, valid_from)` unique key, `Model::list_active`
 //! lists a case's live outbound edges, `Model::soft_delete` withdraws
-//! one, and `Model::withdraw_all` withdraws every edge of one case (the
+//! one, and `Model::withdraw_for_erasure` withdraws every edge of one case (the
 //! GDPR erasure sweep). Validation of the edge (that `to_ref` parses and
 //! the `kind`/endpoint pair is permitted) lives in `controllers/links.rs`
 //! and is DB-free; this layer is pure persistence.
@@ -202,31 +202,33 @@ impl Model {
         Ok(rows)
     }
 
-    /// Soft-delete (withdraw) this edge: stamp `deleted_at`.
+    /// Soft-delete (withdraw) this edge: stamp `deleted_at`. Writes only a
+    /// live edge, so a withdrawal that lost a race to another, or to the
+    /// case's erasure, is not reported a second time.
     ///
     /// Takes a [`Db`], so it can run on the outbox transaction alongside
     /// the `unlinked` event insert.
     ///
     /// # Errors
     ///
-    /// When the update fails, including when the row is gone
-    /// (`RowNotFound`).
+    /// [`ModelError::EntityNotFound`] when the edge is gone or already
+    /// withdrawn; otherwise when the update fails.
     pub async fn soft_delete(self, db: impl Into<Db<'_>>) -> ModelResult<Self> {
         let stamp: DateTime<FixedOffset> = chrono::Utc::now().into();
         let mut conn = db.into().acquire().await?;
         let row = sqlx::query_as!(
             Self,
             r#"UPDATE entity_links SET deleted_at = $2
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, from_pid, kind, to_ref, role, confidence, provenance,
                          valid_from, valid_to, deleted_at AS "deleted_at: _""#,
             self.id,
             stamp,
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        Ok(row)
+        row.ok_or(ModelError::EntityNotFound)
     }
 
     /// Move the live edges of a case merged into `to` (AUD-M24), on the
@@ -275,22 +277,34 @@ impl Model {
         Ok((moved, withdrawn))
     }
 
-    /// Soft-delete every live outbound edge of one case, returning how
-    /// many were withdrawn — the GDPR erasure sweep
-    /// ([`crate::compliance::erasure`]).
+    /// The GDPR erasure sweep ([`crate::compliance::erasure`]): withdraw
+    /// every live outbound edge of one case, returning those withdrawn, and
+    /// clear the free-text `role` of all its edges, withdrawn before or now.
     ///
     /// # Errors
     ///
-    /// When the update fails.
-    pub async fn withdraw_all(db: impl Into<Db<'_>>, from_pid: Uuid) -> ModelResult<u64> {
-        let mut conn = db.into().acquire().await?;
-        let done = sqlx::query!(
-            "UPDATE entity_links SET deleted_at = NOW()
-             WHERE from_pid = $1 AND deleted_at IS NULL",
+    /// When an update fails.
+    pub async fn withdraw_for_erasure(
+        conn: &mut sqlx::PgConnection,
+        from_pid: Uuid,
+    ) -> ModelResult<Vec<Self>> {
+        let withdrawn = sqlx::query_as!(
+            Self,
+            r#"UPDATE entity_links SET deleted_at = NOW(), role = NULL
+               WHERE from_pid = $1 AND deleted_at IS NULL
+               RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
+                         id, from_pid, kind, to_ref, role, confidence, provenance,
+                         valid_from, valid_to, deleted_at AS "deleted_at: _""#,
+            from_pid,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        sqlx::query!(
+            "UPDATE entity_links SET role = NULL WHERE from_pid = $1 AND role IS NOT NULL",
             from_pid,
         )
         .execute(&mut *conn)
         .await?;
-        Ok(done.rows_affected())
+        Ok(withdrawn)
     }
 }

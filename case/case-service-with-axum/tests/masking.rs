@@ -106,7 +106,8 @@ async fn read_is_concealed_on_every_path_for_a_denied_caller() {
         "rules": [
             { "effect": "deny",  "actions": ["read"],
               "when": { "dept": ["blocked"], "resource.case_type": ["investigation"] } },
-            { "effect": "allow", "actions": ["write"], "when": { "access": ["write"] } }
+            { "effect": "allow", "actions": ["write", "delete", "destructive"],
+              "when": { "access": ["write"] } }
         ]
     });
     unsafe {
@@ -122,7 +123,7 @@ async fn read_is_concealed_on_every_path_for_a_denied_caller() {
         std::env::set_var("CASE_ABAC_POLICY", policy.to_string());
     }
 
-    request::<App, _, _>(|request, _ctx| async move {
+    request::<App, _, _>(|request, ctx| async move {
         // Create a case with a write-capable token.
         let (wk, wv) = auth_header(&mint(&kid, &[("access", &["write"])]));
         let created = request
@@ -232,6 +233,67 @@ async fn read_is_concealed_on_every_path_for_a_denied_caller() {
             403,
             "TI-2: audit read is 403 for the denied caller"
         );
+
+        // The recent-events feed names cases too: the denied caller gets no
+        // event about this one, before or after it is deleted.
+        let events = async |dept: &str, pid: &str| {
+            let (k, v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+            let answer = request
+                .get("/api/cases/events/recent")
+                .add_header(k, v)
+                .await;
+            assert_eq!(answer.status_code(), 200, "{}", answer.text());
+            let mut events: Vec<Value> = serde_json::from_str(&answer.text()).unwrap();
+            events.retain(|event| event["pid"] == pid);
+            events
+        };
+        let write = |method: &str, url: String| {
+            let (k, v) = auth_header(&mint(&kid, &[("access", &["write"])]));
+            match method {
+                "DELETE" => request.delete(&url),
+                _ => request.post(&url),
+            }
+            .add_header(k, v)
+        };
+        assert_eq!(
+            events("other", &pid).await[0]["name"],
+            "Sensitive investigation"
+        );
+        assert_eq!(events("blocked", &pid).await, Vec::<Value>::new());
+        let deleted = write("DELETE", format!("/api/cases/{pid}")).await;
+        assert_eq!(deleted.status_code(), 200, "{}", deleted.text());
+        assert_eq!(events("other", &pid).await.len(), 2, "created and deleted");
+        assert_eq!(events("blocked", &pid).await, Vec::<Value>::new());
+
+        // A case that cannot be decided on is left out for everyone: erased
+        // (its classification is gone), unreadable, or with no row.
+        let erased = write("POST", format!("/api/cases/{pid}/erase")).await;
+        assert_eq!(erased.status_code(), 200, "{}", erased.text());
+        assert_eq!(events("other", &pid).await, Vec::<Value>::new());
+        for undecidable in [
+            "UPDATE cases SET data = '5' WHERE pid = $1::uuid",
+            "DELETE FROM cases WHERE pid = $1::uuid",
+        ] {
+            let created: Value = serde_json::from_str(
+                &write("POST", "/api/cases".to_string())
+                    .json(&json!({ "title": "Parking permit" }))
+                    .await
+                    .text(),
+            )
+            .unwrap();
+            let pid = created["pid"].as_str().unwrap();
+            assert_eq!(events("blocked", pid).await.len(), 1);
+            sqlx::query(undecidable)
+                .bind(pid)
+                .execute(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(
+                events("blocked", pid).await,
+                Vec::<Value>::new(),
+                "{undecidable}"
+            );
+        }
     })
     .await;
 }

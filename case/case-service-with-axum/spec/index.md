@@ -119,7 +119,13 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
 8. `POST /api/cases/merge` — fold a duplicate into a survivor (union
    fields, former-title alias, soft-delete the duplicate, `merge_records`
    history, `Merged` event); `422` equal pids, however each is spelled,
-   `404` unknown.
+   `404` unknown. The merge runs in one transaction: it locks both rows,
+   in pid order, before it reads the payloads it folds and takes the
+   record-level decision, so an edit that commits first is in the merged
+   record, and a case deleted while the merge waited is a `404`. The
+   `merge_records` row commits with the merge: if it cannot be written,
+   nothing is merged. A `DELETE` likewise writes only a live row, and one
+   that lost a race is a `404` with no second event or audit row.
    `GET /api/cases/merges/recent` — merge history. The merge writes
    **two** audit rows: a `merged` action against the survivor pid (with
    the merged payload as its `new` value) and a `merged_into` action
@@ -141,6 +147,14 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    caller's record-level read of the case is masked or denied (for a
    merge row, of either case). The row itself is still listed. A deleted
    case is decided on the attributes its row still holds.
+   An event carries the case's title, so with `CASE_REQUIRE_AUTH` on
+   `events/recent` leaves out every event about a case the caller may not
+   read, and blanks `name` where it may read the case only masked. A
+   deleted case is decided as above. An event whose case cannot be decided
+   on is left out for every caller: the case has no row, its payload cannot
+   be read, or it was erased, which destroys its classification too. The
+   filter runs on the 100 latest events with one lookup, so a caller may get
+   fewer than 100. With enforcement off the feed is unchanged.
 10. `GET /api/cases/whoami` — echo verified bearer-token claims (`401`
    without a valid token); proves offline PASETO verification.
 11. `GET /api-docs/openapi.json` + `GET /swagger-ui` — OpenAPI 3
@@ -377,18 +391,26 @@ mirroring the controller style above):
 The write path is **optimistic**:
 
 **Link:** HTTP POST `/api/cases/{pid}/links` → authorise (§9) →
-validate edge kind + `to_ref` → upsert into `entity_links` → publish
+validate edge kind + `to_ref` → lock the live case row (`404` if it was
+just deleted or erased) → upsert into `entity_links` → publish
 `linked` event → audit → Response. No cross-service call, so latency and
 availability are unaffected by the target service's state.
 
 **Merge:** a case merge moves the merged case's live edges to the
 survivor in the merge transaction
 ([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)),
-auditing each and emitting `linked` or `unlinked`.
+auditing each and emitting `linked` or `unlinked`. Each event is labelled
+with the title of the case whose `pid` it carries.
+
+**Erase:** an erasure (§12.0.1) withdraws every live edge of the case,
+clears the free-text `role` of all its edges, and emits `unlinked` for
+each edge withdrawn, then `deleted` if the case was still live. Without
+those events the aggregator would keep showing the person as the subject
+of the case.
 
 **Unlink:** HTTP DELETE `/api/cases/{pid}/links/{id}` → authorise →
 soft-delete the row (`deleted_at`) → publish `unlinked` event → audit →
-Response.
+Response. An edge already withdrawn is a `404` and emits nothing.
 
 The `linked` / `unlinked` events are two new `kind` values on the
 **existing** event envelope and reuse the same `EventPublisher` / outbox
@@ -541,7 +563,7 @@ is governed more strictly than for non-personal entities:
   **import**'s job-level audit row, by contrast, stays best-effort
   (logged on failure, never blocks the job) — every row it writes
   already carries its own per-row audit from
-  `streaming::create_and_emit`/`update_and_emit`, so a failure to write
+  `streaming::create_and_emit`/`update_on`, so a failure to write
   the *summary* row does not by itself leave anything unaccounted for.
 - **Filtered, not all-or-nothing** — exports reuse the existing title
   search / list query, so they are scoped. The single-subject special
@@ -643,7 +665,11 @@ a no-op when enforcement is off). A deployment can then write, as
 policy, e.g. "deny `write` when `resource.status=closed` unless
 `access=admin`" or "deny `read` when `resource.case_type=investigation`
 unless `dept=investigations`". `PUT`/`DELETE` evaluate the **stored**
-case's attributes (the record being modified), not the incoming payload.
+case's attributes (the record being modified), not the incoming payload,
+and so do `PUT`/`DELETE /fhir/Task/{id}`. All four read that case with its
+row locked in the write's own transaction, so a status or classification
+changed just before the write is the one decided on. A caller may therefore
+move a case it may write into a status or type it may not.
 No schema change — these are the case's existing fields; a dedicated
 per-case **sensitivity tier** column remains an optional roadmap add.
 
@@ -891,12 +917,30 @@ for the full rationale.
   `DELETE /{pid}` (which keeps the data). Erasure replaces the payload
   with a tombstone, soft-deletes the record, withdraws its `subject_of`
   cross-service links (§8.6) — leaving the accusation standing while
-  erasing the detail would defeat the point — sets `transferred` to
-  `NULL` on every `merge_records` row naming the case as survivor or
-  duplicate, destroys the `snapshot` of
+  erasing the detail would defeat the point — sets `transferred` and the
+  free-text `reason` to `NULL` on every `merge_records` row naming the case
+  as survivor or duplicate, clears the event outbox (below), destroys the `snapshot` of
   every audit row about the case while leaving `hash`/`prev_hash` intact
   (so the chain keeps verifying across the redaction), and appends a
   final chained `erased` accountability row. Irreversible and idempotent.
+  **Outbox and events.** The case's sent `event_outbox` rows are deleted;
+  in the unsent ones the label becomes `(erased)` and an edge's `role`
+  `null`, and the rest stays, so the event still ships. The erasure then
+  enqueues its own `unlinked` / `deleted` events (§8.6), labelled
+  `(erased)`, on the same transaction; they add no audit rows. After the
+  commit the in-process recent-events buffer is blanked the same way, and
+  under the `memory` transport the events are published there.
+  **Merged cases are not erased with it.** `also_held_by` in the answer
+  lists every other case that merges connect to this one, in either
+  direction and through any number of merges, and that is not itself
+  erased. Each may still hold the content, so **the caller MUST erase each
+  of them for the subject's erasure to be complete**. The `erased` row
+  records their number (`also_held_by`) and `outbox_rows_cleared`.
+  **Not reached:** events already sent to the bus; bulk import and export
+  files, and an export's stored filter text; under `memory`, another
+  replica's recent-events buffer, until it rolls over or restarts; and
+  merges made before 2026-12-24 whose history row failed to write, which
+  `also_held_by` cannot see.
   A case that is already soft-deleted or merged away still holds its
   payload, so it is erased in full the same way (a right does not lapse
   because the record was already retired), after the same record-level
@@ -906,7 +950,7 @@ for the full rationale.
   links and its audit trail exactly as they were. The `erased` row is the
   last statement inside that transaction, after the chain's advisory lock
   is taken on the same connection (just before the redaction sweep, and
-  after the case and link rows are updated, the order every other writer
+  after the case, link and outbox rows are updated, the order every other writer
   takes them in), so it commits only with the erasure it records and a
   rollback leaves the chain head where it was.
 - **External-witness checkpoints** ([`src/compliance/checkpoint.rs`](../src/compliance/checkpoint.rs)).
@@ -1002,6 +1046,33 @@ These obligations are why `case ↔ person` is governed more strictly than
 the other v1 edge kinds even though it shares the same edge shape.
 
 ## 13. Tasks (live work queue)
+
+- [x] **2026-12-24 — Merge and delete races, and copies an erasure left
+      (repo `tasks.md` UPD-3, UPD-4).** A merge folded payloads read before
+      it locked the rows, so an edit committed in between was lost, and its
+      history row was written after the commit, best-effort. Both are now on
+      the merge's transaction (§6.8). A delete that lost a race was reported
+      twice, and an edge could be added to a case being erased; both are now
+      `404`. An erasure left the title in the event outbox and the
+      recent-events buffer, a free-text `role` on the edges and `reason` on
+      the merges, told the link-graph nothing, and did not say which merged
+      cases still held the content (§12.0.1, §8.6). Tests:
+      `tests/erasure_outbox.rs`, `tests/merge_event.rs`, and in
+      `tests/requests/cases.rs`
+      `a_merge_keeps_an_edit_committed_while_it_waited`,
+      `a_merge_whose_history_cannot_be_written_changes_nothing`,
+      `a_delete_or_link_racing_a_delete_is_404_and_writes_nothing`,
+      `erasure_names_the_cases_that_still_hold_the_content` and
+      `erasure_blanks_the_recent_events_and_reports_itself`.
+
+- [x] **2026-12-24 — The events feed and the write decision.**
+      `events/recent` gave every caller the titles of all cases; it now
+      follows the caller's record-level read (§6.9). `PUT` and `DELETE`, over
+      REST and FHIR, decided on a row read before the write locked it, so a
+      case closed in between could still be written; the decision is now on
+      the locked row (§9). Tests: `tests/masking.rs`,
+      `tests/export_masking.rs` and `tests/fhir_write_abac.rs`; each failed
+      before.
 
 - [x] **2026-12-24 — Erasure, update, merge and masking defects.**
       Erasure looked up only live rows, so a soft-deleted or merged-away

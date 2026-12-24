@@ -27,7 +27,8 @@ pub struct Model {
     pub main_pid: Uuid,
     /// The merged-away duplicate's `pid` — now soft-deleted.
     pub duplicate_pid: Uuid,
-    /// Optional operator-supplied free-text reason for the merge.
+    /// Optional operator-supplied free-text reason for the merge. `None`
+    /// once either record has been erased.
     pub reason: Option<String>,
     /// The actor that performed the merge (bearer `sub`), else `None`.
     pub actor: Option<String>,
@@ -39,7 +40,9 @@ pub struct Model {
 
 /// Recording and query helpers for the merge history.
 impl Model {
-    /// Record one merge. `transferred` is a snapshot of the merged-away
+    /// Record one merge, on the merge's own transaction, so a committed
+    /// merge always has its history row: an erasure finds the cases that
+    /// share content through these rows. `transferred` is a snapshot of the merged-away
     /// duplicate's payload. `actor` is the caller's `sub` when a verified
     /// token was presented, else `None`.
     ///
@@ -53,7 +56,7 @@ impl Model {
     ///
     /// When the insert fails.
     pub async fn record(
-        db: &PgPool,
+        conn: &mut PgConnection,
         main_pid: Uuid,
         duplicate_pid: Uuid,
         reason: Option<&str>,
@@ -73,14 +76,14 @@ impl Model {
             actor,
             transferred,
         )
-        .fetch_one(db)
+        .fetch_one(conn)
         .await?;
         Ok(row)
     }
 
-    /// GDPR Art. 17: destroy the payload snapshot of every merge that
-    /// names `pid`, as survivor or as duplicate, returning how many were
-    /// destroyed. The row itself stays: that the merge happened, when and
+    /// GDPR Art. 17: destroy the payload snapshot and the free-text reason
+    /// of every merge that names `pid`, as survivor or as duplicate,
+    /// returning how many rows held either. The row itself stays: that the merge happened, when and
     /// by whom. Nothing computes a digest over this table.
     ///
     /// Takes a connection because it belongs in the erasure's own
@@ -92,13 +95,44 @@ impl Model {
     pub async fn clear_transferred(conn: &mut PgConnection, pid: Uuid) -> ModelResult<u64> {
         let done = sqlx::query!(
             "UPDATE merge_records
-             SET transferred = NULL, updated_at = CURRENT_TIMESTAMP
-             WHERE (main_pid = $1 OR duplicate_pid = $1) AND transferred IS NOT NULL",
+             SET transferred = NULL, reason = NULL, updated_at = CURRENT_TIMESTAMP
+             WHERE (main_pid = $1 OR duplicate_pid = $1)
+               AND (transferred IS NOT NULL OR reason IS NOT NULL)",
             pid,
         )
         .execute(conn)
         .await?;
         Ok(done.rows_affected())
+    }
+
+    /// Every other case connected to `pid` by merges, in either direction
+    /// and through any number of them, that is not itself erased, in pid
+    /// order. A survivor holds what its duplicate held, so each may still
+    /// hold `pid`'s content after `pid` is erased.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn also_held_by(conn: &mut PgConnection, pid: Uuid) -> ModelResult<Vec<Uuid>> {
+        let pids = sqlx::query_scalar!(
+            r#"WITH RECURSIVE connected (pid) AS (
+                   SELECT $1::uuid
+                   UNION
+                   SELECT CASE WHEN m.main_pid = c.pid THEN m.duplicate_pid ELSE m.main_pid END
+                   FROM merge_records m
+                   JOIN connected c ON c.pid IN (m.main_pid, m.duplicate_pid)
+               )
+               SELECT c.pid AS "pid!" FROM connected c
+               WHERE c.pid <> $1
+                 AND NOT EXISTS (
+                     SELECT 1 FROM audit_logs a
+                     WHERE a.entity_pid = c.pid AND a.action = 'erased')
+               ORDER BY c.pid"#,
+            pid,
+        )
+        .fetch_all(conn)
+        .await?;
+        Ok(pids)
     }
 
     /// Most-recent merge records, capped at `limit`.

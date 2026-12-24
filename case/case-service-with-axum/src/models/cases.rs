@@ -550,36 +550,40 @@ impl Model {
         updated(done.rows_affected())
     }
 
-    /// Lock one row `FOR UPDATE` until the caller's transaction ends — the
-    /// SEC-B5 merge guard. A missing row locks nothing and is not an
-    /// error; the caller re-checks liveness with [`Self::is_active`].
+    /// Read the **live** case with this public id and lock its row `FOR
+    /// UPDATE` until the caller's transaction ends, so what the caller
+    /// decides or writes from it cannot be out of date. Locks taken on
+    /// several cases go in pid order, so two callers cannot deadlock.
     ///
     /// # Errors
     ///
-    /// When the query fails.
-    pub async fn lock_for_update(conn: &mut PgConnection, pid: Uuid) -> ModelResult<()> {
-        sqlx::query_scalar!(
-            "SELECT id FROM cases WHERE pid = $1 LIMIT 1 FOR UPDATE",
-            pid
+    /// [`ModelError::EntityNotFound`] when there is no live row, including
+    /// one deleted while this waited; otherwise when the query fails.
+    pub async fn lock_live(conn: &mut PgConnection, pid: Uuid) -> ModelResult<Self> {
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, title, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM cases
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
         )
         .fetch_optional(conn)
         .await?;
-        Ok(())
+        row.ok_or(ModelError::EntityNotFound)
     }
 
-    /// Whether an active (not soft-deleted) row carries `pid`.
+    /// [`Self::lock_live`] for an id as a request spells it.
     ///
     /// # Errors
     ///
-    /// When the query fails.
-    pub async fn is_active(conn: &mut PgConnection, pid: Uuid) -> ModelResult<bool> {
-        let hit = sqlx::query_scalar!(
-            "SELECT id FROM cases WHERE pid = $1 AND deleted_at IS NULL LIMIT 1",
-            pid
-        )
-        .fetch_optional(conn)
-        .await?;
-        Ok(hit.is_some())
+    /// As [`Self::find_by_pid`] and [`Self::lock_live`].
+    pub async fn find_and_lock(conn: &mut PgConnection, pid: &str) -> ModelResult<Self> {
+        let pid = Self::find_by_pid(&mut *conn, pid).await?.pid;
+        Self::lock_live(conn, pid).await
     }
 
     /// Replace the payload of this case, returning the updated row.
@@ -631,13 +635,17 @@ impl Model {
 
     /// Soft-delete: mark inactive and stamp `deleted_at`.
     ///
+    /// Writes only a live row, so one deletion is not made, or reported,
+    /// twice. The digest covers the payload in `self`, so read the row with
+    /// [`Self::lock_live`] on the same transaction.
+    ///
     /// Takes a [`Db`], so the soft-delete can run on a transaction
     /// alongside the outbox insert (see [`Model::create`]).
     ///
     /// # Errors
     ///
-    /// When the update fails, including when the row is gone
-    /// (`RowNotFound`).
+    /// [`ModelError::EntityNotFound`] when the row is gone or already
+    /// soft-deleted; otherwise when the update fails.
     pub async fn soft_delete(self, db: impl Into<Db<'_>>) -> ModelResult<Self> {
         // Truncated to microseconds so the value hashed here is the value
         // Postgres returns (see `compliance::record_integrity`).
@@ -658,7 +666,7 @@ impl Model {
             r#"UPDATE cases
                SET active = false, deleted_at = $2,
                    content_hash = $3, content_hash_sha3 = $4, content_mac = $5
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, title, data, active,
                          deleted_at AS "deleted_at: _",
@@ -669,9 +677,9 @@ impl Model {
             d.sha3,
             d.mac,
         )
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-        Ok(row)
+        row.ok_or(ModelError::EntityNotFound)
     }
 
     /// GDPR Art. 17: replace this row's title and payload with the

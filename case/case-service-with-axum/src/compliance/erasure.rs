@@ -12,13 +12,18 @@
 //!    references from other services resolve to "erased" rather than
 //!    dangling. A case that is already soft-deleted or merged away still
 //!    holds its payload, so it is tombstoned the same way.
-//! 2. The payload snapshots in `merge_records` are destroyed for every
-//!    merge naming the case, as survivor or as duplicate.
-//! 3. Every audit row about the case has its `snapshot` destroyed and
+//! 2. The payload snapshots and free-text reasons in `merge_records` are
+//!    destroyed for every merge naming the case, as survivor or duplicate.
+//! 3. Its cross-service links are withdrawn and their free-text roles
+//!    cleared, and the event outbox is cleared of its title: events
+//!    already sent are deleted, and those still to be sent are relabelled.
+//!    An `unlinked` event for each edge, and a `deleted` event if the case
+//!    was still live, tell the link-graph aggregator.
+//! 4. Every audit row about the case has its `snapshot` destroyed and
 //!    `redacted_at` stamped, while its `hash` and `prev_hash` are left
 //!    intact — so `super::audit_chain::verify` still checks linkage
 //!    across it and the chain as a whole keeps verifying.
-//! 4. A final `erased` audit row is appended, chained normally, recording
+//! 5. A final `erased` audit row is appended, chained normally, recording
 //!    who erased what and when.
 //!
 //! What survives is the **fact** that a case existed and was erased, by
@@ -27,7 +32,20 @@
 //! subject.
 //!
 //! Erasure is **irreversible**: the tombstone cannot reconstruct the
-//! payload, and no snapshot of it remains.
+//! payload, and this case keeps no snapshot of it.
+//!
+//! ## Merged cases
+//!
+//! A merge copies the duplicate's content into the survivor, and the
+//! survivor may since have been merged again. Erasing one of them does
+//! **not** erase the others, since they may be about other matters. The
+//! outcome names them in `also_held_by`, and **the subject's erasure is
+//! complete only when the caller has erased each of those too**.
+//!
+//! ## What it does not reach
+//!
+//! Bulk import and export files, and an export's stored filter text; and
+//! events the relay has already sent to the bus.
 //!
 //! ## Why this matters more for a case than for a pathway
 //!
@@ -52,6 +70,7 @@ use crate::models::cases::{Model as CaseModel, Tombstone};
 use crate::models::entity_links::Model as EntityLinkModel;
 use crate::models::merge_records::Model as MergeRecordModel;
 use crate::models::{ModelError, ModelResult};
+use crate::streaming::{self, AfterErasure};
 
 /// The audit action verb an erasure appends.
 pub const ACTION_ERASED: &str = "erased";
@@ -70,6 +89,13 @@ pub const TOMBSTONE_TITLE: &str = "(erased)";
 #[must_use]
 pub fn tombstone() -> Case {
     Case::new(TOMBSTONE_TITLE)
+}
+
+/// Whether this row is one an erasure left. Its classification went with its
+/// payload, so a `resource.*` policy has nothing to decide on.
+#[must_use]
+pub(crate) fn is_tombstone(model: &CaseModel) -> bool {
+    model.deleted_at.is_some() && model.title == TOMBSTONE_TITLE
 }
 
 /// What an erasure did — returned to the caller and worth recording,
@@ -93,6 +119,11 @@ pub struct ErasureOutcome {
     /// for every case this service holds, live or deleted, and `false`
     /// only when no case was ever stored under this id.
     pub payload_erased: bool,
+    /// The other cases that merges connect to this one, directly or through
+    /// further merges, and that are not themselves erased. Each may still
+    /// hold this case's content, so the erasure is complete only once the
+    /// caller has erased each of them too. Empty when there are none.
+    pub also_held_by: Vec<String>,
     /// Restated in the response so a caller cannot mistake this for a
     /// reversible soft delete.
     pub irreversible: bool,
@@ -107,10 +138,11 @@ pub struct ErasureOutcome {
 /// this same transaction.
 ///
 /// Runs on the caller's connection, which must be an open transaction
-/// (`&mut *txn`): CS-G1, the five steps commit or roll back together, so
+/// (`&mut *txn`): CS-G1, the steps commit or roll back together, so
 /// a failure part-way leaves the case exactly as it was rather than half
 /// erased. The controller ([`crate::controllers::cases`]) is the one
-/// caller and opens it.
+/// caller and opens it. It runs the returned [`AfterErasure`] once that
+/// transaction has committed.
 ///
 /// The `erased` audit row is the last statement **inside** that
 /// transaction, not a best-effort write after the commit (as
@@ -124,7 +156,7 @@ pub struct ErasureOutcome {
 /// `erased` row unredacted. On a rollback the row is never written and
 /// the head stays where it was, so the chain verifies on both paths.
 ///
-/// The lock is taken *after* the case row and the link rows are updated,
+/// The lock is taken *after* the case, link and outbox rows are updated,
 /// matching the order every other writer takes them in (entity row, then
 /// chain lock), so an erasure cannot deadlock against a concurrent
 /// mutation of the same case or its links.
@@ -132,17 +164,18 @@ pub struct ErasureOutcome {
 /// # Errors
 ///
 /// When any of the payload update, the merge-history sweep, the link
-/// withdrawal, the redaction sweep, or the audit append fails.
+/// withdrawal, the outbox sweep, the redaction sweep, or the audit append
+/// fails.
 pub async fn erase(
     db: &mut PgConnection,
     model: CaseModel,
     actor: Option<&str>,
     ctx: &AccessContext,
-) -> ModelResult<ErasureOutcome> {
+) -> ModelResult<(ErasureOutcome, AfterErasure)> {
     let pid = model.pid;
     let was_active = model.active;
 
-    // 1. Tombstone the payload and retire the record.
+    // Tombstone the payload and retire the record.
     let payload = serde_json::to_value(tombstone()).map_err(|e| ModelError::Any(e.into()))?;
     let deleted_at: chrono::DateTime<chrono::FixedOffset> =
         chrono::Utc::now().trunc_subsecs(6).into();
@@ -173,72 +206,104 @@ pub async fn erase(
         )
         .await?;
 
-    // 2. Destroy the payload snapshots the merge history holds: a merge
-    //    keeps the whole payload of the record it retired.
+    sweep(db, pid, Some(was_active), actor, ctx).await
+}
+
+/// Everything an erasure does besides tombstoning the case row, in lock
+/// order. `was_active` is `None` when no case row exists.
+async fn sweep(
+    db: &mut PgConnection,
+    pid: Uuid,
+    was_active: Option<bool>,
+    actor: Option<&str>,
+    ctx: &AccessContext,
+) -> ModelResult<(ErasureOutcome, AfterErasure)> {
+    // A merge keeps the whole payload of the record it retired.
     MergeRecordModel::clear_transferred(&mut *db, pid).await?;
 
-    // 3. Withdraw the cross-service links. A `subject_of` edge asserts
-    //    that a named person is the subject of this case — the assertion
-    //    the erasure exists to remove — so tombstoning the payload while
-    //    leaving the edge would erase the details and keep the accusation.
-    let links_withdrawn = withdraw_links(&mut *db, pid).await?;
+    // A `subject_of` edge asserts that a named person is the subject of
+    // this case, the assertion the erasure exists to remove, so tombstoning
+    // the payload while leaving the edge would erase the details and keep
+    // the accusation. Withdrawn, not deleted: the link aggregator reconciles
+    // against this table (`agents/share/cross-service-linking.md` §8), and
+    // a row that vanishes is indistinguishable from one never written.
+    let withdrawn = EntityLinkModel::withdraw_for_erasure(&mut *db, pid).await?;
 
-    // 4. Destroy the audit content, keeping the chain linkage. The chain
-    //    lock is taken first and held to the commit (see above).
+    // Before the chain lock: this can wait for a relay sending these rows,
+    // and every audited write waits for that lock.
+    let active = was_active.unwrap_or(false);
+    let (outbox_rows_cleared, after) =
+        streaming::erase_on(&mut *db, pid, active, &withdrawn, actor).await?;
+
+    // Destroy the audit content, keeping the chain linkage. The chain lock
+    // is taken first and held to the commit (see [`erase`]).
     AuditModel::lock_chain(&mut *db).await?;
     let audit_rows_redacted = AuditModel::redact_for_entity(&mut *db, pid).await?;
+    let also_held_by = MergeRecordModel::also_held_by(&mut *db, pid).await?;
 
-    // 5. Append the accountability record for the erasure itself. It is
-    //    chained normally and is *not* redacted — it is the controller's
-    //    own record and holds no subject data.
+    let outcome = ErasureOutcome {
+        pid: pid.to_string(),
+        was_active: active,
+        audit_rows_redacted,
+        links_withdrawn: u64::try_from(withdrawn.len()).unwrap_or(u64::MAX),
+        payload_erased: was_active.is_some(),
+        also_held_by: also_held_by.iter().map(Uuid::to_string).collect(),
+        irreversible: true,
+    };
+
+    // The accountability record for the erasure itself. It is chained
+    // normally and is *not* redacted: it is the controller's own record and
+    // holds no subject data.
     AuditModel::record_with_context(
         &mut *db,
         pid,
         ACTION_ERASED,
         actor,
         None,
-        Some(erasure_context(ctx, audit_rows_redacted, links_withdrawn)),
+        Some(erasure_context(ctx, &outcome, outbox_rows_cleared)),
         ctx.is_disclosure(),
     )
     .await?;
-
-    Ok(ErasureOutcome {
-        pid: pid.to_string(),
-        was_active,
-        audit_rows_redacted,
-        links_withdrawn,
-        payload_erased: true,
-        irreversible: true,
-    })
-}
-
-/// Soft-delete every outbound cross-service link for a case, returning how
-/// many were withdrawn.
-///
-/// Soft delete rather than `DELETE`: the link aggregator reconciles
-/// against this table (`agents/share/cross-service-linking.md` §8), and a
-/// row that vanishes without trace is indistinguishable from one that was
-/// never written, which would let a dropped event resurrect the edge.
-async fn withdraw_links(db: &mut PgConnection, pid: Uuid) -> ModelResult<u64> {
-    EntityLinkModel::withdraw_all(db, pid).await
+    Ok((outcome, after))
 }
 
 /// The context JSON recorded on the `erased` row: the caller's declared
 /// access context plus what the erasure actually did.
-fn erasure_context(ctx: &AccessContext, redacted: u64, links: u64) -> serde_json::Value {
+///
+/// `also_held_by` is a count: which other cases are connected is content of
+/// theirs, and the caller has the list.
+fn erasure_context(
+    ctx: &AccessContext,
+    outcome: &ErasureOutcome,
+    outbox_rows_cleared: u64,
+) -> serde_json::Value {
     let mut context = ctx.to_json();
     if let Some(map) = context.as_object_mut() {
         map.insert("erasure_basis".to_string(), "gdpr_art17".into());
-        map.insert("audit_rows_redacted".to_string(), redacted.into());
-        map.insert("links_withdrawn".to_string(), links.into());
+        map.insert(
+            "audit_rows_redacted".to_string(),
+            outcome.audit_rows_redacted.into(),
+        );
+        map.insert(
+            "links_withdrawn".to_string(),
+            outcome.links_withdrawn.into(),
+        );
+        map.insert(
+            "outbox_rows_cleared".to_string(),
+            outbox_rows_cleared.into(),
+        );
+        map.insert(
+            "also_held_by".to_string(),
+            outcome.also_held_by.len().into(),
+        );
         map.insert("irreversible".to_string(), true.into());
     }
     context
 }
 
 /// Erase a `pid` this service holds no case row for, live or deleted.
-/// Clears any merge-history snapshot, withdraws any links and redacts any
-/// audit content held about it, and appends the `erased` accountability
+/// Clears any merge-history snapshot, withdraws any links, clears any
+/// outbox rows and redacts any audit content held about it, and appends the `erased` accountability
 /// row, so the answer does not say which pids are unknown.
 ///
 /// Not the path for a soft-deleted case: that row still holds its payload,
@@ -248,36 +313,15 @@ fn erasure_context(ctx: &AccessContext, redacted: u64, links: u64) -> serde_json
 ///
 /// # Errors
 ///
-/// When the merge-history sweep, the link withdrawal, the redaction sweep,
-/// or the audit append fails.
+/// When the merge-history sweep, the link withdrawal, the outbox sweep, the
+/// redaction sweep, or the audit append fails.
 pub async fn erase_audit_only(
     db: &mut PgConnection,
     pid: Uuid,
     actor: Option<&str>,
     ctx: &AccessContext,
-) -> ModelResult<ErasureOutcome> {
-    MergeRecordModel::clear_transferred(&mut *db, pid).await?;
-    let links_withdrawn = withdraw_links(&mut *db, pid).await?;
-    AuditModel::lock_chain(&mut *db).await?;
-    let audit_rows_redacted = AuditModel::redact_for_entity(&mut *db, pid).await?;
-    AuditModel::record_with_context(
-        &mut *db,
-        pid,
-        ACTION_ERASED,
-        actor,
-        None,
-        Some(erasure_context(ctx, audit_rows_redacted, links_withdrawn)),
-        ctx.is_disclosure(),
-    )
-    .await?;
-    Ok(ErasureOutcome {
-        pid: pid.to_string(),
-        was_active: false,
-        audit_rows_redacted,
-        links_withdrawn,
-        payload_erased: false,
-        irreversible: true,
-    })
+) -> ModelResult<(ErasureOutcome, AfterErasure)> {
+    sweep(db, pid, None, actor, ctx).await
 }
 
 #[cfg(test)]
@@ -319,16 +363,30 @@ mod tests {
         assert!(!TOMBSTONE_TITLE.trim().is_empty());
     }
 
+    fn an_outcome() -> ErasureOutcome {
+        ErasureOutcome {
+            pid: Uuid::nil().to_string(),
+            was_active: true,
+            audit_rows_redacted: 42,
+            links_withdrawn: 3,
+            payload_erased: true,
+            also_held_by: vec![Uuid::nil().to_string(); 2],
+            irreversible: true,
+        }
+    }
+
     /// The erasure context records the legal basis, the scale of the
     /// redaction, the link withdrawal, and its irreversibility — on top of
     /// the caller's own declared context.
     #[test]
     fn erasure_context_records_basis_and_scale() {
         let ctx = AccessContext::from_parts(Some("legal"), None, None);
-        let json = erasure_context(&ctx, 42, 3);
+        let json = erasure_context(&ctx, &an_outcome(), 5);
         assert_eq!(json["erasure_basis"], "gdpr_art17");
         assert_eq!(json["audit_rows_redacted"], 42);
         assert_eq!(json["links_withdrawn"], 3);
+        assert_eq!(json["outbox_rows_cleared"], 5);
+        assert_eq!(json["also_held_by"], 2, "a count, not the ids");
         assert_eq!(json["irreversible"], true);
         assert_eq!(json["purpose_of_use"], "legal");
     }
@@ -337,15 +395,7 @@ mod tests {
     /// cannot mistake erasure for the reversible soft delete.
     #[test]
     fn outcome_always_states_irreversibility() {
-        let outcome = ErasureOutcome {
-            pid: Uuid::nil().to_string(),
-            was_active: true,
-            audit_rows_redacted: 0,
-            links_withdrawn: 0,
-            payload_erased: true,
-            irreversible: true,
-        };
-        let json = serde_json::to_value(&outcome).expect("serialize");
+        let json = serde_json::to_value(an_outcome()).expect("serialize");
         assert_eq!(json["irreversible"], true);
     }
 }

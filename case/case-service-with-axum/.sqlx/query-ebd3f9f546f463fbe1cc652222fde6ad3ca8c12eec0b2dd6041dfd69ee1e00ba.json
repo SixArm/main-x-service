@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE entity_links SET role = NULL WHERE from_pid = $1 AND role IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ebd3f9f546f463fbe1cc652222fde6ad3ca8c12eec0b2dd6041dfd69ee1e00ba"
+}
