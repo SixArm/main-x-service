@@ -18,7 +18,8 @@ Every result carries the matcher's evidence
 ([match-evidence.md](../../../agents/share/match-evidence.md)): bits,
 fields compared, contradictions, per-term components and a strength.
 A batch item is `AutoMerged` only when score ≥ `auto_merge_threshold`
-**and** strength is `proven` (`matching::permits_auto_merge`).
+**and** strength is `proven` (`matching::permits_auto_merge`), both when
+scanned and again on the events as the merge locked them.
 `consistent` (a match on score, short of proof) and `contradicted`
 (two values under one identifier scheme) stay `Pending`.
 

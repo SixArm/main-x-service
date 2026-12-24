@@ -74,7 +74,10 @@ async fn call_while_editing(
     let (app, uri) = (app.clone(), uri.to_string());
     let request = tokio::spawn(async move { call(&app, method, &uri, body.as_ref()).await });
     let mut blocked = false;
-    for _ in 0..200 {
+    for _ in 0..1200 {
+        if request.is_finished() {
+            break;
+        }
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
              WHERE datname = current_database() AND wait_event_type = 'Lock'",
@@ -98,16 +101,23 @@ async fn call_while_editing(
 }
 
 async fn create(app: &axum::Router, label: &str) -> Uuid {
-    let name = format!("{} {label}", Uuid::new_v4().simple());
-    let body = json!({
-        "id": Uuid::nil(), "active": true, "name": name,
-        "start_date": "2026-06-01T18:00:00Z", "end_date": "2026-06-01T20:00:00Z",
-        "event_status": "scheduled", "event_attendance_mode": "offline",
-        "event_type": "conference", "all_day": false,
-    });
-    let (status, created) = call(app, "POST", "/api/events", Some(&body)).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    created["id"].as_str().unwrap().parse().unwrap()
+    // Two random names can score as duplicates, which is a `409`.
+    for _ in 0..20 {
+        let name = format!("{} {label}", Uuid::new_v4().simple());
+        let body = json!({
+            "id": Uuid::nil(), "active": true, "name": name,
+            "start_date": "2026-06-01T18:00:00Z", "end_date": "2026-06-01T20:00:00Z",
+            "event_status": "scheduled", "event_attendance_mode": "offline",
+            "event_type": "conference", "all_day": false,
+        });
+        let (status, created) = call(app, "POST", "/api/events", Some(&body)).await;
+        if status == StatusCode::CONFLICT {
+            continue;
+        }
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        return created["id"].as_str().unwrap().parse().unwrap();
+    }
+    panic!("twenty random names in a row were refused as duplicates")
 }
 
 /// Both records are edited while the merge waits for their rows. The
@@ -179,5 +189,86 @@ async fn a_delete_that_waited_on_a_delete_is_404() {
         .await
         .unwrap();
         assert!(kept, "{base}: the first deletion time is kept");
+    }
+}
+
+/// The scan judged the pair proven, then one event's ticket number was
+/// corrected before the merge locked it. The merge judges the pair again on
+/// what it read under the lock, so nothing is merged and the row stays
+/// `pending`.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_pair_edited_out_of_proof_is_not_merged_by_the_scan() {
+    let app = app().await;
+    let db = db().await;
+    let mut ids = [create(&app, "first").await, create(&app, "second").await];
+    ids.sort();
+    // Past the create path's `409`, as a legacy import would leave them.
+    let ticket = format!("TKT-{}", Uuid::new_v4().simple());
+    for id in ids {
+        sqlx::query("UPDATE events SET name = $2 WHERE id = $1")
+            .bind(id)
+            .bind(format!("Edited meanwhile {ticket}"))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO event_identifiers (event_id, identifier_type, system, value)
+             VALUES ($1, 'TICKET_NUMBER', 'https://tickets.example.org', $2)",
+        )
+        .bind(id)
+        .bind(&ticket)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+
+    // One page of one probe, the higher id: its candidate is the other, by
+    // their ticket. The scan then has only this pair to look at.
+    let after: Uuid =
+        sqlx::query_scalar("SELECT id FROM events WHERE id < $1 ORDER BY id DESC LIMIT 1")
+            .bind(ids[1])
+            .fetch_one(&db)
+            .await
+            .unwrap();
+
+    let (status, scan) = call_while_editing(
+        &app,
+        &[
+            (
+                "UPDATE events SET description = 'corrected' WHERE id = $1",
+                ids[1],
+            ),
+            (
+                "UPDATE event_identifiers SET value = 'TKT-' || $1::text WHERE event_id = $1",
+                ids[1],
+            ),
+        ],
+        (
+            "POST",
+            "/api/events/deduplicate",
+            Some(json!({
+                "threshold": 0.9, "auto_merge_threshold": 0.9, "after": after, "limit": 1,
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan}");
+    let ours: Vec<&Value> = scan["review_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| {
+            ids.iter()
+                .all(|id| item.to_string().contains(&id.to_string()))
+        })
+        .collect();
+    assert_eq!(ours.len(), 1, "{scan}");
+    assert_eq!(ours[0]["status"], "pending", "{}", ours[0]);
+    assert_eq!(scan["auto_merge_failed"], 1, "{scan}");
+    for id in ids {
+        let (status, kept) = call(&app, "GET", &format!("/api/events/{id}"), None).await;
+        assert_eq!(status, StatusCode::OK, "both events survive: {kept}");
+        assert_eq!(kept["identifiers"].as_array().unwrap().len(), 1, "{kept}");
     }
 }

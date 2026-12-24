@@ -141,6 +141,67 @@ async fn create_get_list_delete_round_trip_over_real_grpc() {
     assert_eq!(after_delete.code(), Code::NotFound);
 }
 
+/// `DeleteEvent` on a deleted event is `NOT_FOUND`: when a delete that began
+/// first commits while this one waits on the row, and when it is repeated.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test grpc_integration_test -- --ignored`"]
+async fn delete_event_of_a_deleted_event_is_not_found() {
+    let mut client = start_test_server().await;
+    // Two random names can score as duplicates, which is `ALREADY_EXISTS`.
+    let mut id = None;
+    for _ in 0..20 {
+        let name = format!("{} deleted twice", uuid::Uuid::new_v4().simple());
+        match client.create_event(new_event_request(name)).await {
+            Ok(created) => {
+                id = Some(created.into_inner().id);
+                break;
+            }
+            Err(refused) => assert_eq!(refused.code(), Code::AlreadyExists, "{refused:?}"),
+        }
+    }
+    let id = id.expect("twenty random names in a row were refused as duplicates");
+
+    let url = std::env::var("DB_URL").expect("DB_URL");
+    let db = sqlx::PgPool::connect(&url).await.expect("connect");
+    let mut first = db.begin().await.expect("begin");
+    let done = sqlx::query("UPDATE events SET deleted_at = now() WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&mut *first)
+        .await
+        .expect("the first delete");
+    assert_eq!(done.rows_affected(), 1);
+
+    let (mut waiting, request) = (client.clone(), proto::DeleteEventRequest { id: id.clone() });
+    let second = tokio::spawn(async move { waiting.delete_event(request).await });
+    // Wait, up to ten seconds, until Postgres reports it waiting on a lock.
+    let mut blocked = false;
+    for _ in 0..200 {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db)
+        .await
+        .expect("activity");
+        if count > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    first.commit().await.expect("commit");
+    let second = second.await.expect("join");
+    assert!(blocked, "the delete never waited on the row: {second:?}");
+    let status = second.expect_err("the event was already deleted");
+    assert_eq!(status.code(), Code::NotFound, "{status:?}");
+
+    let status = client
+        .delete_event(proto::DeleteEventRequest { id })
+        .await
+        .expect_err("a repeat delete");
+    assert_eq!(status.code(), Code::NotFound, "{status:?}");
+}
+
 /// `CreateEvent` runs the exact same `crate::validation::validate_event`
 /// REST's `POST /api/events` does — proven here by triggering the same
 /// rule (a blank name) and getting `INVALID_ARGUMENT`, not a panic or a

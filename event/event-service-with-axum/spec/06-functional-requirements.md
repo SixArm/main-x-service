@@ -202,8 +202,12 @@ sensitive identifiers or party emails.
   updates, both events read under the locks), into the **older** event (earlier
   `created_at`, then the lower id), and its row becomes `automerged`.
   `consistent` and `contradicted` pairs stay `pending` whatever their
-  score. A merge that fails (an event already merged away earlier in
-  the scan, a concurrent merge, a database error) leaves the row
+  score. The merge scores the pair again from the two events as read
+  under its locks, with the scan's matcher, value frequencies and
+  thresholds, and writes nothing when they may no longer be merged
+  automatically. A merge that fails (an event already merged away earlier
+  in the scan, a pair no longer proven under the locks, a concurrent
+  merge, a database error) leaves the row
   `pending`, is counted in the response's `auto_merge_failed`, and does
   not stop the scan.
 - Merge picks the surviving record; transfers identifiers, alternate

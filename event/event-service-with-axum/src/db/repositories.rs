@@ -27,8 +27,9 @@ pub use super::audit::AuditContext;
 pub type Transferred = serde_json::Map<String, serde_json::Value>;
 
 /// How a merge folds the duplicate (second) into the survivor (first): the
-/// survivor to store, and what it took.
-pub type MergeFold<'a> = dyn Fn(&Event, &Event) -> (Event, Transferred) + Send + Sync + 'a;
+/// survivor to store, and what it took. An error refuses the merge, and
+/// nothing is written.
+pub type MergeFold<'a> = dyn Fn(&Event, &Event) -> Result<(Event, Transferred)> + Send + Sync + 'a;
 
 /// What [`EventRepository::merge`] committed.
 #[derive(Debug, Clone)]
@@ -95,7 +96,8 @@ pub trait EventRepository: Send + Sync {
     /// # Errors
     ///
     /// Returns [`Error::Conflict`](crate::Error::Conflict), having written
-    /// nothing, when either event is not active, or an error if the
+    /// nothing, when either event is not active, `fold`'s own error, also
+    /// having written nothing, when it refuses the pair, or an error if the
     /// transaction or any query fails.
     async fn merge(
         &self,
@@ -1674,7 +1676,7 @@ impl EventRepository for PgEventRepository {
         let duplicate = Self::read_event(&mut txn, duplicate_id)
             .await?
             .ok_or_else(|| crate::Error::EventNotFound(duplicate_id.to_string()))?;
-        let (survivor, transferred) = fold(&main, &duplicate);
+        let (survivor, transferred) = fold(&main, &duplicate)?;
 
         // Apply the survivor's parent + child rows (shared with `update`).
         apply_update_rows(&mut txn, &survivor).await?;
@@ -2081,10 +2083,11 @@ mod tests {
     }
 
     /// A fold that renames the survivor, to show whether it was written.
-    fn rename(main: &Event, _: &Event) -> (Event, super::Transferred) {
+    #[allow(clippy::unnecessary_wraps)] // the shape of a `MergeFold`
+    fn rename(main: &Event, _: &Event) -> crate::Result<(Event, super::Transferred)> {
         let mut merged = main.clone();
         merged.name = format!("{}, merged", main.name);
-        (merged, super::Transferred::new())
+        Ok((merged, super::Transferred::new()))
     }
 
     /// Merge writes, in one transaction: a `merged` outbox row for the

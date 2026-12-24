@@ -8,6 +8,13 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — the batch scan could merge a pair that was no longer proven
+
+- An automatic merge scores the pair again from the two events it has locked.
+  If an edit since the scan read them means the pair may no longer be merged
+  automatically, nothing is merged, the row stays `pending` and it counts in
+  `auto_merge_failed`.
+
 ### Fixed — a merge could overwrite a concurrent edit
 
 - A merge reads both events after it has locked them, so an edit committed while

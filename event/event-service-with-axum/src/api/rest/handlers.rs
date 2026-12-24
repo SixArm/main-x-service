@@ -1014,7 +1014,8 @@ pub(crate) enum MergeRefused {
     MainMissing(Uuid),
     /// No active event has the `duplicate` id.
     DuplicateMissing(Uuid),
-    /// A concurrent merge or delete won the row lock first (SEC-B5).
+    /// A concurrent merge or delete won the row lock first (SEC-B5), or the
+    /// locked pair may no longer be merged automatically.
     Conflict(String),
     /// A repository fetch or the merge transaction failed.
     Database(String),
@@ -1047,6 +1048,10 @@ impl MergeRefused {
     }
 }
 
+/// Whether the duplicate (second) may be merged into the survivor (first),
+/// both as read under the merge's row locks.
+type MayMerge<'a> = dyn Fn(&Event, &Event) -> bool + Send + Sync + 'a;
+
 /// Merge the event `duplicate_id` into the event `main_id`: the one merge
 /// path, used by `POST /api/events/merge` and by the batch scan's
 /// automatic merge (spec §13 T-15), so both take the same row locks, the
@@ -1057,10 +1062,14 @@ impl MergeRefused {
 /// a survivor that already absorbed one duplicate in this scan keeps what it
 /// absorbed and an edit committed meanwhile is not overwritten (UPD-3). The
 /// reads here only name the missing event in a `404`.
+///
+/// `may_merge` decides on those locked reads: when it says no, nothing is
+/// written and the answer is [`MergeRefused::Conflict`].
 pub(crate) async fn merge_by_id(
     state: &AppState,
     main_id: Uuid,
     duplicate_id: Uuid,
+    may_merge: &MayMerge<'_>,
 ) -> Result<crate::db::MergeOutcome, MergeRefused> {
     // SEC-B5: a record cannot be merged into itself. With `main ==
     // duplicate` the merge applies the survivor and then soft-deletes the
@@ -1088,13 +1097,23 @@ pub(crate) async fn merge_by_id(
         }
     }
 
+    let fold = |main: &Event, duplicate: &Event| {
+        if may_merge(main, duplicate) {
+            Ok(merge_event_data(main, duplicate))
+        } else {
+            Err(crate::Error::Conflict(
+                "the pair changed and is no longer proven".into(),
+            ))
+        }
+    };
+
     // Persist the survivor's updates and soft-delete the duplicate
     // atomically in one transaction; the repository enqueues the `Merged`
     // (+`merged_from`) and `Deleted` outbox rows and publishes the
     // in-memory `Merged`/`Deleted` stream events.
     let done = match state
         .event_repository
-        .merge(&main_id, &duplicate_id, &merge_event_data)
+        .merge(&main_id, &duplicate_id, &fold)
         .await
     {
         Ok(done) => done,
@@ -1178,7 +1197,15 @@ pub async fn merge_events(
     State(state): State<AppState>,
     Json(req): Json<crate::models::MergeRequest>,
 ) -> impl IntoResponse {
-    let done = match merge_by_id(&state, req.main_event_id, req.duplicate_event_id).await {
+    // An operator's request is not gated on evidence.
+    let done = match merge_by_id(
+        &state,
+        req.main_event_id,
+        req.duplicate_event_id,
+        &|_, _| true,
+    )
+    .await
+    {
         Ok(done) => done,
         Err(refused) => return refused.respond(),
     };
@@ -1318,6 +1345,14 @@ pub async fn batch_deduplicate(
         events.iter().map(|e| (e.id, e.created_at)).collect();
     // Each candidate pair, and whether the gate lets it merge itself.
     let mut found: Vec<(crate::db::review_queue::NewReviewItem, bool)> = Vec::new();
+    // Auto-merge only on proof: a high score with `consistent` or
+    // `contradicted` evidence is a pair for a person to look at. A pair
+    // queued only because its evidence is proven is below `threshold`, and
+    // is never merged whatever `auto_merge_threshold` says.
+    let may_auto_merge = |m: &crate::matching::MatchResult| {
+        m.score >= req.threshold
+            && crate::matching::permits_auto_merge(m.score, req.auto_merge_threshold, &m.evidence)
+    };
     let mut seen: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::default();
 
     for (i, event) in events.iter().take(events_scanned).enumerate() {
@@ -1356,17 +1391,7 @@ pub async fn batch_deduplicate(
             if !seen.insert(pair) {
                 continue;
             }
-            // Auto-merge only on proof: a high score with `consistent` or
-            // `contradicted` evidence is a pair for a person to look at.
-            // A pair here only because its evidence is proven is below
-            // `threshold`, and is never merged whatever
-            // `auto_merge_threshold` says.
-            let mergeable = m.score >= req.threshold
-                && crate::matching::permits_auto_merge(
-                    m.score,
-                    req.auto_merge_threshold,
-                    &m.evidence,
-                );
+            let mergeable = may_auto_merge(&m);
             found.push((
                 crate::db::review_queue::NewReviewItem {
                     record_id_a: event.id,
@@ -1398,8 +1423,16 @@ pub async fn batch_deduplicate(
     };
 
     let mergeable: Vec<bool> = found.iter().map(|(_, m)| *m).collect();
+    // The same test on the two events as the merge locked them: either may
+    // have been edited since the scan read it.
+    let still_may_merge = |main: &Event, duplicate: &Event| {
+        state
+            .matcher
+            .match_events(main, duplicate, &frequencies)
+            .is_ok_and(|m| may_auto_merge(&m))
+    };
     let (auto_merged, auto_merge_failed) =
-        merge_proven_pairs(&state, &mut rows, &mergeable, &created_at).await;
+        merge_proven_pairs(&state, &mut rows, &mergeable, &created_at, &still_may_merge).await;
 
     let review_items: Vec<crate::models::ReviewQueueItem> =
         rows.iter().map(review_row_to_item).collect();
@@ -1429,15 +1462,17 @@ pub async fn batch_deduplicate(
 /// `mergeable[i]`. Only a row still `pending` is merged, so a person's
 /// decision is never overridden. The survivor is the older event (earlier
 /// `created_at`, then the lower id), so the record people have had longest
-/// keeps its id. A merge that fails — an event already merged away earlier
-/// in this scan, a concurrent merge holding the row lock, a database
-/// error — leaves the row `pending` for a person, is counted, and does
+/// keeps its id. `still_may_merge` judges the pair again on the events the
+/// merge locked. A merge that fails — an event already merged away earlier
+/// in this scan, a pair edited since the scan read it and no longer proven,
+/// a concurrent merge holding the row lock, a database error — leaves the row `pending` for a person, is counted, and does
 /// not stop the scan.
 async fn merge_proven_pairs(
     state: &AppState,
     rows: &mut [crate::db::review_queue::ReviewQueueRow],
     mergeable: &[bool],
     created_at: &std::collections::HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
+    still_may_merge: &MayMerge<'_>,
 ) -> (usize, usize) {
     let mut auto_merged = 0usize;
     let mut auto_merge_failed = 0usize;
@@ -1448,7 +1483,7 @@ async fn merge_proven_pairs(
         let (a, b) = (row.record_id_a, row.record_id_b);
         let a_first = (created_at.get(&a), a) <= (created_at.get(&b), b);
         let (survivor, duplicate) = if a_first { (a, b) } else { (b, a) };
-        match merge_by_id(state, survivor, duplicate).await {
+        match merge_by_id(state, survivor, duplicate, still_may_merge).await {
             Ok(_) => {
                 auto_merged += 1;
                 match crate::db::review_queue::mark_automerged(&state.db, row.id).await {

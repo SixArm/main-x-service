@@ -141,8 +141,8 @@ pub struct BatchDeduplicationResponse {
     pub auto_merged: usize,
 
     /// Number of proven pairs whose merge failed (an event already merged
-    /// away earlier in the scan, a concurrent merge, a database error);
-    /// each stays `pending` for a person
+    /// away earlier in the scan, a pair edited meanwhile and no longer
+    /// proven, a concurrent merge, a database error); each stays `pending` for a person
     pub auto_merge_failed: usize,
 
     /// Number added to review queue
