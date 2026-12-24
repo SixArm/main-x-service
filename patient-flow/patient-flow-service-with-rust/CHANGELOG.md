@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — wards were open to callers who may not read or change them
+
+With `PATIENT_FLOW_REQUIRE_AUTH` on:
+
+- Creating or updating a ward or bay, and creating a bed, now takes the
+  record-level write decision on the ward, or answers `403`. A new ward is
+  decided on its own attributes; a ward update on the ward both as stored and as
+  it would become. Creating a site takes the decision with no ward. A caller who
+  must read masked can do none of these.
+- `GET /api/wards/{pid}` and `GET /api/beds/{pid}` are `403` for a caller who may
+  not read the ward, and `GET /api/wards` leaves the ward out.
+- The eligible beds of a request, and their count on the demand board, leave out
+  beds on wards the caller may not read.
+- `GET /api/at-a-glance` and `GET /api/capacity/metrics` leave those wards' rows
+  out. The site tiles still count the whole estate.
+
 ### Security — audit and event feeds
 
 - `GET /api/audits/recent` and `GET /api/events/recent` were open to any

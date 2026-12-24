@@ -270,9 +270,11 @@ struct AtAGlance {
 }
 
 /// Compute the at-a-glance snapshot (shared by the endpoint and the
-/// capacity metrics; also refreshes the Prometheus gauges).
+/// capacity metrics; also refreshes the Prometheus gauges). The rows leave
+/// out the wards this caller may not read; the site tiles and the gauges
+/// stay counts over the whole estate, or they would understate it.
 #[allow(clippy::too_many_lines)] // one pass over the whole estate
-async fn glance(ctx: &AppContext) -> Result<AtAGlance> {
+async fn glance(ctx: &AppContext, caller: &MaybeAuthUser) -> Result<AtAGlance> {
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     let today = now.date_naive();
     let ward_rows = wards::Model::all_active_ordered(&ctx.db).await?;
@@ -391,17 +393,27 @@ async fn glance(ctx: &AppContext) -> Result<AtAGlance> {
     m.dtoc_current.set(i64::try_from(dtoc_total).unwrap_or(0));
     m.bed_requests_open
         .set(i64::try_from(open_requests.len()).unwrap_or(0));
+    let wards = rows
+        .into_iter()
+        .zip(&ward_rows)
+        .filter(|(_, ward)| super::topology::may_read_ward(caller, ward))
+        .map(|(row, _)| row)
+        .collect();
     Ok(AtAGlance {
         as_of: now,
-        wards: rows,
+        wards,
         site_tiles,
     })
 }
 
 /// `GET /api/at-a-glance` — per-ward rows + site tiles (conditional).
 #[debug_handler]
-async fn at_a_glance(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
-    let snapshot = glance(&ctx).await?;
+async fn at_a_glance(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let snapshot = glance(&ctx, &caller).await?;
     let mut fingerprint = serde_json::to_value(&snapshot).map_err(|e| Error::Any(e.into()))?;
     if let Some(map) = fingerprint.as_object_mut() {
         map.remove("as_of");
@@ -412,8 +424,11 @@ async fn at_a_glance(State(ctx): State<AppContext>, headers: HeaderMap) -> Resul
 /// `GET /api/capacity/metrics` — the same snapshot, flat, for
 /// dashboards (also refreshes the Prometheus gauges).
 #[debug_handler]
-async fn capacity_metrics(State(ctx): State<AppContext>) -> Result<Response> {
-    let snapshot = glance(&ctx).await?;
+async fn capacity_metrics(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
+    let snapshot = glance(&ctx, &caller).await?;
     format::json(serde_json::json!({
         "as_of": snapshot.as_of,
         "site": snapshot.site_tiles,

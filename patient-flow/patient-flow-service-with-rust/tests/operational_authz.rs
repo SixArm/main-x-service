@@ -88,6 +88,10 @@ fn test_policy() -> String {
           "when": { "dept": ["auditor"] },
           "obligations": ["mask:identity"] },
         { "effect": "allow",
+          "actions": ["read", "write"],
+          "when": { "dept": ["masked_everywhere"] },
+          "obligations": ["mask"] },
+        { "effect": "allow",
           "actions": ["delete"],
           "when": { "access": ["topology"] } },
         { "effect": "allow",
@@ -99,6 +103,7 @@ fn test_policy() -> String {
 
 struct SeededWard {
     ward: String,
+    bay: String,
     bed_2: String,
     stay: String,
     person: String,
@@ -203,6 +208,7 @@ async fn seed_specialty_ward(
 
     SeededWard {
         ward: ward_pid,
+        bay: bay_pid.to_string(),
         bed_2: beds[1].clone(),
         stay: stay_pid,
         person,
@@ -522,16 +528,10 @@ async fn assert_topology_deletes_are_ward_scoped(
         let attrs: &[(&str, &[&str])] = &[("dept", &[dept]), ("access", &["write", "topology"])];
         format!("Bearer {}", sign_with_attrs(kid, attrs))
     };
-    let bed: Value = server
-        .get(&format!("/api/beds/{}", mh.bed_2))
-        .add_header("authorization", header("outsider"))
-        .await
-        .json();
-    let bay = bed["bay_pid"].as_str().unwrap();
     for dept in ["outsider", "corridor", "corridor_group", "corridor_blank"] {
         for path in [
             format!("/api/beds/{}", mh.bed_2),
-            format!("/api/bays/{bay}"),
+            format!("/api/bays/{}", mh.bay),
             format!("/api/wards/{}", mh.ward),
         ] {
             assert_eq!(
@@ -553,6 +553,206 @@ async fn assert_topology_deletes_are_ward_scoped(
             .status_code(),
         200
     );
+}
+
+/// Creating or changing a ward, bay or bed takes the record-level write
+/// decision on the ward it belongs to, and a ward that changes specialty
+/// takes it on both. A refused change leaves nothing behind (UPD-2).
+async fn assert_topology_writes_are_ward_scoped(
+    server: &TestServer,
+    svc_header: &str,
+    outsider_header: &str,
+    corridor_headers: &[String],
+    site: &str,
+    mh: &SeededWard,
+    ortho: &SeededWard,
+) {
+    let new_ward = |code: &str, specialty: &str| {
+        json!({ "site_pid": site, "name": code, "code": code,
+                "kind": "inpatient", "specialty": specialty })
+    };
+    for header in corridor_headers
+        .iter()
+        .map(String::as_str)
+        .chain([outsider_header])
+    {
+        for (method, path, body) in [
+            (
+                "POST",
+                "/api/wards".to_string(),
+                new_ward("MH2", " Mental_Health "),
+            ),
+            (
+                "PUT",
+                format!("/api/wards/{}", mh.ward),
+                json!({ "escalation": true }),
+            ),
+            (
+                "PUT",
+                format!("/api/wards/{}", mh.ward),
+                json!({ "specialty": "orthopaedics" }),
+            ),
+            (
+                "PUT",
+                format!("/api/wards/{}", ortho.ward),
+                json!({ "specialty": "mental_health" }),
+            ),
+            (
+                "POST",
+                "/api/bays".to_string(),
+                json!({ "ward_pid": mh.ward, "name": "Refused", "sex_designation": "flexible" }),
+            ),
+            (
+                "PUT",
+                format!("/api/bays/{}", mh.bay),
+                json!({ "closed_to_admissions": true }),
+            ),
+            (
+                "POST",
+                "/api/beds".to_string(),
+                json!({ "bay_pid": mh.bay, "number": "Refused" }),
+            ),
+        ] {
+            let request = if method == "POST" {
+                server.post(&path)
+            } else {
+                server.put(&path)
+            };
+            let answer = request
+                .add_header("authorization", header)
+                .json(&body)
+                .await;
+            assert_eq!(
+                answer.status_code(),
+                403,
+                "{method} {path} {body}: {}",
+                answer.text()
+            );
+        }
+    }
+    let wards: Vec<Value> = server
+        .get("/api/wards")
+        .add_header("authorization", svc_header)
+        .await
+        .json();
+    assert!(wards.iter().all(|w| w["code"] != "MH2"), "{wards:?}");
+    for (ward, specialty) in [(mh, "mental_health"), (ortho, "orthopaedics")] {
+        let stored = wards.iter().find(|w| w["pid"] == ward.ward).unwrap();
+        assert_eq!(stored["specialty"], specialty);
+        assert_eq!(stored["escalation"], false);
+    }
+
+    // The same caller may do all of it on a ward the policy leaves open.
+    let created = server
+        .post("/api/wards")
+        .add_header("authorization", outsider_header)
+        .json(&new_ward("OR2", "orthopaedics"))
+        .await;
+    assert_eq!(created.status_code(), 200, "{}", created.text());
+    let ward = created.json::<Value>()["pid"].as_str().unwrap().to_string();
+    let bay = server
+        .post("/api/bays")
+        .add_header("authorization", outsider_header)
+        .json(&json!({ "ward_pid": ward, "name": "Allowed", "sex_designation": "flexible" }))
+        .await;
+    assert_eq!(bay.status_code(), 200, "{}", bay.text());
+    let bay = bay.json::<Value>()["pid"].as_str().unwrap().to_string();
+    let bed = server
+        .post("/api/beds")
+        .add_header("authorization", outsider_header)
+        .json(&json!({ "bay_pid": bay, "number": "Allowed" }))
+        .await;
+    assert_eq!(bed.status_code(), 200, "{}", bed.text());
+    for (path, body) in [
+        (
+            format!("/api/wards/{ward}"),
+            json!({ "specialty": "burns" }),
+        ),
+        (
+            format!("/api/bays/{bay}"),
+            json!({ "closed_to_admissions": true }),
+        ),
+    ] {
+        let updated = server
+            .put(&path)
+            .add_header("authorization", outsider_header)
+            .json(&body)
+            .await;
+        assert_eq!(updated.status_code(), 200, "{path}: {}", updated.text());
+    }
+}
+
+/// A ward or bed is read, and offered for a request, only by a caller who
+/// may read its ward (UPD-2). A masked caller may: neither names a patient.
+async fn assert_topology_reads_are_ward_scoped(
+    server: &TestServer,
+    svc_header: &str,
+    outsider_header: &str,
+    corridor_header: &str,
+    mh: &SeededWard,
+    ortho: &SeededWard,
+) {
+    let get = async |path: String, header: &str| {
+        server.get(&path).add_header("authorization", header).await
+    };
+    for path in [
+        format!("/api/wards/{}", mh.ward),
+        format!("/api/beds/{}", mh.bed_2),
+    ] {
+        assert_eq!(
+            get(path.clone(), outsider_header).await.status_code(),
+            403,
+            "{path}"
+        );
+        assert_eq!(
+            get(path.clone(), corridor_header).await.status_code(),
+            200,
+            "{path}"
+        );
+    }
+    let wards: Vec<Value> = get("/api/wards".to_string(), outsider_header).await.json();
+    assert!(wards.iter().all(|w| w["pid"] != mh.ward), "{wards:?}");
+    assert!(wards.iter().any(|w| w["pid"] == ortho.ward), "{wards:?}");
+
+    // The estate boards keep their site-wide counts and drop the ward's row.
+    for path in ["/api/at-a-glance", "/api/capacity/metrics"] {
+        let full: Value = get(path.to_string(), svc_header).await.json();
+        let scoped: Value = get(path.to_string(), outsider_header).await.json();
+        let has = |board: &Value, ward: &str| {
+            let rows = board["wards"].as_array().unwrap();
+            rows.iter().any(|row| row["ward_pid"] == ward)
+        };
+        assert!(has(&full, &mh.ward), "{path}: {full}");
+        assert!(!has(&scoped, &mh.ward), "{path}: {scoped}");
+        assert!(has(&scoped, &ortho.ward), "{path}: {scoped}");
+        for tiles in ["site_tiles", "site"] {
+            assert_eq!(full[tiles], scoped[tiles], "{path}");
+        }
+    }
+
+    // A request that targets no ward could use a bed on either.
+    let request: Value = server
+        .post("/api/bed-requests")
+        .add_header("authorization", svc_header)
+        .json(&json!({
+            "person_ref": format!("person:{}", uuid::Uuid::new_v4()),
+            "origin": "ed", "priority": "routine",
+        }))
+        .await
+        .json();
+    let pid = request["pid"].as_str().unwrap();
+    for (header, sees_mh) in [(svc_header, true), (outsider_header, false)] {
+        let beds: Vec<Value> = get(format!("/api/bed-requests/{pid}/eligible"), header)
+            .await
+            .json();
+        let offered = |bed: &str| beds.iter().any(|b| b["bed_pid"] == bed);
+        assert!(offered(&ortho.bed_2), "{beds:?}");
+        assert_eq!(offered(&mh.bed_2), sees_mh, "{beds:?}");
+        // The board counts the beds that list would show.
+        let board: Vec<Value> = get("/api/bed-requests".to_string(), header).await.json();
+        let row = board.iter().find(|r| r["pid"] == pid).unwrap();
+        assert_eq!(row["eligible_beds"], beds.len(), "{row}");
+    }
 }
 
 /// A wall display's own identity is always masked, on a ward no rule masks
@@ -632,6 +832,25 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         let ortho =
             seed_specialty_ward(&server, &svc_header, site_pid, "OR1", "orthopaedics").await;
 
+        assert_topology_reads_are_ward_scoped(
+            &server,
+            &svc_header,
+            &outsider_header,
+            &corridor_headers[0],
+            &mh,
+            &ortho,
+        )
+        .await;
+        assert_topology_writes_are_ward_scoped(
+            &server,
+            &svc_header,
+            &outsider_header,
+            &corridor_headers,
+            site_pid,
+            &mh,
+            &ortho,
+        )
+        .await;
         assert_outsider_denied_on_mental_health(&server, &outsider_header, &mh, &ortho).await;
         assert_outsider_allowed_on_ortho_and_concealed_list(&server, &outsider_header, &mh, &ortho)
             .await;
@@ -647,6 +866,15 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         }
         assert_topology_deletes_are_ward_scoped(&server, &kid, &mh, &ortho).await;
         assert_kiosk_is_masked_without_asking(&server, &kiosk_header, &svc_header, &ortho).await;
+
+        // A site has no ward, so only a caller masked everywhere is refused.
+        let masked = sign_with_attrs(&kid, &[("dept", &["masked_everywhere"])]);
+        let refused = server
+            .post("/api/sites")
+            .add_header("authorization", format!("Bearer {masked}"))
+            .json(&json!({ "name": "Refused" }))
+            .await;
+        assert_eq!(refused.status_code(), 403, "{}", refused.text());
     })
     .await;
 }

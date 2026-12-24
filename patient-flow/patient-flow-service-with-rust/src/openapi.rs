@@ -29,7 +29,7 @@ pub fn spec() -> Value {
             "/api/sites/{pid}": { "delete": { "tags": ["topology"], "summary": "Soft-delete a site (422 while it has wards)", "responses": ok("Deleted") } },
             "/api/wards": {
                 "post": { "tags": ["topology"], "summary": "Create a ward (kind: inpatient|assessment|virtual)", "responses": created },
-                "get": { "tags": ["topology"], "summary": "List active wards", "responses": ok("Wards") }
+                "get": { "tags": ["topology"], "summary": "List active wards the caller may read", "responses": ok("Wards") }
             },
             "/api/wards/{pid}": {
                 "get": { "tags": ["topology"], "summary": "Fetch a ward", "responses": ok("Ward") },

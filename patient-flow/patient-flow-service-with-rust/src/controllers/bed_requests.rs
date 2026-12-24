@@ -130,6 +130,14 @@ impl TopologySnapshot {
         Ok(Self { wards, bays, beds })
     }
 
+    /// Drop the wards this caller may not read. A bed whose ward is not in
+    /// the snapshot is neither offered nor counted.
+    fn readable_by(mut self, caller: &MaybeAuthUser) -> Self {
+        self.wards
+            .retain(|ward| super::topology::may_read_ward(caller, ward));
+        self
+    }
+
     fn bed_facts_for(
         &self,
         request: &bed_requests::Model,
@@ -171,14 +179,15 @@ impl TopologySnapshot {
 }
 
 /// The ranked eligible beds for a request (no overrides applied —
-/// this is the advisory list).
+/// this is the advisory list), in the wards the caller may read.
 async fn eligible_for(
     db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
     request: &bed_requests::Model,
 ) -> Result<Vec<EligibleBed>> {
     let requirements: Requirements =
         serde_json::from_value(request.requirements.clone()).unwrap_or_default();
-    let topology = TopologySnapshot::load(db).await?;
+    let topology = TopologySnapshot::load(db).await?.readable_by(caller);
     let mut hits: Vec<_> = topology
         .bed_facts_for(request)
         .into_iter()
@@ -327,7 +336,10 @@ async fn create(
 }
 
 /// `GET /api/bed-requests?status=open` — the demand board, priority
-/// then wait order, each with its live eligible-bed count.
+/// then wait order, each with its live eligible-bed count. Requests the
+/// caller may not read are left out. A request holds nothing the masked
+/// views hide (no name, alert or note), so a `mask` obligation changes
+/// nothing here.
 #[derive(Debug, Deserialize)]
 struct ListParams {
     #[serde(default)]
@@ -370,6 +382,8 @@ async fn list(
             .is_ok()
         });
     }
+    // The count is of the beds `eligible` would list to this caller.
+    let topology = topology.map(|snap| snap.readable_by(&caller));
     let mut views = Vec::with_capacity(rows.len());
     for request in rows {
         let eligible = if request.status == "open" {
@@ -415,7 +429,7 @@ async fn eligible(
     if request.status != "open" {
         return Err(unprocessable(&format!("request is {}", request.status)));
     }
-    format::json(eligible_for(&ctx.db, &request).await?)
+    format::json(eligible_for(&ctx.db, &caller, &request).await?)
 }
 
 /// `POST /api/bed-requests/{pid}/allocate` — reserve a chosen bed for

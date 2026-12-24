@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use authentication_verifier::Action;
 use axa::extract::{Json, Path};
 use axa::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -169,7 +170,8 @@ lock_parent!(lock_site, sites);
 lock_parent!(lock_ward, wards);
 lock_parent!(lock_bay, bays);
 
-/// `POST /api/sites`.
+/// `POST /api/sites`. A site is above every ward, so the decision has no
+/// ward attributes.
 #[debug_handler]
 async fn create_site(
     State(ctx): State<AppContext>,
@@ -177,6 +179,7 @@ async fn create_site(
     Json(payload): Json<SitePayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_site(&payload))?;
+    auth::authorize_record_write(&caller, &BTreeMap::new()).map_err(record_rejection)?;
     let mut txn = ctx.db.begin().await?;
     let row = sites::Model::insert(
         &mut *txn,
@@ -212,7 +215,7 @@ async fn list_sites(State(ctx): State<AppContext>) -> Result<Response> {
     format::json(rows)
 }
 
-/// `POST /api/wards`.
+/// `POST /api/wards` — decided on the attributes of the ward to be created.
 #[debug_handler]
 async fn create_ward(
     State(ctx): State<AppContext>,
@@ -220,24 +223,23 @@ async fn create_ward(
     Json(payload): Json<WardPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_ward(&payload))?;
+    let new = wards::NewWard {
+        pid: Uuid::new_v4(),
+        site_pid: payload.site_pid,
+        name: &payload.name,
+        code: &payload.code,
+        kind: &payload.kind,
+        specialty: payload.specialty.as_deref(),
+        open: payload.open,
+        escalation: payload.escalation,
+        closed_to_admissions: payload.closed_to_admissions,
+        place_ref: payload.place_ref.as_deref(),
+    };
+    auth::authorize_record_write(&caller, &auth::new_ward_resource_attrs(&new))
+        .map_err(record_rejection)?;
     let mut txn = ctx.db.begin().await?;
     lock_site(&mut txn, payload.site_pid).await?;
-    let row = wards::Model::insert(
-        &mut *txn,
-        &wards::NewWard {
-            pid: Uuid::new_v4(),
-            site_pid: payload.site_pid,
-            name: &payload.name,
-            code: &payload.code,
-            kind: &payload.kind,
-            specialty: payload.specialty.as_deref(),
-            open: payload.open,
-            escalation: payload.escalation,
-            closed_to_admissions: payload.closed_to_admissions,
-            place_ref: payload.place_ref.as_deref(),
-        },
-    )
-    .await?;
+    let row = wards::Model::insert(&mut *txn, &new).await?;
     Audit::record(&mut *txn, "ward", row.pid, "created", caller.actor(), None).await?;
     streaming::emit_on(
         &mut *txn,
@@ -255,22 +257,33 @@ async fn create_ward(
     })
 }
 
-/// `GET /api/wards` — active wards.
+/// `GET /api/wards` — active wards, without those the caller may not read.
+/// A ward holds nothing the masked views hide, so a `mask` obligation
+/// changes nothing here, nor on the reads of one ward or bed.
 #[debug_handler]
-async fn list_wards(State(ctx): State<AppContext>) -> Result<Response> {
-    let rows = wards::Model::list_active(&ctx.db, 500).await?;
+async fn list_wards(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let mut rows = wards::Model::list_active(&ctx.db, 500).await?;
+    rows.retain(|ward| may_read_ward(&caller, ward));
     format::json(rows)
 }
 
 /// `GET /api/wards/{pid}`.
 #[debug_handler]
-async fn get_ward(State(ctx): State<AppContext>, Path(pid): Path<String>) -> Result<Response> {
+async fn get_ward(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
     let ward = records::find_ward(&ctx.db, records::parse_pid(&pid)?).await?;
+    auth::authorize_record(&caller, Action::Read, &auth::ward_resource_attrs(&ward))
+        .map_err(record_rejection)?;
     format::json(ward)
 }
 
 /// `PUT /api/wards/{pid}` — update the mutable ward fields (open /
-/// escalation / closed-to-admissions / name / specialty).
+/// escalation / closed-to-admissions / name / specialty). Decided on the
+/// ward as stored and as it would become, so a caller can neither take a
+/// ward out of a specialty it may not write, nor put one into it.
 #[derive(Debug, Deserialize)]
 struct WardUpdate {
     #[serde(default)]
@@ -298,8 +311,10 @@ async fn update_ward(
     }
     problems.cap_opt("specialty", payload.specialty.as_deref());
     ensure_valid(&problems.into_vec())?;
-    let ward = records::find_ward(&ctx.db, records::parse_pid(&pid)?).await?;
     let mut txn = ctx.db.begin().await?;
+    let ward = lock_ward(&mut txn, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
+        .map_err(record_rejection)?;
     let before = serde_json::to_value(&ward).ok();
     let changes = wards::WardChanges {
         name: payload.name,
@@ -309,6 +324,9 @@ async fn update_ward(
         closed_to_admissions: payload.closed_to_admissions,
     };
     let row = wards::Model::update(&mut *txn, ward.id, &changes).await?;
+    // A refusal drops the transaction, and the update with it.
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&row))
+        .map_err(record_rejection)?;
     let snapshot = serde_json::json!({ "before": before, "ward_pid": row.pid.to_string() });
     Audit::record(
         &mut *txn,
@@ -333,7 +351,7 @@ async fn update_ward(
     format::json(row)
 }
 
-/// `POST /api/bays`.
+/// `POST /api/bays` — decided on the ward the bay is added to.
 #[debug_handler]
 async fn create_bay(
     State(ctx): State<AppContext>,
@@ -342,7 +360,9 @@ async fn create_bay(
 ) -> Result<Response> {
     ensure_valid(&validate_bay(&payload))?;
     let mut txn = ctx.db.begin().await?;
-    lock_ward(&mut txn, payload.ward_pid).await?;
+    let ward = lock_ward(&mut txn, payload.ward_pid).await?;
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
+        .map_err(record_rejection)?;
     let row = bays::Model::insert(
         &mut *txn,
         &bays::NewBay {
@@ -372,7 +392,8 @@ async fn create_bay(
     })
 }
 
-/// `PUT /api/bays/{pid}` — update closure / designation.
+/// `PUT /api/bays/{pid}` — update closure / designation. Decided on the
+/// bay's ward, which an update cannot change.
 #[derive(Debug, Deserialize)]
 struct BayUpdate {
     #[serde(default)]
@@ -395,8 +416,9 @@ async fn update_bay(
         payload.sex_designation.as_deref(),
     );
     ensure_valid(&problems.into_vec())?;
-    let bay = records::find_bay(&ctx.db, records::parse_pid(&pid)?).await?;
     let mut txn = ctx.db.begin().await?;
+    let bay = lock_bay(&mut txn, records::parse_pid(&pid)?).await?;
+    authorize_ward_write(&mut txn, &caller, bay.ward_pid).await?;
     let row = bays::Model::update(
         &mut *txn,
         bay.id,
@@ -427,7 +449,8 @@ async fn update_bay(
     format::json(row)
 }
 
-/// `POST /api/beds` — a new bed starts `available`.
+/// `POST /api/beds` — a new bed starts `available`. Decided on the ward the
+/// bed is added to.
 #[debug_handler]
 async fn create_bed(
     State(ctx): State<AppContext>,
@@ -439,6 +462,8 @@ async fn create_bed(
     let bay = lock_bay(&mut txn, payload.bay_pid).await?;
     // A virtual slot must live on a virtual ward; a physical bed must not.
     let ward = records::find_ward(&mut *txn, bay.ward_pid).await?;
+    auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
+        .map_err(record_rejection)?;
     if payload.r#virtual != (ward.kind == "virtual") {
         return Err(unprocessable(
             "virtual slots live on virtual wards; physical beds on physical wards",
@@ -476,10 +501,20 @@ async fn create_bed(
     })
 }
 
-/// `GET /api/beds/{pid}`.
+/// `GET /api/beds/{pid}` — decided on the ward the bed is in.
 #[debug_handler]
-async fn get_bed(State(ctx): State<AppContext>, Path(pid): Path<String>) -> Result<Response> {
+async fn get_bed(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
     let bed = records::find_bed(&ctx.db, records::parse_pid(&pid)?).await?;
+    if auth::require_auth() {
+        let bay = records::find_bay(&ctx.db, bed.bay_pid).await?;
+        let ward = records::find_ward(&ctx.db, bay.ward_pid).await?;
+        auth::authorize_record(&caller, Action::Read, &auth::ward_resource_attrs(&ward))
+            .map_err(record_rejection)?;
+    }
     format::json(bed)
 }
 
@@ -630,6 +665,12 @@ pub(crate) async fn persist_outcome(
     )
     .await?;
     Ok(row)
+}
+
+/// Whether the caller may read this ward, masked or not. Always, with
+/// enforcement off.
+pub(crate) fn may_read_ward(caller: &MaybeAuthUser, ward: &wards::Model) -> bool {
+    auth::authorize_record(caller, Action::Read, &auth::ward_resource_attrs(ward)).is_ok()
 }
 
 /// Take the record-level write decision against a ward, on `txn`.

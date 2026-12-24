@@ -575,11 +575,27 @@ pub fn stay_resource_attrs(stay: &stays::Model) -> BTreeMap<String, Vec<String>>
 /// `resource.specialty` (lowercased).
 #[must_use]
 pub fn ward_resource_attrs(ward: &wards::Model) -> BTreeMap<String, Vec<String>> {
+    ward_attrs(ward.pid, &ward.code, &ward.kind, ward.specialty.as_deref())
+}
+
+/// The [`ward_resource_attrs`] of a ward that is not stored yet, for the
+/// decision on creating it.
+#[must_use]
+pub fn new_ward_resource_attrs(ward: &wards::NewWard<'_>) -> BTreeMap<String, Vec<String>> {
+    ward_attrs(ward.pid, ward.code, ward.kind, ward.specialty)
+}
+
+fn ward_attrs(
+    pid: uuid::Uuid,
+    code: &str,
+    kind: &str,
+    specialty: Option<&str>,
+) -> BTreeMap<String, Vec<String>> {
     let mut attrs = BTreeMap::new();
-    attrs.insert("ward".to_string(), vec![ward.pid.to_string()]);
-    attrs.insert("ward_code".to_string(), vec![ward.code.to_lowercase()]);
-    attrs.insert("kind".to_string(), vec![ward.kind.clone()]);
-    if let Some(spec) = normalized_specialty(ward.specialty.as_deref()) {
+    attrs.insert("ward".to_string(), vec![pid.to_string()]);
+    attrs.insert("ward_code".to_string(), vec![code.to_lowercase()]);
+    attrs.insert("kind".to_string(), vec![kind.to_string()]);
+    if let Some(spec) = normalized_specialty(specialty) {
         attrs.insert("specialty".to_string(), vec![spec]);
     }
     attrs

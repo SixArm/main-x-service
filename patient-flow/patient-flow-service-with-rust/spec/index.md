@@ -99,6 +99,19 @@ tracing + OTLP, Podman.
   `http` via `PATIENT_FLOW_UPSTREAM_MODE`, default `stub`) rather
   than per-service trait modules — patient-flow needs only
   display-name resolution.
+- **Topology takes the record-level decision** (repo `tasks.md` UPD-2):
+  `create_ward` decides on `auth::new_ward_resource_attrs` (the ward to be
+  created), `update_ward` on the locked row before and after the change,
+  `create_bay` / `update_bay` / `create_bed` on the ward they belong to, and
+  `create_site` with no resource attributes, as `delete_site` does. Reads use
+  `topology::may_read_ward`: `GET /api/wards`, the eligible beds of a request
+  and their count, and the ward rows of `at-a-glance` and `capacity/metrics`
+  leave out a ward the caller may not read; `GET /api/wards/{pid}` and
+  `GET /api/beds/{pid}` answer `403`. The site tiles and the Prometheus gauges
+  count every ward, so a caller who may read all wards but one can work out
+  that ward's totals from the tiles. `GET /api/sites` takes no record-level
+  decision: a site has no ward attributes. A `mask` obligation changes none of
+  these reads, which hold no name, alert or note; it does refuse the writes.
 - **`/events/recent`** reads the in-memory ring under the `memory`
   transport and the `event_outbox` table under `outbox`.
 - **Corridor whiteboard masking** (DEPLOY-1): `GET /api/whiteboard/{ward_pid}`

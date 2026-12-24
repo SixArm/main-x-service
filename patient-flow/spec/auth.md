@@ -42,12 +42,17 @@ the shared policy engine. Patient-flow-specific notes:
   `discharge-ready`, `discharge`, `red-green`, `infection-flags` add/clear),
   bed-request operations (`create`, `list` concealment, `eligible`, `allocate`,
   `cancel`), `POST /api/beds/{pid}/state`, ward handover
-  (`GET /api/audits?ward=`), and per-entity audits (`GET /api/audits/{pid}`)
-  and deleting a ward, bay or bed take record-level ABAC decisions against
-  the ward/stay/bed-request
+  (`GET /api/audits?ward=`), per-entity audits (`GET /api/audits/{pid}`),
+  creating, updating or deleting a ward, bay or bed (a new ward on its own
+  attributes, a ward update on the ward before and after), and reading one
+  ward or bed take record-level ABAC decisions against the
+  ward/stay/bed-request
   attributes (`stay_resource_attrs_with_ward`,
-  `bed_request_resource_attrs_with_ward`, `ward_resource_attrs`). Under the
-  `mask` obligation, whiteboard and stay detail redact patient display names,
+  `bed_request_resource_attrs_with_ward`, `ward_resource_attrs`). `GET /api/wards`, eligible
+  beds and their count, and the ward rows of `at-a-glance` and
+  `capacity/metrics` leave out a ward the caller may not read; site tiles and
+  gauges count the whole estate, so they can reveal that ward's totals. Under
+  the `mask` obligation, whiteboard and stay detail redact patient display names,
   alerts, `home_location_note`, `infection.organism`, and `red_green.note`,
   locate redacts the display name, and audit snapshots redact the same fields
   and `override_reason`
