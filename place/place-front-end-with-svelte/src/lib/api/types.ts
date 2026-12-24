@@ -297,8 +297,6 @@ export interface MatchRequest {
   place_type?: PlaceType;
   /** Identifiers to match on (can trigger deterministic hits). */
   identifiers?: PlaceIdentifier[];
-  /** Minimum score to return, 0–1. */
-  threshold?: number;
   /** Cap on the number of candidates returned. */
   max_candidates?: number;
 }

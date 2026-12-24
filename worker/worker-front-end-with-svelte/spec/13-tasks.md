@@ -241,6 +241,11 @@
     existing T-28 test, which now additionally asserts the notice is
     hidden). Verified to fail without the fix (temporarily reverting
     `total = res.total`) and pass with it.
+  - **Corrected 2026-12-24.** The service's `total` is the length of the
+    page it sent, so the notice above could never show against a real
+    one; the stub's `total: 250` had hidden that. `/expiry` now goes by
+    the next page (`Link: rel="next"`, FR-21), pinned by
+    `tests/unit/expiry-page.test.ts` and the Playwright test.
 
 - [x] T-30: **Test coverage for the phonetic search toggle.** *(resolved
   2026-09-05.)* `/workers` offers a `phonetic` checkbox alongside

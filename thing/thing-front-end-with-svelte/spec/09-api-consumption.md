@@ -14,7 +14,7 @@ The front-end binds 1:1 to the Thing Service REST surface (see [`thing-service-w
 | `POST /api/things/check-duplicates` | (available — not yet routed; T-17) |
 | `POST /api/things/merge` | `/things/merge` |
 | `POST /api/things/deduplicate` | `/review` (Run scan button; destructive-classed, never a page-load side effect) |
-| `GET /api/things/review-queue` | `/review` (loads the stored queue on mount — a safe read) |
+| `GET /api/things/review-queue` | `/review` (loads the stored queue on mount — a safe read; **Load more** follows `Link: rel="next"`) |
 | `POST /api/things/review-queue/{id}/decision` | `/review` (drag a card into Confirmed / Rejected) |
 | `GET /api/things/{id}/audit` | `/things/[id]/audit` |
 | `GET /api/audit/recent` | Dashboard |
@@ -32,7 +32,10 @@ Response handling is centralised in `ApiClient`: a success is the bare JSON body
   the same name on this origin, readable by the browser.
 - Every token exchange, including the one sign-out makes, sends it as
   `X-CSRF-Token`; without it the authentication service answers `403`.
-  Sign-out clears it with the session cookie.
+  Sign-out clears it with the session cookie, and MUST do so even when
+  the authentication service cannot be reached: it logs that the session
+  was not revoked (the error's name only, never a credential), redirects
+  as usual, and leaves that session to its own expiry.
 - The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
   request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
   is this app's own; otherwise it answers `403`. So a signed-out visitor

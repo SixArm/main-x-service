@@ -80,11 +80,12 @@
             </LabeledField>
         </FieldRow>
         <FieldRow>
-            <LabeledField label={t("match.start")} for="m-start">
+            <LabeledField label={t("match.start")} for="m-start" required>
                 <input
                     id="m-start"
                     type="datetime-local"
                     bind:value={startDate}
+                    required
                 />
             </LabeledField>
             <LabeledField label={t("match.end")} for="m-end">

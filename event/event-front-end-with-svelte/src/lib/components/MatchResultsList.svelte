@@ -50,14 +50,14 @@
                                 {r.event.id.slice(0, 8)}…
                             </a>{/if}
                     </div>
-                    {#if r.breakdown}
+                    {#if r.score_breakdown}
                         <details>
                             <summary class="small">
                                 {t("results.breakdown")}
                             </summary>
                             <ul class="breakdown small">
                                 <!-- Skip components the matcher left null (not applicable). -->
-                                {#each Object.entries(r.breakdown) as [field, score]}
+                                {#each Object.entries(r.score_breakdown) as [field, score]}
                                     {#if score != null}
                                         <li>
                                             {field}: {(score * 100).toFixed(0)}%

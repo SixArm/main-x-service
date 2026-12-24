@@ -54,13 +54,13 @@
                                 {r.worker.id.slice(0, 8)}…
                             </a>{/if}
                     </div>
-                    {#if r.breakdown}
+                    {#if r.score_breakdown}
                         <details>
                             <summary class="small">
                                 {t("matchResults.breakdown")}
                             </summary>
                             <ul class="breakdown small">
-                                {#each Object.entries(r.breakdown) as [field, score]}
+                                {#each Object.entries(r.score_breakdown) as [field, score]}
                                     <!-- Skip components that didn't contribute (null). -->
                                     {#if score != null}
                                         <li>

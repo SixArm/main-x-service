@@ -2,7 +2,8 @@
   Calendar route (`/calendar`) — Event records' time windows in the
   SVAR Calendar (month/week/day). Dragging an event to a new slot
   writes the change back through the normal update endpoint, so the
-  calendar is a scheduling surface, not a copy of the truth.
+  calendar is a scheduling surface, not a copy of the truth. It loads
+  one page of events, and a notice says so when more exist.
 -->
 <script lang="ts">
     import { onMount } from "svelte";
@@ -16,6 +17,7 @@
     const repo = EventRepository.withFetch();
 
     let domainEvents = $state<DomainEvent[]>([]);
+    let truncated = $state(false);
     let loading = $state(true);
     let error = $state<string | null>(null);
 
@@ -23,6 +25,9 @@
         try {
             const res = await repo.search({ q: "*", limit: 200 });
             domainEvents = res.items;
+            // One page, not everything: `total` counts only the rows on
+            // it, so what says there are more is `next`.
+            truncated = res.next !== null;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
         } finally {
@@ -128,6 +133,14 @@
 {:else if error}
     <p class="error" role="alert">{error}</p>
 {:else}
+    {#if truncated}
+        <p class="truncation-notice" data-testid="calendar-truncation-notice">
+            {t("calendar.truncationNotice").replace(
+                "{shown}",
+                String(domainEvents.length),
+            )}
+        </p>
+    {/if}
     <div class="calendar-wrap" data-testid="event-calendar">
         <Willow fonts={false}>
             <Calendar events={calendarEvents} view="month" {init} />
@@ -138,5 +151,10 @@
 <style>
     .calendar-wrap {
         height: 640px;
+    }
+
+    .truncation-notice {
+        color: var(--mxi-color-muted, #666);
+        font-size: 0.9em;
     }
 </style>

@@ -77,6 +77,8 @@ const LOCALE_KEY = "mxi.event.locale";
 const STRINGS = {
   "ar-001": {
     "nav.calendar": "التقويم",
+    "calendar.truncationNotice":
+      "يعرض هذا التقويم جزءًا فقط من الأحداث ({shown}). يوجد المزيد.",
     brand: "حدث",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "لوحة المعلومات",
@@ -385,6 +387,8 @@ const STRINGS = {
   },
   "cy-001": {
     "nav.calendar": "Calendr",
+    "calendar.truncationNotice":
+      "Dim ond y {shown} digwyddiad cyntaf a ddangosir yn y calendr hwn. Mae rhagor.",
     brand: "Digwyddiad",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "Dangosfwrdd",
@@ -699,6 +703,8 @@ const STRINGS = {
   },
   "de-de": {
     "nav.calendar": "Kalender",
+    "calendar.truncationNotice":
+      "Dieser Kalender zeigt nur die ersten {shown} Ereignisse. Es gibt weitere.",
     brand: "Ereignis",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "Übersicht",
@@ -1017,6 +1023,8 @@ const STRINGS = {
   },
   "en-001": {
     "nav.calendar": "Calendar",
+    "calendar.truncationNotice":
+      "This calendar shows only the first {shown} events. There are more.",
     // Layout / chrome
     brand: "Event",
     "brand.tagline": "Main X Index",
@@ -1344,6 +1352,8 @@ const STRINGS = {
   },
   "es-001": {
     "nav.calendar": "Calendario",
+    "calendar.truncationNotice":
+      "Este calendario muestra solo los primeros {shown} eventos. Hay más.",
     brand: "Evento",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "Panel",
@@ -1660,6 +1670,8 @@ const STRINGS = {
   },
   "fr-001": {
     "nav.calendar": "Calendrier",
+    "calendar.truncationNotice":
+      "Ce calendrier n'affiche que les {shown} premiers événements. Il y en a d'autres.",
     brand: "Événement",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "Tableau de bord",
@@ -1977,6 +1989,8 @@ const STRINGS = {
   },
   "hi-001": {
     "nav.calendar": "कैलेंडर",
+    "calendar.truncationNotice":
+      "यह कैलेंडर केवल पहले {shown} इवेंट दिखाता है। और भी हैं।",
     brand: "इवेंट",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "डैशबोर्ड",
@@ -2284,6 +2298,7 @@ const STRINGS = {
   },
   "zh-cn": {
     "nav.calendar": "日历",
+    "calendar.truncationNotice": "此日历仅显示前 {shown} 个活动，还有更多。",
     brand: "活动",
     "brand.tagline": "Main X Index",
     "nav.dashboard": "仪表板",

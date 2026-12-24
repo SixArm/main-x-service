@@ -5,8 +5,9 @@
   Case PUT), then reloads the truth.
 
   The list endpoint returns `{pid, title}` refs, so the board loads
-  the full records behind them (capped) — fine at demo scale; a
-  status-bearing list endpoint is the optimisation seam.
+  the full records behind one page of them — fine at demo scale; a
+  status-bearing list endpoint is the optimisation seam. A notice says
+  so when more cases exist than the board shows.
 -->
 <script lang="ts">
   import { onMount } from "svelte";
@@ -17,6 +18,9 @@
   import { t } from "#lib/i18n.svelte.js";
 
   const repo = CaseRepository.withFetch();
+
+  /** Cases on the board; each costs a request of its own. */
+  const BOARD_LIMIT = 100;
 
   /** Board columns: the unit statuses (Custom-status cases are shown
    * in an extra column and are not draggable targets). */
@@ -30,20 +34,21 @@
   ] as const;
 
   let cases = $state<Map<string, Case>>(new Map());
+  let truncated = $state(false);
   let loading = $state(true);
   let error = $state<string | null>(null);
 
   async function load() {
     try {
-      const refs = await repo.list();
-      const capped = refs.slice(0, 100);
-      const full = await Promise.all(capped.map((r) => repo.get(r.pid)));
-      const next = new Map<string, Case>();
-      capped.forEach((r, i) => {
+      const refs = await repo.listPage({ limit: BOARD_LIMIT });
+      const full = await Promise.all(refs.items.map((r) => repo.get(r.pid)));
+      const loaded = new Map<string, Case>();
+      refs.items.forEach((r, i) => {
         const record = full[i];
-        if (record) next.set(r.pid, record);
+        if (record) loaded.set(r.pid, record);
       });
-      cases = next;
+      cases = loaded;
+      truncated = refs.next !== null;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -96,6 +101,11 @@
 {:else if error}
   <p class="banner" role="alert">{error}</p>
 {:else}
+  {#if truncated}
+    <p class="truncation-notice" data-testid="board-truncation-notice">
+      {t("board.truncationNotice").replace("{shown}", String(cases.size))}
+    </p>
+  {/if}
   <div class="board-wrap" data-testid="case-board">
     <Willow fonts={false}>
       <Kanban
@@ -113,5 +123,9 @@
   .board-wrap {
     height: 620px;
     overflow-x: auto;
+  }
+
+  .truncation-notice {
+    font-size: 0.9em;
   }
 </style>

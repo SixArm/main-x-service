@@ -255,6 +255,22 @@ export class ApiClient {
     return { items: data ?? [], next: nextLink(response.headers.get("link")) };
   }
 
+  /**
+   * `GET` a body that is not a bare array, with the link to the next page
+   * the service sends: {@link getPage} for an endpoint that wraps its rows.
+   */
+  async getWithLink<T>(
+    path: string,
+    opts: RequestOptions = {},
+  ): Promise<{ data: T; next: string | null }> {
+    const { data, response } = await this.requestWithResponse<T>(
+      "GET",
+      path,
+      opts,
+    );
+    return { data, next: nextLink(response.headers.get("link")) };
+  }
+
   private async request<T>(
     method: string,
     path: string,

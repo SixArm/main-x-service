@@ -188,12 +188,19 @@ export class WorkerRepository {
 
   /**
    * Run an ad-hoc match query and return scored candidates.
+   *
+   * The service wraps candidates as `{ matches, total }`, never a bare
+   * array, but a bare array is accepted too, in case a future response
+   * drops the wrapper.
    * @throws {ApiError} On request failure.
    */
-  match(request: MatchRequest): Promise<MatchResult[]> {
-    return this.http.post<MatchResult[]>("/api/workers/match", {
+  async match(request: MatchRequest): Promise<MatchResult[]> {
+    type MatchEnvelope =
+      MatchResult[] | { matches: MatchResult[]; total?: number };
+    const data = await this.http.post<MatchEnvelope>("/api/workers/match", {
       body: request,
     });
+    return Array.isArray(data) ? data : data.matches;
   }
 
   /**

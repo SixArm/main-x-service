@@ -29,7 +29,7 @@ export interface ReviewQueueOptions {
   status?: ReviewStatus;
   /**
    * Page size. Defaults to 100 server-side and is capped at 500 there.
-   * There is no `offset`, so this is the only pagination control.
+   * Later pages come from {@link Page.next}.
    */
   limit?: number;
 }
@@ -182,8 +182,8 @@ export class OrganizationRepository {
   }
 
   /**
-   * `GET /api/organizations/review-queue[?status=&limit=]` — the stored
-   * review queue, newest first.
+   * `GET /api/organizations/review-queue[?status=&limit=]` — one page of
+   * the stored review queue, newest first.
    *
    * @param options Optional server-side `status` filter and page size.
    *   Both are omitted from the query string when absent, so a bare call
@@ -191,9 +191,9 @@ export class OrganizationRepository {
    * @throws {@link ApiError} 422 for a status token the service does not
    *   recognise.
    */
-  listReviewQueue(
+  async listReviewQueuePage(
     options: ReviewQueueOptions = {},
-  ): Promise<ReviewQueueItem[]> {
+  ): Promise<Page<ReviewQueueItem>> {
     const query = new URLSearchParams();
     if (options.status !== undefined) query.set("status", options.status);
     if (options.limit !== undefined) query.set("limit", String(options.limit));
@@ -201,9 +201,21 @@ export class OrganizationRepository {
     const path = suffix
       ? `/api/organizations/review-queue?${suffix}`
       : "/api/organizations/review-queue";
-    return this.http
-      .get<ReviewQueueListResponse>(path)
-      .then((response) => response.items);
+    return this.nextReviewQueuePage(path);
+  }
+
+  /** The page after one, by its opaque {@link Page.next}. */
+  async nextReviewQueuePage(from: string): Promise<Page<ReviewQueueItem>> {
+    const { data, next } =
+      await this.http.getWithLink<ReviewQueueListResponse>(from);
+    return { items: data.items, next };
+  }
+
+  /** The first page of the review queue, without the way to the next. */
+  async listReviewQueue(
+    options: ReviewQueueOptions = {},
+  ): Promise<ReviewQueueItem[]> {
+    return (await this.listReviewQueuePage(options)).items;
   }
 
   /**

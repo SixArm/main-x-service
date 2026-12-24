@@ -9,8 +9,9 @@
 | FR-5 | Detail page MUST render address, geo coordinates, identifiers, opening hours, amenities when present. |
 | FR-6 | Edit page MUST PUT the full Place record. |
 | FR-7 | Soft-delete MUST be confirmed via `confirm()` before issuing DELETE. |
-| FR-8 | Match page MUST POST to `/api/places/match` and render quality + score breakdown. |
+| FR-8 | Match page MUST POST to `/api/places/match` and render quality + score breakdown. The service takes no threshold and answers every candidate it scored, so the page MUST apply the threshold itself, without a new request, and MUST NOT send one. |
 | FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/places/merge`. |
 | FR-10 | All pages MUST render the layout shell even when the API is unreachable; API errors render as inline banners. |
 | FR-11 | The layout shell MUST present global navigation as a full-width **top bar** (header) with a **hamburger** toggle on narrow viewports — NOT a left sidebar — and the main content area MUST be full-width. |
+| FR-12 | Review page MUST page the stored queue: `?limit=` sets the page size, and a **Load more** control follows `Link: rel="next"` while the service sends one, holding each item once. |
 

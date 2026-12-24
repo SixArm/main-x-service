@@ -83,6 +83,8 @@ export const LOCALE_KEY = "mxi.person.locale";
 const STRINGS = {
   "ar-001": {
     "nav.expiry": "انتهاء الصلاحية",
+    "expiry.truncationNotice":
+      "يعرض هذا التقويم جزءًا فقط من الأشخاص ({shown}). يوجد المزيد.",
     "nav.review": "المراجعة",
     "review.run": "تشغيل الفحص",
     "review.intro":
@@ -548,6 +550,8 @@ const STRINGS = {
   },
   "cy-001": {
     "nav.expiry": "Dyddiadau dod i ben",
+    "expiry.truncationNotice":
+      "Dim ond y {shown} person cyntaf a ddangosir yn y calendr hwn. Mae rhagor.",
     "nav.review": "Adolygu",
     "review.run": "Rhedeg sgan",
     "review.intro":
@@ -1024,6 +1028,8 @@ const STRINGS = {
   },
   "de-de": {
     "nav.expiry": "Abläufe",
+    "expiry.truncationNotice":
+      "Dieser Kalender zeigt nur die ersten {shown} Personen. Es gibt weitere.",
     "nav.review": "Überprüfung",
     "review.run": "Scan starten",
     "review.intro":
@@ -1505,6 +1511,8 @@ const STRINGS = {
   },
   "en-001": {
     "nav.expiry": "Expiries",
+    "expiry.truncationNotice":
+      "This calendar shows only the first {shown} persons. There are more.",
     "nav.review": "Review",
     "review.run": "Run scan",
     "review.intro":
@@ -1994,6 +2002,8 @@ const STRINGS = {
   },
   "es-001": {
     "nav.expiry": "Vencimientos",
+    "expiry.truncationNotice":
+      "Este calendario muestra solo las primeras {shown} personas. Hay más.",
     "nav.review": "Revisión",
     "review.run": "Ejecutar análisis",
     "review.intro":
@@ -2473,6 +2483,8 @@ const STRINGS = {
   },
   "fr-001": {
     "nav.expiry": "Échéances",
+    "expiry.truncationNotice":
+      "Ce calendrier n'affiche que les {shown} premières personnes. Il y en a d'autres.",
     "nav.review": "Révision",
     "review.run": "Lancer l'analyse",
     "review.intro":
@@ -2954,6 +2966,8 @@ const STRINGS = {
   },
   "hi-001": {
     "nav.expiry": "समाप्ति",
+    "expiry.truncationNotice":
+      "यह कैलेंडर केवल पहले {shown} व्यक्ति दिखाता है। और भी हैं।",
     "nav.review": "समीक्षा",
     "review.run": "स्कैन चलाएं",
     "review.intro":
@@ -3426,6 +3440,7 @@ const STRINGS = {
   },
   "zh-cn": {
     "nav.expiry": "到期",
+    "expiry.truncationNotice": "此日历仅显示前 {shown} 名人员，还有更多。",
     "nav.review": "审核",
     "review.run": "运行扫描",
     "review.intro":

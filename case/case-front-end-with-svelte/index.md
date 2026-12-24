@@ -17,6 +17,7 @@ Operator UI for case CRUD + matching, consuming the
 ```text
 /         ──>  GET  /api/cases                  list
 /cases    ──>  GET  /api/cases                  SVAR DataGrid + FilterBar index
+              GET  /api/cases/search?q=        with the site-wide search's terms
 /board    ──>  GET  /api/cases (+ PUT per drag)  status Kanban
 /new      ──>  POST /api/cases  {Case}          create -> /[pid]
 /[pid]    ──>  GET  /api/cases/{pid}            detail

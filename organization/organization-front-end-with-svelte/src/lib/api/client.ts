@@ -147,6 +147,22 @@ export class ApiClient {
   }
 
   /**
+   * `GET` a body that is not a bare array, with the link to the next page
+   * the service sends: {@link getPage} for an endpoint that wraps its rows.
+   */
+  async getWithLink<T>(
+    path: string,
+    opts: RequestOptions = {},
+  ): Promise<{ data: T; next: string | null }> {
+    const { data, response } = await this.requestWithResponse<T>(
+      "GET",
+      path,
+      opts,
+    );
+    return { data, next: nextLink(response.headers.get("link")) };
+  }
+
+  /**
    * Core request path shared by every verb: builds headers, attaches
    * the bearer token, sends the optional JSON body, reads the response
    * text, and parses it.

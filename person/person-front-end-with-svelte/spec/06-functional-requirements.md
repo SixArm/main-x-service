@@ -9,7 +9,7 @@
 | FR-5 | Detail page MUST render identifiers, addresses, telecom, emergency contacts when present. |
 | FR-6 | Edit page MUST PUT the full Person record. |
 | FR-7 | Soft-delete MUST be confirmed via `confirm()` before issuing DELETE. |
-| FR-8 | Match page MUST POST to `/api/persons/match` and render quality + score breakdown. |
+| FR-8 | Match page MUST POST to `/api/persons/match`, take the candidates from the service's `{ matches, total }`, and render each one's quality + `score_breakdown`. |
 | FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/persons/merge`. |
 | FR-10 | All pages MUST render the layout shell even when the API is unreachable; API errors render as inline banners. |
 | FR-11 | The layout shell MUST render a Lily `ThemePicker` whose selection persists to `localStorage` (`lily-theme`) across reloads. |
@@ -24,5 +24,5 @@
 | FR-20 | Merge page MUST seed its main / duplicate id inputs from `?main=` / `?duplicate=` when present, and MUST leave both editable. |
 | FR-21 | Detail page MUST render a Cross-service links panel: list the person's active outbound `entity_links` edges, offer a form to assert a new edge restricted to the valid kind→target-type pairs (`same_identity`→worker, `works_at`/`member_of`→organization, checked client-side before the request per `src/lib/links.ts`), and withdraw an edge behind a `confirm()`. Server `422`/`404`/`401`/`403` reasons MUST render inline. |
 | FR-22 | `/persons/bulk` MUST support uploading a JSONL or CSV file for import (with a dry-run toggle), submitting a filtered export with a masking profile, and polling each `202`-accepted job to a terminal state showing its row-count breakdown. A recent-jobs table MUST list jobs returned by `GET /api/persons/bulk-jobs`, filtered client-side by kind/status (the endpoint has no server-side filter). Each submit MUST carry a fresh `Idempotency-Key`. |
-| FR-23 | `/expiry` MUST render every fetched person's identity documents that carry an `expiry_date` as an all-day event in the SVAR Calendar (month view, read-only), and selecting an event MUST navigate to `/persons/{id}`. Each all-day event's `end` MUST be strictly after its `start` (one calendar day past the expiry date) — `@svar-ui/calendar-store` silently drops any all-day event where this does not hold, so an equal `start`/`end` renders nothing. |
+| FR-23 | `/expiry` loads one page of persons and MUST show a notice when the service names a next page (`Link: rel="next"`; `total` counts only the rows sent). It MUST render every fetched person's identity documents that carry an `expiry_date` as an all-day event in the SVAR Calendar (month view, read-only), and selecting an event MUST navigate to `/persons/{id}`. Each all-day event's `end` MUST be strictly after its `start` (one calendar day past the expiry date) — `@svar-ui/calendar-store` silently drops any all-day event where this does not hold, so an equal `start`/`end` renders nothing. |
 

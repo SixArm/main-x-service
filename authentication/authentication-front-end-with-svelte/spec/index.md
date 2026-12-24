@@ -95,7 +95,9 @@ server (BFF)**, not by client JS:
   load of its own.
 - Sign-out (`+page.server.ts` action on `/`) does the same token exchange,
   then calls `POST /signout`, which revokes the session at the auth
-  service, then clears both cookies.
+  service, then clears both cookies. When the auth service cannot be
+  reached it still clears both and redirects, and logs that the session
+  was not revoked (the error's name only, never a credential).
 
 The browser carries only the httpOnly cookie and talks only to this app's
 own origin (`authentication-sessions.md` §6); it never reads a credential
@@ -147,7 +149,8 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    **action**, no load.
 6. **Sign out** posts to a **server route** that calls `POST /signout`
    (the auth service revokes the session, `authentication-sessions.md` §3)
-   and clears both the `__Host-mxi_session` and `__Host-mxi_csrf` cookies.
+   and clears both the `__Host-mxi_session` and `__Host-mxi_csrf` cookies,
+   which it MUST do even when that call fails.
 7. **CSRF protection.** Every browser→BFF mutating request
    (`POST`/`PUT`/`PATCH`/`DELETE`: sign up, sign in, verify-submit where
    applicable, sign out) MUST carry a per-session CSRF token, validated

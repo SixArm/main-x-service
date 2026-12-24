@@ -29,6 +29,15 @@ export interface ReviewQueueOptions {
   limit?: number;
 }
 
+/** One page of the review queue, and where the next one is. */
+export interface ReviewQueuePage {
+  /** The items on this page, newest first. */
+  items: ReviewQueueItem[];
+  /** Pass to {@link ThingRepository.nextReviewQueuePage} for the page
+   *  after this; `null` on the last page. */
+  next: string | null;
+}
+
 /**
  * Parameters for {@link ThingRepository.list}.
  *
@@ -252,19 +261,34 @@ export class ThingRepository {
   }
 
   /**
-   * Load the stored review queue (newest first).
+   * Load one page of the stored review queue (newest first).
    *
    * @param options - Optional status filter + page size (see
    *   {@link ReviewQueueOptions}).
    */
-  listReviewQueue(
+  async listReviewQueuePage(
+    options: ReviewQueueOptions = {},
+  ): Promise<ReviewQueuePage> {
+    const { data, response } =
+      await this.http.getWithHeaders<ReviewQueueListResponse>(
+        "/api/things/review-queue",
+        { query: { status: options.status, limit: options.limit } },
+      );
+    return { items: data.items, next: nextLink(response.headers.get("link")) };
+  }
+
+  /** Load the page after one, by its opaque `next`. */
+  async nextReviewQueuePage(from: string): Promise<ReviewQueuePage> {
+    const { data, response } =
+      await this.http.getWithHeaders<ReviewQueueListResponse>(from);
+    return { items: data.items, next: nextLink(response.headers.get("link")) };
+  }
+
+  /** The first page of the review queue, without the way to the next. */
+  async listReviewQueue(
     options: ReviewQueueOptions = {},
   ): Promise<ReviewQueueItem[]> {
-    return this.http
-      .get<ReviewQueueListResponse>("/api/things/review-queue", {
-        query: { status: options.status, limit: options.limit },
-      })
-      .then((response) => response.items);
+    return (await this.listReviewQueuePage(options)).items;
   }
 
   /**

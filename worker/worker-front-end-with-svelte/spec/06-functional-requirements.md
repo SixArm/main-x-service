@@ -9,7 +9,7 @@
 | FR-5 | Detail page MUST render identifiers, addresses, telecom, emergency contacts when present. |
 | FR-6 | Edit page MUST PUT the full Worker record. |
 | FR-7 | Soft-delete MUST be confirmed via `confirm()` before issuing DELETE. |
-| FR-8 | Match page MUST POST to `/api/workers/match` and render quality + score breakdown. |
+| FR-8 | Match page MUST POST to `/api/workers/match`, take the candidates from the service's `{ matches, total }`, and render each one's quality + `score_breakdown`. |
 | FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/workers/merge`. |
 | FR-10 | All pages MUST render the layout shell even when the API is unreachable; API errors render as inline banners. |
 | FR-11 | The layout shell MUST present global navigation as a full-width **top bar** (header) with a **hamburger** toggle on narrow viewports — NOT a left sidebar — and the main content area MUST be full-width. |
@@ -20,4 +20,5 @@
 | FR-18 | Decision buttons MUST be disabled for any item that is not `pending` (the service refuses the transition with `422 INVALID_REVIEW_TRANSITION`), and a `confirmed` item MUST offer a deep link to `/workers/merge?main=…&duplicate=…` in **either** survivor order — confirming records the verdict only and does not merge. |
 | FR-19 | `provenance` MUST be visible on the board cards and in the queue table, not only inside the comparison panel, **once the service sends it**. As of this writing `worker-service-with-axum`'s `review_queue` table carries no `provenance` column (unlike the person service — see `spec/13-tasks.md` T-25), so this requirement is currently unmet by the service, not by the front-end. |
 | FR-20 | Merge page MUST seed its main / duplicate id inputs from `?main=` / `?duplicate=` when present, and MUST leave both editable. |
+| FR-21 | `/expiry` loads one page of workers and MUST show a notice when the service names a next page (`Link: rel="next"`). It MUST NOT infer this from `total`, which counts only the rows sent. |
 

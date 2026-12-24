@@ -388,7 +388,8 @@ export class CarePathwayRepository {
   // -- Duplicate review queue (T-10) ---------------------------------------
 
   /**
-   * List the stored duplicate-review queue, newest first.
+   * One page of the stored duplicate-review queue, newest first, and
+   * where the next one is.
    *
    * Written only by the native bulk-import pipeline today (`provenance =
    * "import"`): a keyless import row whose best duplicate candidate
@@ -400,14 +401,23 @@ export class CarePathwayRepository {
    */
   listReviewQueue(
     options: { status?: ReviewQueueStatus; limit?: number } = {},
-  ): Promise<ReviewQueueListResponse> {
+  ): Promise<ReviewQueueListResponse & { next: string | null }> {
     const query = new URLSearchParams();
     if (options.status) query.set("status", options.status);
     if (options.limit !== undefined) query.set("limit", String(options.limit));
     const suffix = query.toString();
-    return this.http.get<ReviewQueueListResponse>(
+    return this.nextReviewQueuePage(
       `/api/care-pathways/review-queue${suffix ? `?${suffix}` : ""}`,
     );
+  }
+
+  /** The page after one, by its opaque `next` link. */
+  async nextReviewQueuePage(
+    from: string,
+  ): Promise<ReviewQueueListResponse & { next: string | null }> {
+    const { data, next } =
+      await this.http.getWithLink<ReviewQueueListResponse>(from);
+    return { ...data, next };
   }
 
   /**

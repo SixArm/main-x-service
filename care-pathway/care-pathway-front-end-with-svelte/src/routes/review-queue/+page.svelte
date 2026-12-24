@@ -12,6 +12,7 @@
 
   State:
     - items / loading / error — the fetched queue for the current filter.
+    - next / loadingMore — the page after the rows shown (Load more).
     - statusFilter — re-queries the server on change (the endpoint
       filters server-side).
     - deciding — per-item-id submitting flag, so one row's action does
@@ -30,6 +31,8 @@
   let loading = $state(false);
   let error = $state<string | null>(null);
   let statusFilter = $state<ReviewQueueStatus | "">("pending");
+  let next = $state<string | null>(null);
+  let loadingMore = $state(false);
 
   /** Per-item decision state: submitting flag + any inline error. */
   let deciding = $state<Record<string, boolean>>({});
@@ -66,6 +69,7 @@
         status: statusFilter || undefined,
       });
       items = response.items;
+      next = response.next;
     } catch (err) {
       error = describe(err);
     } finally {
@@ -73,11 +77,36 @@
     }
   }
 
+  /** Append the page after the rows shown. */
+  async function loadMore() {
+    const from = next;
+    if (!from || loadingMore) return;
+    loadingMore = true;
+    error = null;
+    try {
+      const page = await repo.nextReviewQueuePage(from);
+      // A reload since then (a filter, a decision) has replaced the list
+      // this page followed.
+      if (next !== from) return;
+      // A pair queued between the two fetches moves a row we already hold
+      // onto this page; the table is keyed by id.
+      const held = new Set(items.map((i) => i.id));
+      items = [...items, ...page.items.filter((i) => !held.has(i.id))];
+      next = page.next;
+    } catch (err) {
+      error = describe(err);
+    } finally {
+      loadingMore = false;
+    }
+  }
+
   /**
    * Decide one item, then remove it from the current view when it no
    * longer matches the active filter (e.g. deciding a row while
    * "Pending" is selected) — refreshing in place rather than an extra
-   * round trip.
+   * round trip. With more pages to come, the queue is loaded again
+   * instead: the row leaving moves every later one up, and `next` would
+   * skip one.
    */
   async function decide(
     item: ReviewQueueItem,
@@ -89,6 +118,7 @@
       const decided = await repo.decideReview(item.id, status);
       if (statusFilter && decided.status !== statusFilter) {
         items = items.filter((i) => i.id !== item.id);
+        if (next) await load();
       } else {
         items = items.map((i) => (i.id === item.id ? decided : i));
       }
@@ -206,6 +236,18 @@
         {/each}
       </tbody>
     </table>
+    {#if next}
+      <p>
+        <button
+          type="button"
+          class="button"
+          onclick={() => void loadMore()}
+          disabled={loadingMore}
+        >
+          {loadingMore ? t("bulk.jobs.loading") : t("list.more")}
+        </button>
+      </p>
+    {/if}
   {/if}
 </section>
 

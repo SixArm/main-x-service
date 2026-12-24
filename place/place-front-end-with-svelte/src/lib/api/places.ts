@@ -25,10 +25,18 @@ export interface ReviewQueueOptions {
   status?: ReviewStatus;
   /**
    * Page size. Defaults to 100 server-side and is capped at 500 there.
-   * There is no `offset` on this endpoint, so this is the whole of the
-   * pagination story.
+   * Later pages come from {@link ReviewQueuePage.next}.
    */
   limit?: number;
+}
+
+/** One page of the review queue, and where the next one is. */
+export interface ReviewQueuePage {
+  /** The items on this page, newest first. */
+  items: ReviewQueueItem[];
+  /** Pass to {@link PlaceRepository.nextReviewQueuePage} for the page
+   *  after this; `null` on the last page. */
+  next: string | null;
 }
 
 /**
@@ -183,7 +191,8 @@ export class PlaceRepository {
 
   /**
    * Score a partial place against existing records.
-   * @returns Candidates above the request threshold, ranked by score.
+   * @returns Every candidate the service scored, ranked by score. The
+   *   endpoint has no threshold; a caller that wants one filters.
    */
   match(request: MatchRequest): Promise<MatchResult[]> {
     return this.http.post<MatchResult[]>("/api/places/match", {
@@ -227,18 +236,32 @@ export class PlaceRepository {
   }
 
   /**
-   * Load the stored review queue (newest first).
+   * Load one page of the stored review queue (newest first).
    * @param options - Optional status filter + page size; see
    *   {@link ReviewQueueOptions}.
    */
-  listReviewQueue(
+  async listReviewQueuePage(
+    options: ReviewQueueOptions = {},
+  ): Promise<ReviewQueuePage> {
+    const { data, next } = await this.http.getPage<ReviewQueueListResponse>(
+      "/api/places/review-queue",
+      { query: { status: options.status, limit: options.limit } },
+    );
+    return { items: data.items, next };
+  }
+
+  /** Load the page after one, by its opaque `next`. */
+  async nextReviewQueuePage(from: string): Promise<ReviewQueuePage> {
+    const { data, next } =
+      await this.http.getPage<ReviewQueueListResponse>(from);
+    return { items: data.items, next };
+  }
+
+  /** The first page of the review queue, without the way to the next. */
+  async listReviewQueue(
     options: ReviewQueueOptions = {},
   ): Promise<ReviewQueueItem[]> {
-    return this.http
-      .get<ReviewQueueListResponse>("/api/places/review-queue", {
-        query: { status: options.status, limit: options.limit },
-      })
-      .then((response) => response.items);
+    return (await this.listReviewQueuePage(options)).items;
   }
 
   /**

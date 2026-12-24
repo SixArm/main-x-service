@@ -10,6 +10,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — sign-out when the authentication service is down
+
+- Signing out works when the authentication service cannot be reached. It
+  used to answer a 500 and leave you signed in. The local cookies now
+  always go, and the failed revocation is logged without any credential.
+
 ### Changed — links use the Lily theme's link colours
 
 Links take `--lily-link` and its `-hover`, `-active` and `-visited` states

@@ -8,7 +8,10 @@
   $state:
     - name / description / url / threshold / sameAsRaw: bound form fields.
     - identifiers: edited via ThingIdentifierInput.
-    - results / error / loading: outcome and request status.
+    - rawResults / error / loading: outcome and request status.
+
+  $derived:
+    - results: rawResults at or above the threshold, which is applied here.
 
   Reactive notes: runMatch assembles a MatchRequest, sending optional fields
   as undefined when blank so they're omitted from the query.
@@ -36,9 +39,12 @@
     let identifiers = $state<ThingIdentifier[]>([]);
     let sameAsRaw = $state("");
 
-    let results = $state<MatchResult[]>([]);
+    let rawResults = $state<MatchResult[]>([]);
     let error = $state<string | null>(null);
     let loading = $state(false);
+    // The service answers every candidate it scored and takes no threshold,
+    // so filter here; changing the threshold then needs no new request.
+    let results = $derived(rawResults.filter((r) => r.score >= threshold));
 
     async function runMatch(e: SubmitEvent) {
         e.preventDefault();
@@ -56,12 +62,11 @@
                     .split("\n")
                     .map((s) => s.trim())
                     .filter(Boolean),
-                threshold,
             };
-            results = await repo.match(req);
+            rawResults = await repo.match(req);
         } catch (err) {
             error = describeApiError(err);
-            results = [];
+            rawResults = [];
         } finally {
             loading = false;
         }

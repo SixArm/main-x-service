@@ -218,7 +218,10 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
     pathway's own detail page (the existing "Merge into this record"
     action, §6 item 7), because that is where the operator picks which
     side survives — a choice this list has no basis to make on their
-    behalf.
+    behalf. The queue is paged: **Load more** follows `Link: rel="next"`
+    while the service sends one, and deciding a row while more pages
+    exist reloads the queue, because the row leaving it would make the
+    cursor in hand skip one.
 18. Screening & measure instrument picker (`/board` measure form and
     `/screening`, TI-5, landed 2026-12-03, service spec §13 T-15b/c/d):
     `/board` adds a "Record a measure" panel backed by
@@ -301,7 +304,7 @@ fields (incl. `in_language` as "Languages").
 | `/time` cohort + journey (item 14, TBA-8) | `GET /api/care-pathways/{pid}/time-analysis?standard=`, `.../constraints`, `GET /api/instances/time-standards`, `GET /api/instances/flow?window_days=&pathway=`, `GET /api/instances/{pid}/timeline`, `.../time-analysis` |
 | `/time` T-14 extensions (item 15, T-14l) | `GET /api/care-pathways/{pid}/process-map`, `.../variants`, `GET /api/instances/stalled?idle_days=`; `?contains=&excludes=&compare=` added to the cohort/journey row's `time-analysis`/`constraints` calls; `GET .../export/event-log?format=jsonl` (dotted chart, opt-in only — see item 15's own scope decision) |
 | `/bulk` (item 16, CPFE-T7) | `POST /api/care-pathways/import` (multipart), `GET .../import/{id}`, `POST /api/care-pathways/export`, `GET .../export/{id}`, `GET /api/care-pathways/bulk-jobs?kind=&status=` |
-| `/review-queue` (item 17, CPFE-T8) | `GET /api/care-pathways/review-queue?status=` · `POST /api/care-pathways/review-queue/{id}/decision` (`{status: confirmed\|rejected}`) |
+| `/review-queue` (item 17, CPFE-T8) | `GET /api/care-pathways/review-queue?status=` (then the `Link: rel="next"` URL) · `POST /api/care-pathways/review-queue/{id}/decision` (`{status: confirmed\|rejected}`) |
 | — (unwired, §6.1/§13) | `GET /api/care-pathways/search?q=`, `GET /api/care-pathways/events/recent` |
 | — (repository only, not wired to a route) | `GET /api/instances/{pid}` (`InstanceDetail`), `GET /api/instances/caseload` |
 
@@ -312,7 +315,10 @@ fields (incl. `in_language` as "Languages").
   the same name on this origin, readable by the browser.
 - Every token exchange, including the one sign-out makes, sends it as
   `X-CSRF-Token`; without it the authentication service answers `403`.
-  Sign-out clears it with the session cookie.
+  Sign-out clears it with the session cookie, and MUST do so even when
+  the authentication service cannot be reached: it logs that the session
+  was not revoked (the error's name only, never a credential), redirects
+  as usual, and leaves that session to its own expiry.
 - The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
   request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
   is this app's own; otherwise it answers `403`. So a signed-out visitor

@@ -398,18 +398,19 @@ export type MatchBreakdown = Record<string, number | null>;
 /**
  * One candidate returned by a match/duplicate-check call: the candidate
  * `event`, its overall `score` (0..1), the derived `quality` band, and an
- * optional per-component `breakdown` for explainability.
+ * optional per-component `score_breakdown` for explainability.
  */
 export interface MatchResult {
   event: Event;
   score: number;
   quality: MatchQuality;
-  breakdown?: MatchBreakdown;
+  score_breakdown?: MatchBreakdown | null;
 }
 
 /**
  * Query payload for the match endpoint: the partial event attributes to
- * score candidates against. `threshold` filters out weak matches and
+ * score candidates against. The service refuses a request without `name`
+ * and `start_date`. `threshold` filters out weak matches and
  * `max_candidates` caps the result count.
  */
 export interface MatchRequest {

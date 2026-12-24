@@ -73,7 +73,7 @@ test.describe("Worker front-end smoke", () => {
     await expect(page.getByRole("heading", { name: "Expiries" })).toBeVisible();
     const calendar = page.getByTestId("expiry-calendar");
     await expect(calendar).toBeVisible();
-    // total === items.length (1) here: no truncation notice.
+    // No `Link: rel="next"` here: no truncation notice.
     await expect(page.getByTestId("expiry-truncation-notice")).toBeHidden();
 
     // The one event this fixture produces: "Bennet — Passport".
@@ -82,9 +82,9 @@ test.describe("Worker front-end smoke", () => {
   });
 
   // Pins T-29: `/expiry`'s search is a capped window (limit 200), not a
-  // promise of completeness. When the service reports more workers than
-  // fit in that window (`total > items.length`), a truncation notice
-  // must say so rather than silently showing a partial calendar.
+  // promise of completeness. When the service names a next page (its
+  // `total` counts only the rows sent), a truncation notice must say so
+  // rather than silently showing a partial calendar.
   test("expiry calendar shows a truncation notice when the window is partial", async ({
     page,
   }) => {
@@ -109,7 +109,10 @@ test.describe("Worker front-end smoke", () => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ workers: [worker], total: 250 }),
+        headers: {
+          link: '</api/workers/search?q=*&limit=200&cursor=page2>; rel="next"',
+        },
+        body: JSON.stringify({ workers: [worker], total: 1 }),
       });
     });
 
@@ -117,7 +120,9 @@ test.describe("Worker front-end smoke", () => {
     await expect(page.getByRole("heading", { name: "Expiries" })).toBeVisible();
     const notice = page.getByTestId("expiry-truncation-notice");
     await expect(notice).toBeVisible();
-    await expect(notice).toHaveText("Showing up to 1 of 250 workers");
+    await expect(notice).toHaveText(
+      "This calendar shows only the first 1 workers. There are more.",
+    );
   });
 
   // Pins: the workers list shows its heading, the search box, and the

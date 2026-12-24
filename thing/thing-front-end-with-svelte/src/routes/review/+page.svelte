@@ -79,12 +79,42 @@
         limit,
     });
 
+    let next = $state<string | null>(null);
+    let loadingMore = $state(false);
+
     async function load(options: ReviewQueueOptions = query) {
         error = null;
         try {
-            items = await repo.listReviewQueue(options);
+            const page = await repo.listReviewQueuePage(options);
+            items = page.items;
+            next = page.next;
         } catch (err) {
             error = describeApiError(err);
+        }
+    }
+
+    async function loadMore() {
+        const from = next;
+        if (!from || loadingMore) return;
+        loadingMore = true;
+        error = null;
+        try {
+            const page = await repo.nextReviewQueuePage(from);
+            // A reload since then (a filter, a decision) has replaced the
+            // list this page followed.
+            if (next !== from) return;
+            // A pair queued between the two fetches moves a row we already
+            // hold onto this page; the table is keyed by id.
+            const held = new Set((items ?? []).map((i) => i.id));
+            items = [
+                ...(items ?? []),
+                ...page.items.filter((i) => !held.has(i.id)),
+            ];
+            next = page.next;
+        } catch (err) {
+            error = describeApiError(err);
+        } finally {
+            loadingMore = false;
         }
     }
 
@@ -457,6 +487,17 @@
                 {/each}
             </tbody>
         </table>
+        {#if next}
+            <p>
+                <button
+                    type="button"
+                    onclick={() => void loadMore()}
+                    disabled={loadingMore}
+                >
+                    {loadingMore ? t("review.loading") : t("list.more")}
+                </button>
+            </p>
+        {/if}
     {/if}
 {/if}
 

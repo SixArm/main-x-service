@@ -191,8 +191,8 @@ export interface MatchResult {
  * Query payload for an ad-hoc match check (`POST /api/things/match`).
  *
  * All entity fields are optional so a caller can probe with as little as a
- * name. `threshold` filters out candidates below a minimum score and
- * `max_candidates` caps how many are returned.
+ * name. The endpoint has no threshold: it answers every candidate it
+ * scored, and a caller that wants a minimum score filters.
  */
 export interface MatchRequest {
   name?: string;
@@ -200,7 +200,6 @@ export interface MatchRequest {
   url?: string;
   identifiers?: ThingIdentifier[];
   same_as?: string[];
-  threshold?: number;
   max_candidates?: number;
 }
 

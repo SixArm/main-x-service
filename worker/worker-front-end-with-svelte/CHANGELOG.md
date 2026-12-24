@@ -9,6 +9,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — hidden results and sign-out
+
+- The match page shows its matches. It read the service's
+  `{ matches, total }` as a bare array, so it never showed one.
+- Match results show the component scores. The list read `breakdown`, but
+  the service sends `score_breakdown`, so it never showed any.
+- `/expiry` says so when more workers exist than it shows. The notice
+  compared `total` with the rows shown, but the service's `total` counts
+  only those rows, so it could never appear; it now goes by the next page.
+- Signing out works when the authentication service cannot be reached. It
+  used to answer a 500 and leave you signed in. The local cookies now
+  always go, and the failed revocation is logged without any credential.
+
 ### Changed — links use the Lily theme's link colours
 
 Links take `--lily-link` and its `-hover`, `-active` and `-visited` states

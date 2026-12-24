@@ -278,8 +278,8 @@ export type MatchQuality =
   "definite" | "certain" | "probable" | "possible" | "unlikely";
 
 /**
- * Per-component score breakdown emitted by the matcher. Keys: name,
- * birth_date, gender, address, identifier, tax_id, document. A `null`
+ * Per-component score breakdown emitted by the matcher, keyed by the
+ * service's own names (`name_score`, `birth_date_score`, …). A `null`
  * value means the component was not evaluated (data absent on a side).
  */
 export type MatchBreakdown = Record<string, number | null>;
@@ -293,7 +293,7 @@ export interface MatchResult {
   /** Confidence band for the score. */
   quality: MatchQuality;
   /** Optional per-component contribution to the score. */
-  breakdown?: MatchBreakdown;
+  score_breakdown?: MatchBreakdown | null;
 }
 
 /** Query record + tuning parameters for a probabilistic match request. */

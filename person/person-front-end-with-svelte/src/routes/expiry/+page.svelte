@@ -3,7 +3,8 @@
   identity documents with an expiry date, as all-day events in the
   SVAR Calendar (month view, read-only). Selecting an entry opens the
   person's detail page. Loads via the search endpoint (capped), so
-  the view is a window, not a promise of completeness.
+  the view is a window, not a promise of completeness — a visible
+  notice says so when more persons exist.
 -->
 <script lang="ts">
     import { onMount } from "svelte";
@@ -17,6 +18,7 @@
     const repo = PersonRepository.withFetch();
 
     let records = $state<Person[]>([]);
+    let truncated = $state(false);
     let loading = $state(true);
     let error = $state<string | null>(null);
 
@@ -24,6 +26,9 @@
         try {
             const res = await repo.search({ q: "*", limit: 200 });
             records = res.items;
+            // One page, not everything: `total` counts only the rows on
+            // it, so what says there are more is `next`.
+            truncated = res.next !== null;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
         } finally {
@@ -82,6 +87,14 @@
 {:else if error}
     <p class="error" role="alert">{error}</p>
 {:else}
+    {#if truncated}
+        <p class="truncation-notice" data-testid="expiry-truncation-notice">
+            {t("expiry.truncationNotice").replace(
+                "{shown}",
+                String(records.length),
+            )}
+        </p>
+    {/if}
     <div class="calendar-wrap" data-testid="expiry-calendar">
         <Willow fonts={false}>
             <Calendar {events} view="month" readonly {init} />
@@ -92,5 +105,10 @@
 <style>
     .calendar-wrap {
         height: 640px;
+    }
+
+    .truncation-notice {
+        color: var(--mxi-color-muted, #666);
+        font-size: 0.9em;
     }
 </style>

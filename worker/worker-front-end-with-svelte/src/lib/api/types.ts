@@ -248,8 +248,8 @@ export type MatchQuality =
 
 /**
  * Per-component score breakdown emitted by the matcher, each value in
- * `[0, 1]` (or null when the component didn't contribute). Keys: name,
- * birth_date, gender, address, identifier, tax_id, document.
+ * `[0, 1]` (or null when the component didn't contribute), keyed by the
+ * matcher's own component names.
  */
 export type MatchBreakdown = Record<string, number | null>;
 
@@ -262,7 +262,7 @@ export interface MatchResult {
   /** Confidence band the score classifies into. */
   quality: MatchQuality;
   /** Optional per-field score breakdown. */
-  breakdown?: MatchBreakdown;
+  score_breakdown?: MatchBreakdown | null;
 }
 
 /**

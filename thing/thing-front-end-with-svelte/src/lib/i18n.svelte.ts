@@ -100,7 +100,7 @@ export const STRINGS = {
     "review.filter.statusAll": "الكل",
     "review.filter.limit": "حجم الصفحة",
     "review.filter.limitHint":
-      "تُعيد الخدمة 500 عنصر كحد أقصى ولا توفر ترقيمًا للصفحات بعد ذلك.",
+      "تُرجع الخدمة 500 عنصر كحد أقصى في كل صفحة. استخدم «تحميل المزيد» لعرض الباقي.",
     "review.status.pending": "قيد الانتظار",
     "review.status.confirmed": "مؤكَّد",
     "review.status.rejected": "مرفوض",
@@ -445,7 +445,7 @@ export const STRINGS = {
     "review.filter.statusAll": "Pob un",
     "review.filter.limit": "Maint tudalen",
     "review.filter.limitHint":
-      "Mae'r gwasanaeth yn dychwelyd 500 eitem ar y mwyaf ac nid yw'n cynnig tudalennu y tu hwnt i hyn.",
+      "Mae'r gwasanaeth yn dychwelyd hyd at 500 eitem fesul tudalen. Defnyddiwch Llwytho rhagor i weld y gweddill.",
     "review.status.pending": "Yn aros",
     "review.status.confirmed": "Wedi'i gadarnhau",
     "review.status.rejected": "Wedi'i wrthod",
@@ -798,7 +798,7 @@ export const STRINGS = {
     "review.filter.statusAll": "Alle",
     "review.filter.limit": "Seitengröße",
     "review.filter.limitHint":
-      "Der Dienst liefert höchstens 500 Einträge und bietet darüber hinaus keine Seitennummerierung.",
+      "Der Dienst liefert höchstens 500 Einträge pro Seite. Mit „Mehr laden“ sehen Sie die übrigen.",
     "review.status.pending": "Ausstehend",
     "review.status.confirmed": "Bestätigt",
     "review.status.rejected": "Abgelehnt",
@@ -1151,7 +1151,7 @@ export const STRINGS = {
     "review.filter.statusAll": "All",
     "review.filter.limit": "Page size",
     "review.filter.limitHint":
-      "The service returns at most 500 items and offers no paging beyond this.",
+      "The service returns at most 500 items per page. Use Load more for the rest.",
     "review.status.pending": "Pending",
     "review.status.confirmed": "Confirmed",
     "review.status.rejected": "Rejected",
@@ -1517,7 +1517,7 @@ export const STRINGS = {
     "review.filter.statusAll": "Todos",
     "review.filter.limit": "Tamaño de página",
     "review.filter.limitHint":
-      "El servicio devuelve como máximo 500 elementos y no ofrece paginación más allá de esto.",
+      "El servicio devuelve como máximo 500 elementos por página. Use Cargar más para ver el resto.",
     "review.status.pending": "Pendiente",
     "review.status.confirmed": "Confirmado",
     "review.status.rejected": "Rechazado",
@@ -1871,7 +1871,7 @@ export const STRINGS = {
     "review.filter.statusAll": "Tous",
     "review.filter.limit": "Taille de page",
     "review.filter.limitHint":
-      "Le service renvoie au plus 500 éléments et n'offre pas de pagination au-delà.",
+      "Le service renvoie au plus 500 éléments par page. Utilisez Charger plus pour voir la suite.",
     "review.status.pending": "En attente",
     "review.status.confirmed": "Confirmé",
     "review.status.rejected": "Rejeté",
@@ -2225,7 +2225,7 @@ export const STRINGS = {
     "review.filter.statusAll": "सभी",
     "review.filter.limit": "पृष्ठ आकार",
     "review.filter.limitHint":
-      "सेवा अधिकतम 500 आइटम लौटाती है और इससे आगे कोई पेजिंग प्रदान नहीं करती।",
+      "सेवा प्रति पृष्ठ अधिकतम 500 आइटम लौटाती है। बाकी देखने के लिए और लोड करें का उपयोग करें।",
     "review.status.pending": "लंबित",
     "review.status.confirmed": "पुष्टि की गई",
     "review.status.rejected": "अस्वीकृत",
@@ -2570,7 +2570,7 @@ export const STRINGS = {
     "review.filter.statusAll": "全部",
     "review.filter.limit": "每页数量",
     "review.filter.limitHint":
-      "服务最多返回 500 条记录，超出此数量不提供分页。",
+      "服务每页最多返回 500 条记录。使用“加载更多”查看其余记录。",
     "review.status.pending": "待处理",
     "review.status.confirmed": "已确认",
     "review.status.rejected": "已拒绝",

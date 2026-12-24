@@ -4,9 +4,11 @@
   candidate matches without creating anything.
 
   Local $state:
-    - name / threshold / address / geo — the MatchRequest fields.
+    - name / address / geo            — the MatchRequest fields.
+    - threshold                       — lowest score shown (applied here).
     - useGeo                           — whether geo is included in the request.
-    - results / error / loading        — response and request status.
+    - rawResults / error / loading     — response and request status.
+  $derived: results — rawResults at or above the threshold.
 -->
 <script lang="ts">
     import MatchResultsList from "#lib/components/MatchResultsList.svelte";
@@ -36,9 +38,12 @@
     });
     let useGeo = $state(false);
 
-    let results = $state<MatchResult[]>([]);
+    let rawResults = $state<MatchResult[]>([]);
     let error = $state<string | null>(null);
     let loading = $state(false);
+    // The service answers every candidate it scored and takes no threshold,
+    // so filter here; changing the threshold then needs no new request.
+    let results = $derived(rawResults.filter((r) => r.score >= threshold));
 
     // Build and send the match request; geo is only included when opted in.
     async function runMatch(e: SubmitEvent) {
@@ -46,12 +51,12 @@
         loading = true;
         error = null;
         try {
-            const req: MatchRequest = { name, address, threshold };
+            const req: MatchRequest = { name, address };
             if (useGeo) req.geo = geo;
-            results = await repo.match(req);
+            rawResults = await repo.match(req);
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
-            results = [];
+            rawResults = [];
         } finally {
             loading = false;
         }

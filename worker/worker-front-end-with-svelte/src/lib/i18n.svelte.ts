@@ -183,7 +183,8 @@ const STRINGS = {
     "workers.phonetic": "صوتي (Soundex)",
     "workers.recordsOne": "سجل واحد",
     "workers.recordsOther": "{count} سجلات",
-    "expiry.truncationNotice": "عرض حتى {shown} من {total} عامل",
+    "expiry.truncationNotice":
+      "يعرض هذا التقويم جزءًا فقط من العمال ({shown}). يوجد المزيد.",
     "new.titleTab": "عامل جديد · خدمة العمال",
     "new.heading": "عامل جديد",
     "new.submit": "إنشاء",
@@ -584,7 +585,8 @@ const STRINGS = {
     "workers.phonetic": "Ffonetig (Soundex)",
     "workers.recordsOne": "1 cofnod",
     "workers.recordsOther": "{count} o gofnodion",
-    "expiry.truncationNotice": "Yn dangos hyd at {shown} o {total} o weithwyr",
+    "expiry.truncationNotice":
+      "Dim ond y {shown} gweithiwr cyntaf a ddangosir yn y calendr hwn. Mae rhagor.",
     "new.titleTab": "Gweithiwr newydd · Gwasanaeth Gweithwyr",
     "new.heading": "Gweithiwr newydd",
     "new.submit": "Creu",
@@ -991,7 +993,8 @@ const STRINGS = {
     "workers.phonetic": "Phonetisch (Soundex)",
     "workers.recordsOne": "1 Datensatz",
     "workers.recordsOther": "{count} Datensätze",
-    "expiry.truncationNotice": "Zeigt bis zu {shown} von {total} Mitarbeitern",
+    "expiry.truncationNotice":
+      "Dieser Kalender zeigt nur die ersten {shown} Mitarbeiter. Es gibt weitere.",
     "new.titleTab": "Neuer Mitarbeiter · Mitarbeiterdienst",
     "new.heading": "Neuer Mitarbeiter",
     "new.submit": "Erstellen",
@@ -1402,7 +1405,8 @@ const STRINGS = {
     "workers.phonetic": "Phonetic (Soundex)",
     "workers.recordsOne": "1 record",
     "workers.recordsOther": "{count} records",
-    "expiry.truncationNotice": "Showing up to {shown} of {total} workers",
+    "expiry.truncationNotice":
+      "This calendar shows only the first {shown} workers. There are more.",
     // New worker
     "new.titleTab": "New worker · Worker Service",
     "new.heading": "New worker",
@@ -1819,7 +1823,7 @@ const STRINGS = {
     "workers.recordsOne": "1 registro",
     "workers.recordsOther": "{count} registros",
     "expiry.truncationNotice":
-      "Mostrando hasta {shown} de {total} trabajadores",
+      "Este calendario muestra solo los primeros {shown} trabajadores. Hay más.",
     "new.titleTab": "Nuevo trabajador · Servicio de Trabajadores",
     "new.heading": "Nuevo trabajador",
     "new.submit": "Crear",
@@ -2228,7 +2232,8 @@ const STRINGS = {
     "workers.phonetic": "Phonétique (Soundex)",
     "workers.recordsOne": "1 enregistrement",
     "workers.recordsOther": "{count} enregistrements",
-    "expiry.truncationNotice": "Affichage de {shown} sur {total} employés",
+    "expiry.truncationNotice":
+      "Ce calendrier n'affiche que les {shown} premiers travailleurs. Il y en a d'autres.",
     "new.titleTab": "Nouveau travailleur · Service des travailleurs",
     "new.heading": "Nouveau travailleur",
     "new.submit": "Créer",
@@ -2634,7 +2639,8 @@ const STRINGS = {
     "workers.phonetic": "ध्वन्यात्मक (Soundex)",
     "workers.recordsOne": "1 रिकॉर्ड",
     "workers.recordsOther": "{count} रिकॉर्ड",
-    "expiry.truncationNotice": "{total} में से {shown} तक कर्मचारी दिखाए जा रहे हैं",
+    "expiry.truncationNotice":
+      "यह कैलेंडर केवल पहले {shown} कर्मचारी दिखाता है। और भी हैं।",
     "new.titleTab": "नया कर्मचारी · कर्मचारी सेवा",
     "new.heading": "नया कर्मचारी",
     "new.submit": "बनाएँ",
@@ -3028,7 +3034,7 @@ const STRINGS = {
     "workers.phonetic": "语音 (Soundex)",
     "workers.recordsOne": "1 条记录",
     "workers.recordsOther": "{count} 条记录",
-    "expiry.truncationNotice": "显示最多 {total} 名员工中的 {shown} 名",
+    "expiry.truncationNotice": "此日历仅显示前 {shown} 名员工，还有更多。",
     "new.titleTab": "新建员工 · 员工服务",
     "new.heading": "新建员工",
     "new.submit": "创建",

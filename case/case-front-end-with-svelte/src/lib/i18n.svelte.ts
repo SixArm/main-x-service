@@ -90,6 +90,8 @@ export const LOCALE_KEY = "mxi.case.locale";
 const STRINGS = {
   "ar-001": {
     "nav.board": "اللوحة",
+    "board.truncationNotice":
+      "تعرض هذه اللوحة جزءًا فقط من القضايا ({shown}). يوجد المزيد.",
     "brand.name": "Main X · القضايا",
     "nav.toggle": "تبديل التنقل",
     "nav.cases": "القضايا",
@@ -397,6 +399,8 @@ const STRINGS = {
   },
   "cy-001": {
     "nav.board": "Bwrdd",
+    "board.truncationNotice":
+      "Dim ond y {shown} achos cyntaf a ddangosir ar y bwrdd hwn. Mae rhagor.",
     "brand.name": "Main X · Achosion",
     "nav.toggle": "Toglo'r llywio",
     "nav.cases": "Achosion",
@@ -713,6 +717,8 @@ const STRINGS = {
   },
   "de-de": {
     "nav.board": "Board",
+    "board.truncationNotice":
+      "Dieses Board zeigt nur die ersten {shown} Fälle. Es gibt weitere.",
     "brand.name": "Main X · Fälle",
     "nav.toggle": "Navigation umschalten",
     "nav.cases": "Fälle",
@@ -1035,6 +1041,8 @@ const STRINGS = {
   },
   "en-001": {
     "nav.board": "Board",
+    "board.truncationNotice":
+      "This board shows only the first {shown} cases. There are more.",
     // Layout / chrome
     "brand.name": "Main X · Cases",
     "nav.toggle": "Toggle navigation",
@@ -1361,6 +1369,8 @@ const STRINGS = {
   },
   "es-001": {
     "nav.board": "Tablero",
+    "board.truncationNotice":
+      "Este tablero muestra solo los primeros {shown} casos. Hay más.",
     "brand.name": "Main X · Casos",
     "nav.toggle": "Alternar navegación",
     "nav.cases": "Casos",
@@ -1682,6 +1692,8 @@ const STRINGS = {
   },
   "fr-001": {
     "nav.board": "Tableau",
+    "board.truncationNotice":
+      "Ce tableau n'affiche que les {shown} premières affaires. Il y en a d'autres.",
     "brand.name": "Main X · Affaires",
     "nav.toggle": "Basculer la navigation",
     "nav.cases": "Affaires",
@@ -2003,6 +2015,7 @@ const STRINGS = {
   },
   "hi-001": {
     "nav.board": "बोर्ड",
+    "board.truncationNotice": "यह बोर्ड केवल पहले {shown} मामले दिखाता है। और भी हैं।",
     "brand.name": "Main X · मामले",
     "nav.toggle": "नेविगेशन टॉगल करें",
     "nav.cases": "मामले",
@@ -2311,6 +2324,7 @@ const STRINGS = {
   },
   "zh-cn": {
     "nav.board": "看板",
+    "board.truncationNotice": "此看板仅显示前 {shown} 个案件，还有更多。",
     "brand.name": "Main X · 案件",
     "nav.toggle": "切换导航",
     "nav.cases": "案件",

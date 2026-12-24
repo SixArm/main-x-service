@@ -9,6 +9,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — hidden results and sign-out
+
+- The site-wide search finds every matching case. `/cases` used to filter
+  the first 100 cases in the browser; it now asks the service, which also
+  searches the agency, identifiers and subjects.
+- `/cases` has **Load more** and a count that says "+" while more follow.
+- `/board` says so when more cases exist than it shows.
+- Signing out works when the authentication service cannot be reached. It
+  used to answer a 500 and leave you signed in. The local cookies now
+  always go, and the failed revocation is logged without any credential.
+
 ### Changed — links use the Lily theme's link colours
 
 Links take `--lily-link` and its `-hover`, `-active` and `-visited` states

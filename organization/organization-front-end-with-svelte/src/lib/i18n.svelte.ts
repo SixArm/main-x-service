@@ -209,7 +209,7 @@ const STRINGS = {
     "review.filter.statusAll": "كل الحالات",
     "review.filter.limit": "حجم الصفحة",
     "review.filter.limitHint":
-      "لا يوجد إزاحة للصفحة — تُعرض فقط أحدث العناصر المطابقة حتى هذا الحد.",
+      "تُرجع الخدمة 500 عنصر كحد أقصى في كل صفحة. استخدم «تحميل المزيد» لعرض الباقي.",
     "review.board.title": "اللوحة",
     "review.list.title": "قائمة الانتظار",
     "review.empty": "قائمة المراجعة فارغة.",
@@ -540,7 +540,7 @@ const STRINGS = {
     "review.filter.statusAll": "Pob statws",
     "review.filter.limit": "Maint tudalen",
     "review.filter.limitHint":
-      "Nid oes atred tudalen — dim ond yr eitemau cyfatebol diweddaraf hyd at y terfyn hwn a ddangosir.",
+      "Mae'r gwasanaeth yn dychwelyd hyd at 500 eitem fesul tudalen. Defnyddiwch Llwytho rhagor i weld y gweddill.",
     "review.board.title": "Bwrdd",
     "review.list.title": "Ciw",
     "review.empty": "Mae'r ciw adolygu'n wag.",
@@ -880,7 +880,7 @@ const STRINGS = {
     "review.filter.statusAll": "Alle Status",
     "review.filter.limit": "Seitengröße",
     "review.filter.limitHint":
-      "Es gibt keinen Seitenversatz — es werden nur die neuesten passenden Einträge bis zu diesem Limit angezeigt.",
+      "Der Dienst liefert höchstens 500 Einträge pro Seite. Mit „Mehr laden“ sehen Sie die übrigen.",
     "review.board.title": "Board",
     "review.list.title": "Warteschlange",
     "review.empty": "Die Prüfwarteschlange ist leer.",
@@ -1226,7 +1226,7 @@ const STRINGS = {
     "review.filter.statusAll": "All statuses",
     "review.filter.limit": "Page size",
     "review.filter.limitHint":
-      "There is no page offset — only the newest matching items up to this limit are shown.",
+      "The service returns at most 500 items per page. Use Load more for the rest.",
     "review.board.title": "Board",
     "review.list.title": "Queue",
     "review.empty": "The review queue is empty.",
@@ -1566,7 +1566,7 @@ const STRINGS = {
     "review.filter.statusAll": "Todos los estados",
     "review.filter.limit": "Tamaño de página",
     "review.filter.limitHint":
-      "No hay desplazamiento de página — solo se muestran los elementos coincidentes más recientes hasta este límite.",
+      "El servicio devuelve como máximo 500 elementos por página. Use Cargar más para ver el resto.",
     "review.board.title": "Tablero",
     "review.list.title": "Cola",
     "review.empty": "La cola de revisión está vacía.",
@@ -1906,7 +1906,7 @@ const STRINGS = {
     "review.filter.statusAll": "Tous les statuts",
     "review.filter.limit": "Taille de page",
     "review.filter.limitHint":
-      "Il n'y a pas de décalage de page — seuls les éléments correspondants les plus récents jusqu'à cette limite sont affichés.",
+      "Le service renvoie au plus 500 éléments par page. Utilisez Charger plus pour voir la suite.",
     "review.board.title": "Tableau",
     "review.list.title": "File",
     "review.empty": "La file de révision est vide.",
@@ -2243,7 +2243,7 @@ const STRINGS = {
     "review.filter.statusAll": "सभी स्थितियाँ",
     "review.filter.limit": "पृष्ठ आकार",
     "review.filter.limitHint":
-      "कोई पृष्ठ ऑफ़सेट नहीं है — इस सीमा तक केवल नवीनतम मेल खाने वाली प्रविष्टियाँ दिखाई जाती हैं।",
+      "सेवा प्रति पृष्ठ अधिकतम 500 आइटम लौटाती है। बाकी देखने के लिए और लोड करें का उपयोग करें।",
     "review.board.title": "बोर्ड",
     "review.list.title": "कतार",
     "review.empty": "समीक्षा कतार खाली है।",
@@ -2573,7 +2573,8 @@ const STRINGS = {
     "review.filter.status": "状态",
     "review.filter.statusAll": "所有状态",
     "review.filter.limit": "页面大小",
-    "review.filter.limitHint": "没有页面偏移量——仅显示此限制内最新的匹配项。",
+    "review.filter.limitHint":
+      "服务每页最多返回 500 条记录。使用“加载更多”查看其余记录。",
     "review.board.title": "看板",
     "review.list.title": "队列",
     "review.empty": "审核队列为空。",

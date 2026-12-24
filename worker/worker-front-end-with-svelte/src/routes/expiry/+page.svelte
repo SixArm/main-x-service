@@ -20,7 +20,7 @@
     const SEARCH_LIMIT = 200;
 
     let records = $state<Worker[]>([]);
-    let total = $state(0);
+    let truncated = $state(false);
     let loading = $state(true);
     let error = $state<string | null>(null);
 
@@ -28,19 +28,15 @@
         try {
             const res = await repo.search({ q: "*", limit: SEARCH_LIMIT });
             records = res.items;
-            total = res.total;
+            // T-29: this is one page, not everything. `total` counts only
+            // the rows on it, so what says there are more is `next`.
+            truncated = res.next !== null;
         } catch (err) {
             error = err instanceof Error ? err.message : String(err);
         } finally {
             loading = false;
         }
     });
-
-    // T-29: the search above is a window (capped at SEARCH_LIMIT), not a
-    // promise of completeness — when more workers carry documents than
-    // fit in that window, say so rather than silently showing a partial
-    // calendar with no signal that anything is missing.
-    const truncated = $derived(total > records.length);
 
     // One all-day event per document expiry date; the id keeps the
     // owning record so selection can navigate to it.
@@ -95,7 +91,7 @@
 {:else}
     {#if truncated}
         <p class="truncation-notice" data-testid="expiry-truncation-notice">
-            {tf("expiry.truncationNotice", { shown: records.length, total })}
+            {tf("expiry.truncationNotice", { shown: records.length })}
         </p>
     {/if}
     <div class="calendar-wrap" data-testid="expiry-calendar">

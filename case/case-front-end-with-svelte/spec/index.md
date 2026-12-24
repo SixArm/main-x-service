@@ -36,7 +36,7 @@ Caseworkers and case administrators across governmental agencies.
 
 ```
 /               list of cases + full-text search box (fuzzy/phonetic toggles)
-/cases          SVAR DataGrid + FilterBar index (client-side filtering)
+/cases          SVAR DataGrid + FilterBar index (client-side filtering); answers the site-wide search
 /board          SVAR Kanban board, one column per status; drag-to-change-status
 /new            create form
 /[pid]          detail + delete + check-duplicates + "subject of this case" links panel + link to audit trail
@@ -136,6 +136,14 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    and the recent CRUD/merge event stream (`GET
    /api/cases/events/recent`, cap 100), each panel loading and failing
    independently. Reachable from the top nav.
+15. Cases index (`/cases`): with terms from the site-wide search
+   (`/cases?<terms>`) it MUST ask the service (`GET /api/cases/search`),
+   and otherwise lists (`GET /api/cases`). It MUST NOT answer a search by
+   filtering the rows loaded so far. Both page as §6.12 does: the count
+   reads `{shown}+` while a next page exists, and **Load more** follows
+   `Link: rel="next"`. The FilterBar filters only the rows loaded.
+16. Status board (`/board`): loads one page of 100 cases and MUST show a
+   notice when the service names a next page.
 
 ## 7. Non-functional requirements
 
@@ -177,6 +185,8 @@ calling the service; no token is read or attached in browser JS.
 | Route / action | Endpoint |
 |---|---|
 | `/` | `GET /api/cases` |
+| `/cases` | `GET /api/cases`, or `GET /api/cases/search?q=` with search terms (then the `Link: rel="next"` URL) |
+| `/board` | `GET /api/cases?limit=100`, `GET /api/cases/{pid}` per card, `PUT /api/cases/{pid}` on a drag |
 | `/new` | `POST /api/cases` |
 | `/[pid]` load | `GET /api/cases/{pid}` |
 | `/[pid]` delete | `DELETE /api/cases/{pid}` |
@@ -204,7 +214,10 @@ edge in the service at once.
   the same name on this origin, readable by the browser.
 - Every token exchange, including the one sign-out makes, sends it as
   `X-CSRF-Token`; without it the authentication service answers `403`.
-  Sign-out clears it with the session cookie.
+  Sign-out clears it with the session cookie, and MUST do so even when
+  the authentication service cannot be reached: it logs that the session
+  was not revoked (the error's name only, never a credential), redirects
+  as usual, and leaves that session to its own expiry.
 - The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
   request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
   is this app's own; otherwise it answers `403`. So a signed-out visitor

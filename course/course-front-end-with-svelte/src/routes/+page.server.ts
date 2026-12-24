@@ -21,7 +21,16 @@ export const load: PageServerLoad = ({ locals }) => {
 export const actions: Actions = {
   signout: async ({ locals, fetch, cookies }) => {
     if (locals.sessionId) {
-      await signout(fetch, locals.sessionId, cookies.get(CSRF_COOKIE));
+      // Sign out here even when the authentication service cannot be reached.
+      // Log only the error's name: its message can quote a header we sent.
+      try {
+        await signout(fetch, locals.sessionId, cookies.get(CSRF_COOKIE));
+      } catch (err) {
+        console.error(
+          "sign-out: the session was not revoked upstream:",
+          err instanceof Error ? err.name : "unknown error",
+        );
+      }
     }
     cookies.delete(SESSION_COOKIE, { path: "/" });
     cookies.delete(CSRF_COOKIE, { path: "/" });

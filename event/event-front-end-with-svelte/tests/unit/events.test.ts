@@ -245,3 +245,28 @@ describe("EventRepository", () => {
     expect(capturedUrl).toContain("/api/health");
   });
 });
+
+// The service answers `{ matches, total }` (`MatchResultsResponse` in
+// src/api/rest/handlers.rs), never a bare array. Typed as an array, the
+// match page read `.length` of an object and never showed a match.
+describe("EventRepository.match", () => {
+  const candidate = {
+    event: { id: "e1", name: "Annual conference" },
+    score: 0.91,
+    quality: "probable",
+  };
+
+  it("unwraps the service's { matches, total }", async () => {
+    const repo = new EventRepository(
+      new ApiClient({
+        baseUrl: "http://x",
+        fetch: mockFetch(async (input, init) => {
+          expect(String(input)).toBe("http://x/api/events/match");
+          expect(init?.method).toBe("POST");
+          return jsonResponse({ matches: [candidate], total: 1 });
+        }),
+      }),
+    );
+    expect(await repo.match({ name: "Annual conference", start_date: "2026-05-01T09:00:00Z" })).toEqual([candidate]);
+  });
+});

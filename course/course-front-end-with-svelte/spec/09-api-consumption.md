@@ -28,7 +28,10 @@ Response handling is centralised in `ApiClient`: a success is the bare JSON body
   the same name on this origin, readable by the browser.
 - Every token exchange, including the one sign-out makes, sends it as
   `X-CSRF-Token`; without it the authentication service answers `403`.
-  Sign-out clears it with the session cookie.
+  Sign-out clears it with the session cookie, and MUST do so even when
+  the authentication service cannot be reached: it logs that the session
+  was not revoked (the error's name only, never a credential), redirects
+  as usual, and leaves that session to its own expiry.
 - The proxy forwards a `POST`, `PUT`, `PATCH` or `DELETE` only when the
   request's `X-CSRF-Token` equals the cookie and any `Origin`/`Referer`
   is this app's own; otherwise it answers `403`. So a signed-out visitor
