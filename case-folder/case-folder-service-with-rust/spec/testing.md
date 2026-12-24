@@ -98,6 +98,10 @@ with a `Set-Cookie` that clears `cts_session` (`Max-Age=0`).
 | `moves.rs`    | `create_move_with_invalid_folder_id_returns_422`                         | malformed UUID → 422 + errors body                                    |
 | `moves.rs`    | `create_move_with_unknown_folder_returns_404`                            | unknown folder UUID → 404                                             |
 | `moves.rs`    | `moves_list_returns_audit_log`                                           | `GET /api/moves` returns the move event we just posted                |
+| `folders.rs`  | `create_folder_is_refused_when_its_cabinet_cannot_be_resolved`            | Place service down → 503, bad/unknown cabinet → 422, nothing written  |
+| `moves.rs`    | `move_is_refused_when_its_cabinet_cannot_be_resolved`                    | Place service down → 503, unknown cabinet → 422, nothing written      |
+| `volumes.rs`  | `move_volume_is_refused_when_its_cabinet_cannot_be_resolved`             | the same, for a volume move                                           |
+| `volumes.rs`  | `create_volume_is_refused_when_its_cabinet_cannot_be_resolved`           | the same, for a new volume                                            |
 | `patients.rs` | `list_returns_patients_from_folder_snapshots`                            | `GET /api/patients` derives the list from Main Thing Service folders  |
 | `patients.rs` | `show_lists_folders_for_main_patient_service_patient`                    | `GET /api/patients/{nhs}` → `patient_service_match: true` + folders   |
 | `patients.rs` | `show_falls_back_to_snapshot_when_main_patient_service_has_no_record`    | unknown patient → `patient_service_match: false` + snapshot folders   |

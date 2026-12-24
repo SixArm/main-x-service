@@ -69,6 +69,12 @@ response says so and asks the caller to repeat the request, which records
 another event and updates the cabinet. A volume move stops at the first
 failed write and says how many folders moved.
 
+A cabinet label is a snapshot nothing corrects later. So a write that names
+a cabinet (a move, a volume move, creating a folder or volume) MUST resolve
+it before writing anything: `503` when the Place Service cannot be read,
+`422` when it knows no such cabinet. "In transit" is recorded only when the
+caller named no cabinet.
+
 ## D-9 — Magic-link auth with stateless signed tokens (FR-10..12, NFR-8, NFR-9)
 
 Authentication is passwordless: a short-lived signed **magic** JWT is

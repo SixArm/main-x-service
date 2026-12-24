@@ -172,6 +172,14 @@
   exceptions with a stated reason. Container labels falling back to
   empty (`label_path(...).unwrap_or_default()`) are cosmetic and can
   stay.
+- [x] **T-22** *(found and fixed 2026-12-24)* A Place Service failure, or an
+  unknown cabinet, was recorded for good as "In transit" by `POST
+  /api/moves`, `POST /api/volumes/{id}/move`, `POST /api/folders` and
+  `POST /api/volumes`. All four now resolve the cabinet before any write
+  and answer `503` or `422` (D-8), through one helper,
+  `controllers::places::cabinet_label`. The Place stub gained
+  `set_lookup_fails` for the four request tests, which fail on the old
+  handlers.
 
 ## Production gates (blocked on deployment decisions)
 

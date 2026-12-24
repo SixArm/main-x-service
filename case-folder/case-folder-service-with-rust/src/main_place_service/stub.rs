@@ -12,6 +12,8 @@ use super::{Client, CreatePlace, Error, Place};
 pub struct StubClient {
     /// Stored places, in insertion order.
     places: Mutex<Vec<Place>>,
+    /// When set, `find_by_id` fails as an unreachable service would.
+    lookup_fails: std::sync::atomic::AtomicBool,
 }
 
 impl StubClient {
@@ -43,12 +45,19 @@ impl StubClient {
         self.places.lock().unwrap().clone()
     }
 
-    /// Removes all stored places.
+    /// Makes `find_by_id` fail (or work again).
+    pub fn set_lookup_fails(&self, fails: bool) {
+        self.lookup_fails
+            .store(fails, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Removes all stored places and turns off `set_lookup_fails`.
     ///
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     pub fn clear(&self) {
         self.places.lock().unwrap().clear();
+        self.set_lookup_fails(false);
     }
 }
 
@@ -75,10 +84,13 @@ impl Client for StubClient {
     /// Finds a place by UUID.
     ///
     /// # Errors
-    /// Infallible; returns `Result` for trait parity.
+    /// [`Error::Transport`] while [`StubClient::set_lookup_fails`] is on.
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     async fn find_by_id(&self, id: Uuid) -> Result<Option<Place>, Error> {
+        if self.lookup_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Transport("stub: place lookup fails".into()));
+        }
         let guard = self.places.lock().unwrap();
         Ok(guard.iter().find(|p| p.id == id).cloned())
     }

@@ -25,8 +25,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
+    controllers::places::cabinet_label,
     main_event_service::{Client as MainEventServiceClient, RecordMove},
-    main_place_service::{Client as MainPlaceServiceClient, label_path},
+    main_place_service::Client as MainPlaceServiceClient,
     main_thing_service::Client as MainThingServiceClient,
     main_worker_service::Client as MainWorkerServiceClient,
     responses::{self, List},
@@ -128,9 +129,11 @@ pub struct CreateMoveInput {
 /// Response: `201 Created` with the move-event view and a `Location:
 /// /api/moves/{id}` header.
 /// Errors: `422 Unprocessable Entity` for an invalid folder or cabinet
-/// UUID; `404 Not Found` if the folder does not exist; `503 Service
-/// Unavailable` if the Main Thing Service is unreachable, the Main
-/// Event Service write fails, or the folder update fails.
+/// UUID, or a cabinet the Main Place Service does not know; `404 Not
+/// Found` if the folder does not exist; `503 Service Unavailable` if the
+/// Main Thing or Main Place Service is unreachable (before anything is
+/// written), the Main Event Service write fails, or the folder update
+/// fails.
 #[debug_handler]
 pub async fn create(
     Extension(workers): Extension<Arc<dyn MainWorkerServiceClient>>,
@@ -173,13 +176,11 @@ pub async fn create(
         }
     };
 
-    let to_cabinet_label = match to_cabinet_id {
-        Some(id) => match label_path(places.as_ref(), id).await {
-            Ok(p) if !p.is_empty() => Some(p),
-            _ => None,
-        },
-        None => None,
-    };
+    let to_cabinet_label =
+        match cabinet_label(places.as_ref(), to_cabinet_id, "to_cabinet_id").await {
+            Ok(label) => label,
+            Err(response) => return response,
+        };
 
     // Mover attribution: a resolvable `worker_id` wins (name + role
     // snapshotted from the Worker Service); otherwise fall back to the

@@ -504,3 +504,72 @@ async fn move_volume_is_not_reported_done_when_the_volume_cannot_be_updated() {
     })
     .await;
 }
+
+/// Pins (D-8): moving a volume to a cabinet that cannot be looked up is a
+/// `503`, and to one that does not exist a `422`, with nothing written. Both
+/// used to answer `200` and mark every folder "In transit".
+#[tokio::test]
+#[serial]
+async fn move_volume_is_refused_when_its_cabinet_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, folders, from, to) = two_folder_volume(&request, "VR").await;
+        let uri = format!("/api/volumes/{id}/move");
+        let body = |cabinet: uuid::Uuid| serde_json::json!({ "to_cabinet_id": cabinet });
+
+        super::main_place_service().set_lookup_fails(true);
+        let down = request.post(&uri).json(&body(to.id)).await;
+        super::main_place_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        let unknown = request.post(&uri).json(&body(uuid::Uuid::new_v4())).await;
+        assert_eq!(unknown.status_code(), 422, "{}", unknown.text());
+        assert!(unknown.json::<serde_json::Value>()["errors"]["to_cabinet_id"].is_string());
+
+        assert!(super::main_event_service().snapshot().is_empty());
+        assert_eq!(volume_cabinet(&id).await, Some(from.id));
+        let stored = super::main_thing_service().snapshot();
+        for fid in folders {
+            let f = stored.iter().find(|f| f.id == fid).unwrap();
+            assert_eq!(f.cabinet_id, Some(from.id), "folder not moved");
+        }
+    })
+    .await;
+}
+
+/// Pins (D-8): a volume is not created "In transit" because its starting
+/// cabinet could not be looked up (`503`) or does not exist (`422`).
+#[tokio::test]
+#[serial]
+async fn create_volume_is_refused_when_its_cabinet_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let cabinet = super::seed_location_chain("Cabinet VC");
+        super::seed_patient_in_main_patient_service("943 476 5919", "Alice Johnson");
+        let body = |cabinet: &str| {
+            serde_json::json!({
+                "nhs_number": "943 476 5919", "title": "Alice — Vol 1", "cabinet_id": cabinet,
+            })
+        };
+        let known = cabinet.id.to_string();
+
+        super::main_place_service().set_lookup_fails(true);
+        let down = request.post("/api/volumes").json(&body(&known)).await;
+        super::main_place_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        for bad in [uuid::Uuid::new_v4().to_string(), "cabinet 7".to_string()] {
+            let r = request.post("/api/volumes").json(&body(&bad)).await;
+            assert_eq!(r.status_code(), 422, "{bad}: {}", r.text());
+            assert!(r.json::<serde_json::Value>()["errors"]["cabinet_id"].is_string());
+        }
+
+        let listed = request.get("/api/volumes").await;
+        let listed: serde_json::Value = listed.json();
+        assert!(listed["items"].as_array().unwrap().is_empty());
+
+        let created = request.post("/api/volumes").json(&body(&known)).await;
+        assert_eq!(created.status_code(), 201, "{}", created.text());
+    })
+    .await;
+}

@@ -26,6 +26,40 @@ use crate::{
     responses::{self, Cabinet, Place},
 };
 
+/// The "Building — Room — Cabinet" label a write snapshots for `cabinet_id`,
+/// or `None` when no cabinet was asked for (in transit).
+///
+/// A label is recorded for good, so a cabinet that cannot be read is never
+/// passed off as "in transit" (D-8). Call this before any upstream write.
+///
+/// # Errors
+///
+/// The response to answer with: `503` when the Main Place Service fails,
+/// `422` on `field` when it knows no such cabinet.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn cabinet_label(
+    places: &dyn MainPlaceServiceClient,
+    cabinet_id: Option<Uuid>,
+    field: &str,
+) -> std::result::Result<Option<String>, Response> {
+    let Some(id) = cabinet_id else {
+        return Ok(None);
+    };
+    match label_path(places, id).await {
+        Ok(label) if !label.is_empty() => Ok(Some(label)),
+        Ok(_) => Err(responses::unprocessable(HashMap::from([(
+            field.to_string(),
+            "No cabinet with that id.".to_string(),
+        )]))),
+        Err(e) => {
+            tracing::warn!(?e, "Main Place Service unreachable");
+            Err(responses::service_unavailable(format!(
+                "Main Place Service unreachable: {e}"
+            )))
+        }
+    }
+}
+
 /// Query parameters accepted by `GET /api/places`.
 #[derive(Debug, Deserialize, Default)]
 pub struct FilterParams {

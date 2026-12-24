@@ -10,6 +10,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — a cabinet that could not be looked up was recorded as "In transit"
+
+- `POST /api/moves`, `POST /api/volumes/{id}/move`, `POST /api/folders` and
+  `POST /api/volumes` now answer `503` when the Main Place Service cannot be
+  read and `422` when the cabinet does not exist, before writing anything.
+  Before, the move or folder was saved with the label "In transit" for good.
+- A malformed `cabinet_id` on `POST /api/folders` and `POST /api/volumes` is
+  now a `422`. Before, it was read as no cabinet.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

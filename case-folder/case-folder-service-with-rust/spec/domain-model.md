@@ -201,9 +201,11 @@ tracker only cares about three values, exposed as constants:
 Hierarchy is expressed via `contained_in_place` (a room points at its
 building, a cabinet at its room). The free helper `label_path(client,
 cabinet_id) -> String` walks that chain (with a depth-4 guard) and
-returns `"Building — Room — Cabinet"`. Controllers call it once when a
-folder is created or moved and snapshot the result onto
-`folders.cabinet_path_snapshot` / `move_events.to_cabinet_label`.
+returns `"Building — Room — Cabinet"`. Controllers call it once, through
+`controllers::places::cabinet_label`, when a folder is created or moved and
+snapshot the result onto `folders.cabinet_path_snapshot` /
+`move_events.to_cabinet_label`. A lookup that fails or finds no cabinet
+refuses the write (root design D-8).
 
 ## Main Worker Service client interface
 

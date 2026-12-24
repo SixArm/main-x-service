@@ -367,3 +367,43 @@ async fn create_folder_reports_a_thing_service_failure_as_503() {
     })
     .await;
 }
+
+/// Pins (D-8, AC-AR3c): a starting cabinet that cannot be looked up is a
+/// `503`, and one that does not exist a `422`, before the patient is
+/// registered or the folder created. Both used to answer `201` with the
+/// folder "In transit".
+#[tokio::test]
+#[serial]
+async fn create_folder_is_refused_when_its_cabinet_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let cabinet = super::seed_location_chain("Cabinet F12");
+        let body = |cabinet: &str| {
+            serde_json::json!({
+                "nhs_number": "943 476 5919", "patient_name": "Alice Johnson",
+                "date_of_birth": "1980-01-02", "title": "Volume 1",
+                "cabinet_id": cabinet,
+            })
+        };
+        let known = cabinet.id.to_string();
+
+        super::main_place_service().set_lookup_fails(true);
+        let down = request.post("/api/folders").json(&body(&known)).await;
+        super::main_place_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        for bad in [uuid::Uuid::new_v4().to_string(), "cabinet 7".to_string()] {
+            let r = request.post("/api/folders").json(&body(&bad)).await;
+            assert_eq!(r.status_code(), 422, "{bad}: {}", r.text());
+            assert!(r.json::<serde_json::Value>()["errors"]["cabinet_id"].is_string());
+        }
+
+        assert!(super::main_patient_service().snapshot().is_empty());
+        assert!(super::main_thing_service().snapshot().is_empty());
+        assert!(super::main_event_service().snapshot().is_empty());
+
+        let created = request.post("/api/folders").json(&body(&known)).await;
+        assert_eq!(created.status_code(), 201, "{}", created.text());
+    })
+    .await;
+}

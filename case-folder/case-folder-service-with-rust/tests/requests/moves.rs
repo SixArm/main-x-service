@@ -359,3 +359,46 @@ async fn move_is_not_reported_done_when_the_cabinet_update_fails() {
     })
     .await;
 }
+
+/// Pins (D-8, AC-AR2b): a move to a cabinet that cannot be looked up is a
+/// `503`, and to one that does not exist a `422`, with nothing written. Both
+/// used to answer `201` and record "In transit" for good.
+#[tokio::test]
+#[serial]
+async fn move_is_refused_when_its_cabinet_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let from = super::seed_location_chain("Cabinet MR-from");
+        let to = super::seed_location_chain("Cabinet MR-to");
+        let bob = super::seed_patient_in_main_patient_service("987 654 3210", "Bob Smith");
+        let folder = super::seed_folder(&bob, "Cardiology", Some(&from));
+        let body = |cabinet: uuid::Uuid| {
+            serde_json::json!({
+                "folder_id": folder.id.to_string(),
+                "to_cabinet_id": cabinet.to_string(),
+                "moved_by": "Joe Porter",
+            })
+        };
+
+        super::main_place_service().set_lookup_fails(true);
+        let down = request.post("/api/moves").json(&body(to.id)).await;
+        super::main_place_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        let unknown = request
+            .post("/api/moves")
+            .json(&body(uuid::Uuid::new_v4()))
+            .await;
+        assert_eq!(unknown.status_code(), 422, "{}", unknown.text());
+        assert!(unknown.json::<serde_json::Value>()["errors"]["to_cabinet_id"].is_string());
+
+        assert!(super::main_event_service().snapshot().is_empty());
+        let stored = super::main_thing_service().snapshot();
+        let f = stored.iter().find(|f| f.id == folder.id).unwrap();
+        assert_eq!(f.cabinet_id, Some(from.id), "folder not moved");
+
+        let moved = request.post("/api/moves").json(&body(to.id)).await;
+        assert_eq!(moved.status_code(), 201, "{}", moved.text());
+    })
+    .await;
+}

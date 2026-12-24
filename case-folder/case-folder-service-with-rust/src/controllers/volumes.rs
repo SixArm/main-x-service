@@ -19,10 +19,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
-    controllers::stats::latest_move_per_folder,
+    controllers::{places::cabinet_label, stats::latest_move_per_folder},
     main_event_service::{Client as MainEventServiceClient, RecordMove},
     main_patient_service::Client as MainPatientServiceClient,
-    main_place_service::{Client as MainPlaceServiceClient, label_path},
+    main_place_service::Client as MainPlaceServiceClient,
     main_thing_service::{Client as MainThingServiceClient, NewVolume, Volume},
     main_worker_service::Client as MainWorkerServiceClient,
     nhs::{format_nhs_number, normalise_nhs_number},
@@ -189,7 +189,7 @@ pub struct CreateVolumeInput {
     pub nhs_number: String,
     /// Volume title. Required.
     pub title: String,
-    /// Optional starting cabinet UUID; empty / unparseable means none.
+    /// Optional starting cabinet UUID; empty means none.
     pub cabinet_id: Option<String>,
 }
 
@@ -203,8 +203,8 @@ pub struct CreateVolumeInput {
 /// Response: `201 Created` with the volume view and a `Location:
 /// /api/volumes/{id}` header.
 /// Errors: `422 Unprocessable Entity` for a missing title, an unknown
-/// patient, or a Thing Service write error; `503 Service Unavailable`
-/// if the Main Patient Service is unreachable.
+/// patient or cabinet, or a Thing Service write error; `503 Service
+/// Unavailable` if the Main Patient or Main Place Service is unreachable.
 #[debug_handler]
 pub async fn create(
     Extension(patients): Extension<Arc<dyn MainPatientServiceClient>>,
@@ -216,6 +216,17 @@ pub async fn create(
     if input.title.trim().is_empty() {
         errors.insert("title".into(), "Volume title is required.".into());
     }
+    // An empty cabinet id means "no cabinet" (in transit).
+    let cabinet_id = input
+        .cabinet_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(Uuid::parse_str)
+        .transpose()
+        .unwrap_or_else(|_| {
+            errors.insert("cabinet_id".into(), "Provide a valid cabinet UUID.".into());
+            None
+        });
     if !errors.is_empty() {
         return responses::unprocessable(errors);
     }
@@ -236,17 +247,10 @@ pub async fn create(
         }
     };
 
-    let cabinet_id = input
-        .cabinet_id
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
-    let cabinet_path_snapshot = match cabinet_id {
-        Some(id) => match label_path(places.as_ref(), id).await {
-            Ok(p) if !p.is_empty() => Some(p),
-            _ => None,
-        },
-        None => None,
+    let cabinet_path_snapshot = match cabinet_label(places.as_ref(), cabinet_id, "cabinet_id").await
+    {
+        Ok(label) => label,
+        Err(response) => return response,
     };
 
     let volume = match things
@@ -439,7 +443,8 @@ pub struct MoveVolumeInput {
 /// Request: path param `id` (volume UUID) + JSON `MoveVolumeInput`.
 /// Response: `200 OK` with the refreshed `VolumeShow`.
 /// Errors: `404 Not Found` if the volume is missing; `422 Unprocessable
-/// Entity` for an invalid cabinet UUID; `503 Service Unavailable` if the
+/// Entity` for an invalid or unknown cabinet UUID; `503 Service
+/// Unavailable` if the Main Place Service cannot look the cabinet up or the
 /// Main Thing Service cannot list the volume's folders, before anything is
 /// written, or if a folder's move event cannot be recorded, or a folder's
 /// or the volume's own cabinet cannot be updated.
@@ -484,13 +489,11 @@ pub async fn move_volume(
         );
         return responses::unprocessable(errors);
     };
-    let to_cabinet_label = match to_cabinet_id {
-        Some(c) => match label_path(places.as_ref(), c).await {
-            Ok(p) if !p.is_empty() => Some(p),
-            _ => None,
-        },
-        None => None,
-    };
+    let to_cabinet_label =
+        match cabinet_label(places.as_ref(), to_cabinet_id, "to_cabinet_id").await {
+            Ok(label) => label,
+            Err(response) => return response,
+        };
 
     let (final_worker_id, final_name, worker_role) = resolve_mover(workers.as_ref(), &input).await;
 

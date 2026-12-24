@@ -19,10 +19,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
-    controllers::stats::latest_move_per_folder,
+    controllers::{places::cabinet_label, stats::latest_move_per_folder},
     main_event_service::{Client as MainEventServiceClient, RecordMove},
     main_patient_service::{self, Client as MainPatientServiceClient, CreatePatient},
-    main_place_service::{Client as MainPlaceServiceClient, label_path},
+    main_place_service::Client as MainPlaceServiceClient,
     main_thing_service::{self, Client as MainThingServiceClient, NewFolder},
     nhs::{format_nhs_number, is_valid_nhs_number},
     responses::{self, List},
@@ -114,8 +114,8 @@ pub struct CreateFolderInput {
     pub date_of_birth: Option<String>,
     /// Human-readable folder title (e.g. "Volume 1"). Required.
     pub title: String,
-    /// Optional cabinet UUID the folder starts in. Empty / unparseable
-    /// is treated as "no cabinet" (in transit).
+    /// Optional cabinet UUID the folder starts in. Empty means "no
+    /// cabinet" (in transit).
     pub cabinet_id: Option<String>,
     /// Optional free-text notes.
     pub notes: Option<String>,
@@ -125,9 +125,9 @@ pub struct CreateFolderInput {
 
 /// `POST /api/folders` — register a new case-note folder.
 ///
-/// Flow: validate the NHS Number (Modulus-11) and title; find-or-create
-/// the patient in the Main Patient Service (a new patient needs name +
-/// date of birth); resolve the optional cabinet's path label; optionally
+/// Flow: validate the NHS Number (Modulus-11) and title; resolve the
+/// optional cabinet's path label; find-or-create the patient in the Main
+/// Patient Service (a new patient needs name + date of birth); optionally
 /// attach to a same-patient volume; create the folder `Thing` in the
 /// Main Thing Service; then post a synthetic "Folder created" move event
 /// to the Main Event Service so the audit trail starts where the folder
@@ -137,9 +137,10 @@ pub struct CreateFolderInput {
 /// Response: `201 Created` with the folder view and a `Location:
 /// /api/folders/{id}` header.
 /// Errors: `422 Unprocessable Entity` for invalid NHS Number, missing
-/// title, missing new-patient name/date-of-birth, or a volume that
-/// belongs to a different patient; `503 Service Unavailable` when the
-/// Main Patient Service is unreachable.
+/// title, missing new-patient name/date-of-birth, an unknown cabinet, or
+/// a volume that belongs to a different patient; `503 Service Unavailable`
+/// when the Main Patient, Main Place or Main Thing Service is unreachable,
+/// or the "Folder created" event cannot be recorded.
 ///
 /// # Panics
 ///
@@ -176,17 +177,29 @@ pub async fn create(
         .date_of_birth
         .as_deref()
         .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-    // Empty or unparseable cabinet id means "no cabinet" (in transit).
+    // An empty cabinet id means "no cabinet" (in transit).
     let cabinet_id = input
         .cabinet_id
         .as_deref()
         .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
+        .map(Uuid::parse_str)
+        .transpose()
+        .unwrap_or_else(|_| {
+            errors.insert("cabinet_id".into(), "Provide a valid cabinet UUID.".into());
+            None
+        });
 
     // Bail out early on the cheap field-level validation errors.
     if !errors.is_empty() {
         return responses::unprocessable(errors);
     }
+
+    // The starting cabinet's label, before the patient can be registered.
+    let cabinet_path_snapshot = match cabinet_label(places.as_ref(), cabinet_id, "cabinet_id").await
+    {
+        Ok(label) => label,
+        Err(response) => return response,
+    };
 
     // Find-or-create the patient. An existing record is used as-is; a
     // missing one is registered, which requires name + date of birth.
@@ -234,16 +247,6 @@ pub async fn create(
                 "Main Patient Service unreachable: {e}"
             ));
         }
-    };
-
-    // Resolve a human-readable "Building — Room — Cabinet" label for the
-    // starting cabinet. Any failure or empty path leaves it unset.
-    let cabinet_path_snapshot = match cabinet_id {
-        Some(id) => match label_path(places.as_ref(), id).await {
-            Ok(p) if !p.is_empty() => Some(p),
-            _ => None,
-        },
-        None => None,
     };
 
     // Optional volume membership at creation. The volume must belong to

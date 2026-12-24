@@ -30,6 +30,10 @@
 - **AC-AR2a:** when the event is recorded but the folder's cabinet cannot
   be updated, `POST /api/moves` returns `503` naming the event; repeating
   it returns `201` and updates the cabinet (root design D-8).
+- **AC-AR2b:** when the Main Place Service cannot look up
+  `to_cabinet_id`, `POST /api/moves` and `POST /api/volumes/{id}/move`
+  return `503`; when it knows no such cabinet, `422` on `to_cabinet_id`.
+  Neither writes anything (root design D-8).
 - **AC-AR3:** `POST /api/folders` for a new NHS Number creates the
   patient upstream and returns `201`; for an existing patient,
   `patient_name`/`date_of_birth` may be omitted.
@@ -42,6 +46,10 @@
   A folder is never filed outside a volume because the lookup failed. A
   volume id that names no volume is still ignored, and a title already
   taken is still a `422`.
+- **AC-AR3c:** when the Main Place Service cannot look up `cabinet_id`,
+  `POST /api/folders` and `POST /api/volumes` return `503`; a malformed or
+  unknown `cabinet_id` is a `422`. Neither registers a patient or creates
+  anything.
 - **AC-AR5:** an invalid NHS Number returns
   `422 { "errors": { "nhs_number": "…" } }`.
 - **AC-AR6:** with the Main Patient Service down, `GET /api/patients/{nhs}`
