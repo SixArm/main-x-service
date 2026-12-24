@@ -236,7 +236,7 @@ destructive POST.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/persons/{id}/export` | GDPR data export |
+| GET | `/api/persons/{id}/export` | GDPR data export; masked under a `mask` obligation |
 | GET | `/api/persons/{id}/masked` | Masked person view |
 | POST | `/api/persons/{id}/erase` | GDPR erasure — destroys personal data, keeps the audit chain linkage (irreversible; destructive, `access=admin`) |
 
@@ -244,10 +244,10 @@ destructive POST.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/persons/{id}/audit` | Person audit logs |
+| GET | `/api/persons/{id}/audit` | Person audit logs; no value snapshots under a `mask` obligation |
 | GET | `/api/persons/{id}/audit/disclosures` | HIPAA §164.528 accounting of disclosures for this person |
-| GET | `/api/audit/recent` | Recent audit activity |
-| GET | `/api/audit/user` | User-specific audit logs |
+| GET | `/api/audit/recent` | Recent audit activity (`access=admin`) |
+| GET | `/api/audit/user` | User-specific audit logs (`access=admin`) |
 | GET | `/api/audit/verify` | Recompute the audit hash chain, report any linkage/content break (HIPAA §164.312(c)) |
 | GET | `/api/audit/checkpoint` | Take a checkpoint witness of the current audit chain tail |
 | POST | `/api/audit/checkpoint/verify` | Check whether the chain still honours a recorded checkpoint (detects wholesale deletion) |

@@ -146,12 +146,27 @@ input (accented names, non-Latin identifiers) is masked without
 panicking. See
 [`agents/share/privacy.md`](../../../agents/share/privacy.md).
 
+With `PERSON_REQUIRE_AUTH` on, the export, the masked view, merge and
+erasure take the record-level decision on the stored person and answer
+`403` where the policy denies it, as `GET /api/persons/{id}` does. The
+export returns the person masked under a `mask` obligation, and the masked
+view also hides any field group an obligation names. Merge is decided as
+`destructive` on **both** records. Erasure is decided as `DELETE` is, on
+the stored row even when it is soft-deleted; an id with no stored row has
+nothing to decide on, so it needs the `destructive` permission.
+
 ### 6.7 Audit
 
 Every CRUD / merge / link writes to `audit_log` with old + new JSON,
 user ID, IP, user agent, timestamp. Queries: per-person, recent
 system-wide, per-user. See
 [`agents/share/auditability.md`](../../../agents/share/auditability.md).
+
+With `PERSON_REQUIRE_AUTH` on, the per-person trail takes the same decision
+as reading the person, on the stored row so that it outlives a soft delete,
+and any `mask` obligation withholds `old_values` and `new_values`. The
+recent and per-user lists span every record, so they need the
+`destructive` permission; so does the trail of an id with no stored row.
 
 ### 6.8 FHIR R5
 

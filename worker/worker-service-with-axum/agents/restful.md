@@ -262,6 +262,11 @@ re-validated before persisting.
 | GET    | `/api/audit/recent`       | Recent audit activity    |
 | GET    | `/api/audit/user`         | User-specific audit logs |
 
+With `WORKER_REQUIRE_AUTH` on, the export and the worker's audit logs take
+the record-level decision `GET /api/workers/{id}` takes; a `mask` obligation
+masks the export and drops `old_values` / `new_values` from the logs. The
+recent and per-user logs need `access=admin`.
+
 **Audit Query Parameters:** `limit` (default 50, max 500), `user_id` (for user endpoint)
 
 ## FHIR R5 Endpoints

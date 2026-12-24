@@ -8,6 +8,22 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — routes that skipped the record-level decision
+
+- With `PERSON_REQUIRE_AUTH` on, `GET /api/persons/{id}/export`, `/masked` and
+  `/audit`, `POST /api/persons/merge` and `POST /api/persons/{id}/erase` ignored
+  `resource.*` rules, so a caller refused a person could still read or destroy
+  it. They now answer `403` as `GET /api/persons/{id}` does. Merge needs the
+  policy's leave on both records.
+- The export honours `mask` obligations, and `/audit` leaves out
+  `old_values` and `new_values` under one.
+- `GET /api/audit/recent` and `GET /api/audit/user` now need the
+  `destructive` permission (`access=admin` or `svc=true` by default). Any
+  signed-in caller could read every record's snapshots there.
+- The audit trail and erasure of a soft-deleted person still work for a caller
+  the policy allows. An id with no stored record needs the `destructive`
+  permission.
+
 ### Fixed — a missing search index directory
 
 - The service creates `SEARCH_INDEX_PATH` at boot. It failed to start when the

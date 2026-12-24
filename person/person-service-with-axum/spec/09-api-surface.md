@@ -45,6 +45,8 @@ adds delete/merge/deduplicate, `svc=true` does everything) over the
 token's `attrs` claim. A valid token the policy denies gets `403`
 with the deciding rule; see
 [authorization-attributes](../../../agents/share/authorization-attributes.md).
+`GET /api/audit/recent` and `GET /api/audit/user` carry snapshots of every
+record, so their handlers require `destructive` rather than `read` (§6.7).
 
 ### 9.1 Cross-service link endpoints
 

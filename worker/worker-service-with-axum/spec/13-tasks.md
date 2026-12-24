@@ -1004,3 +1004,10 @@ clearly described manual check confirms the acceptance criterion.
       digest half of WK-E1: digests are stamped over the tombstone rather
       than left null, and `erased_at` replaces the null-digest test for a
       tombstone. `tests/erasure_db.rs`.
+
+- [x] **Record-level decision on every route about a record (2026-12-24).**
+      Export, the masked view, the per-worker audit trail, merge and
+      erasure skipped `authorize_record`, and the recent and per-user
+      audit lists were open to any reader. See §6.6 and §6.7.
+      `tests/record_decision_http.rs` (DB, its own binary) names each
+      route that skips it, and fails on all of them without the fix.

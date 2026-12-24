@@ -21,13 +21,14 @@ use axum::extract::OriginalUri;
 use axum::response::Response;
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use authentication_verifier::{Action, MaskPlan};
 
 use super::auth::{
-    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, read_visibility,
+    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, read_visibility, require_auth,
     worker_resource_attrs,
 };
 use super::state::AppState;
@@ -1204,6 +1205,7 @@ fn transfer_worker_data(
     request_body = crate::models::MergeRequest,
     responses(
         (status = 200, description = "Merge completed", body = crate::models::MergeResponse),
+        (status = 403, description = "Policy denied merging one of these records"),
         (status = 404, description = "Worker not found"),
         (status = 500, description = "Merge error")
     )
@@ -1266,6 +1268,15 @@ pub async fn merge_workers(
             .respond(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
+
+    // Both records are changed, so the policy must allow it on each.
+    for record in [&main, &duplicate] {
+        if let Err((status, reason)) =
+            authorize_record(&caller, Action::Destructive, &worker_resource_attrs(record))
+        {
+            return ApiProblem::new("forbidden", reason).respond(status);
+        }
+    }
 
     // Merge data from duplicate into main, recording a snapshot of what moved.
     let (merged, transferred) = transfer_worker_data(&main, &duplicate);
@@ -1796,6 +1807,7 @@ pub async fn review_decision(
     ),
     responses(
         (status = 200, description = "Worker data export"),
+        (status = 403, description = "Policy denied reading this record"),
         (status = 404, description = "Worker not found"),
         (status = 500, description = "Internal server error")
     )
@@ -1808,6 +1820,15 @@ pub async fn export_worker_data(
 ) -> impl IntoResponse {
     match state.worker_repository.get_by_id(&id).await {
         Ok(Some(worker)) => {
+            // The same record-level decision and mask as `GET /{id}`,
+            // before the access is recorded.
+            let obligations =
+                match authorize_record(&caller, Action::Read, &worker_resource_attrs(&worker)) {
+                    Ok(obligations) => obligations,
+                    Err((status, reason)) => {
+                        return ApiProblem::new("forbidden", reason).respond(status);
+                    }
+                };
             // An Art. 15 export hands over the whole record — the single
             // most consequential read this service serves, so it is
             // audited whatever the caller declared.
@@ -1824,7 +1845,8 @@ pub async fn export_worker_data(
             {
                 return audit_unavailable();
             }
-            let export = crate::privacy::export_worker_data(&worker);
+            let shown = crate::privacy::mask_worker_with_obligations(&worker, &obligations, false);
+            let export = crate::privacy::export_worker_data(&shown);
             ok(StatusCode::OK, export)
         }
         Ok(None) => {
@@ -1850,6 +1872,7 @@ pub async fn export_worker_data(
     ),
     responses(
         (status = 200, description = "Masked worker data"),
+        (status = 403, description = "Policy denied reading this record"),
         (status = 404, description = "Worker not found"),
         (status = 500, description = "Internal server error")
     )
@@ -1862,6 +1885,13 @@ pub async fn get_worker_masked(
 ) -> impl IntoResponse {
     match state.worker_repository.get_by_id(&id).await {
         Ok(Some(worker)) => {
+            let obligations =
+                match authorize_record(&caller, Action::Read, &worker_resource_attrs(&worker)) {
+                    Ok(obligations) => obligations,
+                    Err((status, reason)) => {
+                        return ApiProblem::new("forbidden", reason).respond(status);
+                    }
+                };
             // A masked read is still a disclosure: the caller learns the
             // record exists and reads most of it. Recorded as `read`, the
             // same action the person service uses for its masked view —
@@ -1881,7 +1911,8 @@ pub async fn get_worker_masked(
             {
                 return audit_unavailable();
             }
-            let masked = crate::privacy::mask_worker(&worker);
+            // The full mask, plus any field group an obligation names.
+            let masked = crate::privacy::mask_worker_with_obligations(&worker, &obligations, true);
             ok(StatusCode::OK, masked)
         }
         Ok(None) => {
@@ -1911,7 +1942,52 @@ fn default_audit_limit() -> i64 {
     50
 }
 
+/// The record-level decision on the **stored** worker `id`, soft-deleted
+/// and erased rows included, for the handlers that outlive the record: its
+/// audit trail and its erasure. `get_by_id` hides those rows.
+///
+/// Where no row is stored there are no attributes to decide on, so the
+/// caller must hold the destructive permission whatever `action` was asked
+/// for. Loads nothing and allows when `WORKER_REQUIRE_AUTH` is off.
+async fn authorize_stored(
+    state: &AppState,
+    caller: &MaybeAuthUser,
+    action: Action,
+    id: Uuid,
+) -> Result<Vec<String>, Response> {
+    if !require_auth() {
+        return Ok(Vec::new());
+    }
+    let decision = match crate::db::repositories::read_for_verification(&state.db, id).await {
+        Ok(Some(worker)) => authorize_record(caller, action, &worker_resource_attrs(&worker)),
+        Ok(None) => authorize_record(caller, Action::Destructive, &BTreeMap::new()),
+        Err(e) => {
+            return Err(ApiProblem::new(
+                "database_error",
+                format!("Failed to retrieve worker: {e}"),
+            )
+            .respond(StatusCode::INTERNAL_SERVER_ERROR));
+        }
+    };
+    decision.map_err(|(status, reason)| ApiProblem::new("forbidden", reason).respond(status))
+}
+
+/// The decision for an audit list that spans records. There is no one
+/// record to decide on and the rows carry value snapshots, so it takes the
+/// destructive permission, as the bulk links pull does. Allows when
+/// `WORKER_REQUIRE_AUTH` is off.
+fn authorize_audit_list(caller: &MaybeAuthUser) -> Result<(), Response> {
+    authorize_record(caller, Action::Destructive, &BTreeMap::new())
+        .map(|_| ())
+        .map_err(|(status, reason)| ApiProblem::new("forbidden", reason).respond(status))
+}
+
 /// Returns the audit trail for one worker, newest first (limit capped at 500).
+///
+/// Takes the same record-level decision as reading the record, on the
+/// stored row, so the trail of a soft-deleted worker is still readable by a
+/// caller the policy allows. Any `mask` obligation withholds the
+/// `old_values` / `new_values` snapshots, which hold the record unmasked.
 #[utoipa::path(
     get,
     path = "/api/workers/{id}/audit",
@@ -1922,6 +1998,7 @@ fn default_audit_limit() -> i64 {
     ),
     responses(
         (status = 200, description = "Audit logs retrieved successfully"),
+        (status = 403, description = "Policy denied reading this record"),
         (status = 500, description = "Database error")
     )
 )]
@@ -1929,9 +2006,16 @@ pub async fn get_worker_audit_logs(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     Query(params): Query<AuditLogQuery>,
+    caller: MaybeAuthUser,
 ) -> impl IntoResponse {
     // Cap the page at 500 so an audit query cannot pull an unbounded history.
     let limit = params.limit.min(500);
+
+    let obligations = match authorize_stored(&state, &caller, Action::Read, id).await {
+        Ok(obligations) => obligations,
+        Err(refusal) => return refusal,
+    };
+    let withhold = !MaskPlan::from_obligations(&obligations).is_empty();
 
     // `"Worker"` is the audit entity-type discriminator; logs are returned
     // newest-first by the repository.
@@ -1940,7 +2024,15 @@ pub async fn get_worker_audit_logs(
         .get_logs_for_entity("Worker", id, u64::try_from(limit).unwrap_or(0))
         .await
     {
-        Ok(logs) => ok(StatusCode::OK, logs),
+        Ok(mut logs) => {
+            if withhold {
+                for row in &mut logs {
+                    row.old_values = None;
+                    row.new_values = None;
+                }
+            }
+            ok(StatusCode::OK, logs)
+        }
         Err(e) => {
             let error = ApiProblem::new(
                 "database_error",
@@ -1959,13 +2051,18 @@ pub async fn get_worker_audit_logs(
     params(AuditLogQuery),
     responses(
         (status = 200, description = "Recent audit logs retrieved successfully"),
+        (status = 403, description = "Policy denied the system-wide audit trail"),
         (status = 500, description = "Database error")
     )
 )]
 pub async fn get_recent_audit_logs(
     State(state): State<AppState>,
     Query(params): Query<AuditLogQuery>,
+    caller: MaybeAuthUser,
 ) -> impl IntoResponse {
+    if let Err(refusal) = authorize_audit_list(&caller) {
+        return refusal;
+    }
     let limit = params.limit.min(500);
 
     match state
@@ -1999,7 +2096,8 @@ pub async fn get_recent_audit_logs(
 /// keeps its data; this destroys the data and is irreversible — which is
 /// why it is a **destructive** action under ABAC
 /// ([`super::auth::DESTRUCTIVE_POST_SUFFIXES`]) and requires
-/// `access=admin`.
+/// `access=admin`. It also takes the record-level decision
+/// `DELETE /{id}` takes.
 ///
 /// Runs in a transaction. The child deletes, the parent scrub, and the
 /// tombstone-name insert are separate statements, and a failure between
@@ -2027,6 +2125,11 @@ pub async fn erase_worker(
     caller: MaybeAuthUser,
     access: AccessContext,
 ) -> impl IntoResponse {
+    // The decision `DELETE /{id}` takes, on the stored row, so a
+    // soft-deleted record can still be erased.
+    if let Err(refusal) = authorize_stored(&state, &caller, Action::Delete, id).await {
+        return refusal;
+    }
     let actor = caller.claims().map(|c| c.sub.as_str());
     let mut txn = match state.db.begin().await {
         Ok(txn) => txn,
@@ -2476,13 +2579,18 @@ pub struct UserAuditLogQuery {
     params(UserAuditLogQuery),
     responses(
         (status = 200, description = "User audit logs retrieved successfully"),
+        (status = 403, description = "Policy denied the system-wide audit trail"),
         (status = 500, description = "Database error")
     )
 )]
 pub async fn get_user_audit_logs(
     State(state): State<AppState>,
     Query(params): Query<UserAuditLogQuery>,
+    caller: MaybeAuthUser,
 ) -> impl IntoResponse {
+    if let Err(refusal) = authorize_audit_list(&caller) {
+        return refusal;
+    }
     let limit = params.limit.min(500);
 
     match state
