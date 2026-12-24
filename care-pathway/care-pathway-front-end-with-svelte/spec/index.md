@@ -225,7 +225,9 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
     behalf. The queue is paged: **Load more** follows `Link: rel="next"`
     while the service sends one, and deciding a row while more pages
     exist reloads the queue, because the row leaving it would make the
-    cursor in hand skip one.
+    cursor in hand skip one. **Load more** MUST go as soon as the queue
+    reloads, an answer to a filter since replaced MUST be discarded, and a
+    decision that lands during a reload loads the queue again.
 18. Screening & measure instrument picker (`/board` measure form and
     `/screening`, TI-5, landed 2026-12-03, service spec §13 T-15b/c/d):
     `/board` adds a "Record a measure" panel backed by

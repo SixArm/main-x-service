@@ -78,27 +78,35 @@
     let next = $state<string | null>(null);
     let loadingMore = $state(false);
 
+    // Counts loads, to discard an answer a later load has replaced.
+    let latest = 0;
+
     async function load(options: ReviewQueueOptions = query) {
+        const mine = ++latest;
         error = null;
+        // `next` carries the filter it was made for, so it goes with the
+        // list it followed.
+        next = null;
+        loadingMore = false;
         try {
             const page = await repo.listReviewQueuePage(options);
+            if (mine !== latest) return;
             items = page.items;
             next = page.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
         }
     }
 
     async function loadMore() {
-        const from = next;
-        if (!from || loadingMore) return;
+        if (!next || loadingMore) return;
+        const mine = latest;
         loadingMore = true;
         error = null;
         try {
-            const page = await repo.nextReviewQueuePage(from);
-            // A reload since then (a filter, a decision) has replaced the
-            // list this page followed.
-            if (next !== from) return;
+            const page = await repo.nextReviewQueuePage(next);
+            if (mine !== latest) return;
             // A pair queued between the two fetches moves a row we already
             // hold onto this page; the table is keyed by id.
             const held = new Set((items ?? []).map((i) => i.id));
@@ -108,9 +116,10 @@
             ];
             next = page.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
         } finally {
-            loadingMore = false;
+            if (mine === latest) loadingMore = false;
         }
     }
 

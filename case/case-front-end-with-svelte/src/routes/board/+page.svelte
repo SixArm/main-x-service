@@ -105,7 +105,8 @@
   function init(api: KanbanInstanceApi) {
     // Refused before the board or the service hears of it: a drop on the
     // extra column names no status, and a drag out of it would overwrite one
-    // the board cannot put back.
+    // the board cannot put back. A drop on the card's own column changes
+    // nothing.
     api.intercept("move-card", (raw) => {
       const { id, column } = raw as {
         id: string | number;
@@ -115,6 +116,7 @@
       return (
         record !== undefined &&
         columnOf(record) !== OTHER &&
+        column !== record.status &&
         STATUSES.some((s) => s === column)
       );
     });
@@ -123,6 +125,9 @@
       const record = cases.get(String(ev.id));
       if (!record || !ev.column) return;
       const updated: Case = { ...record, status: String(ev.column) as Case["status"] };
+      // The card is there already, so a drag straight back is a change too.
+      // Set in place: the board needs no redraw until the reload.
+      cases.set(String(ev.id), updated);
       void repo
         .update(String(ev.id), updated)
         .catch((err) => {

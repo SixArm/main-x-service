@@ -148,4 +148,22 @@ describe("/board statuses without a column", () => {
       expect(puts).toEqual([{ pid: "open", status: "Pending" }]),
     );
   });
+
+  it("writes nothing for a drop on the card's own column", async () => {
+    const puts = stubStatuses({ open: "Open" });
+    const { findByTestId } = render(BoardPage);
+    await findByTestId("case-board");
+    expect(drop({ id: "open", column: "Open" })).toBe(false);
+    expect(puts).toEqual([]);
+
+    // Dragged on and straight back, before the reload: that is a change.
+    expect(drop({ id: "open", column: "Pending" })).toBe(true);
+    expect(drop({ id: "open", column: "Open" })).toBe(true);
+    await waitFor(() =>
+      expect(puts).toEqual([
+        { pid: "open", status: "Pending" },
+        { pid: "open", status: "Open" },
+      ]),
+    );
+  });
 });

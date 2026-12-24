@@ -28,11 +28,16 @@
 
     const repo = CourseRepository.withFetch();
 
+    // Counts searches, to discard an answer a later one has replaced.
+    let latest = 0;
+
     // Run a search and update state; clears results on error.
     async function runSearch(q: string) {
+        const mine = ++latest;
         loading = true;
         error = null;
         next = null;
+        loadingMore = false;
         try {
             // The service falls back to `list` when `q` is empty,
             // which is the "show all" behaviour this page wants on
@@ -40,29 +45,37 @@
             // search path with a literal `*` term and return zero
             // hits.
             const res = await repo.search({ q: q.trim(), limit: 50, fuzzy });
+            if (mine !== latest) return;
             courses = res.items;
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
             courses = [];
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
     }
 
     // Append the page the last response named.
     async function loadMore() {
         if (!next || loadingMore) return;
+        const mine = latest;
         loadingMore = true;
         error = null;
         try {
             const res = await repo.nextPage(next);
-            courses = [...courses, ...res.items];
+            if (mine !== latest) return;
+            // One created between the two fetches moves a row we already
+            // hold onto this page; the grid needs each id once.
+            const held = new Set(courses.map((r) => r.id));
+            courses = [...courses, ...res.items.filter((r) => !held.has(r.id))];
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
         } finally {
-            loadingMore = false;
+            if (mine === latest) loadingMore = false;
         }
     }
 

@@ -35,8 +35,12 @@
   let loadingMore = $state(false);
   let error = $state<string | null>(null);
 
+  // Counts searches, to discard an answer a later one has replaced.
+  let latest = 0;
+
   // Run a search (or, for a blank query, the plain list) and update state.
   async function runSearch(q: string) {
+    const mine = ++latest;
     loading = true;
     error = null;
     try {
@@ -45,15 +49,17 @@
         trimmed === ""
           ? await repo.listPage()
           : await repo.search({ q: trimmed, fuzzy, phonetic });
+      if (mine !== latest) return;
       cases = page.items;
       next = page.next;
       shown = trimmed;
     } catch (err) {
+      if (mine !== latest) return;
       error = err instanceof Error ? err.message : t("search.failed");
       cases = [];
       next = null;
     } finally {
-      loading = false;
+      if (mine === latest) loading = false;
     }
   }
 
@@ -61,18 +67,22 @@
   // which already carries the query, the limit and the signed cursor.
   async function loadMore() {
     if (!next || loadingMore) return;
-    const from = next;
+    const mine = latest;
     loadingMore = true;
     try {
       const page =
         shown === ""
-          ? await repo.listPage({}, from)
-          : await repo.search({ q: shown }, from);
+          ? await repo.listPage({}, next)
+          : await repo.search({ q: shown }, next);
       // A new search may have replaced the list while this was in flight.
-      if (next !== from) return;
-      cases = [...cases, ...page.items];
+      if (mine !== latest) return;
+      // A case created between the two fetches moves a row we already hold
+      // onto this page; the list is keyed by pid.
+      const held = new Set(cases.map((r) => r.pid));
+      cases = [...cases, ...page.items.filter((r) => !held.has(r.pid))];
       next = page.next;
     } catch (err) {
+      if (mine !== latest) return;
       error = err instanceof Error ? err.message : t("search.failed");
     } finally {
       loadingMore = false;
@@ -100,7 +110,7 @@
   <p>{t("list.loading")}</p>
 {:else if error}
   <p class="banner" role="alert">{error}</p>
-{:else if cases.length === 0}
+{:else if cases.length === 0 && shown === ""}
   <p class="surface">{t("list.empty")} <a href="/new">{t("list.createOne")}</a>.</p>
 {:else}
   <p class="count">{next ? `${cases.length}+` : `${cases.length}`}</p>

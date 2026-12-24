@@ -123,7 +123,7 @@
     <p>{t("list.loading")}</p>
 {:else if error}
     <p class="banner" role="alert">{error}</p>
-{:else if items.length === 0}
+{:else if items.length === 0 && !terms}
     <p>{t("list.empty")}</p>
 {:else}
     <p class="count">{next ? `${items.length}+` : `${items.length}`}</p>

@@ -15,6 +15,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   status, or `Rejected` or `Withdrawn` was left out without a word; these
   now sit under **Other statuses**, with the status on the card. Cards cannot
   be dragged into or out of that column, and a notice says so.
+- Dropping a card back on its own column no longer writes the case.
+
+### Fixed — searches on the case lists (UPD-9)
+
+- A search that finds nothing, on `/cases` or the home list, shows a count of
+  0 rather than "No cases yet."
+- On the home list, an older answer that arrives late no longer replaces the
+  rows of a newer search, and a case created between two pages no longer
+  repeats a row, which stopped the list with an error.
 
 ### Fixed — hidden results and sign-out
 

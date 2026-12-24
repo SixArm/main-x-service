@@ -130,7 +130,7 @@ record's own pid from check-duplicates results (§6.6).
 | `/[pid]/edit` | `PUT /api/organizations/{pid}` |
 | `/organizations` | `GET /api/organizations`, or `GET /api/organizations/search?q=` with search terms (then the `Link: rel="next"` URL) |
 | `/review` scan | `POST /api/organizations/deduplicate` |
-| `/review` load | `GET /api/organizations/review-queue` (then the `Link: rel="next"` URL, on **Load more**) |
+| `/review` load | `GET /api/organizations/review-queue` (then the `Link: rel="next"` URL, on **Load more**, which goes as soon as the list reloads; an answer to a filter since replaced is discarded) |
 | `/review` decide | `POST /api/organizations/review-queue/{id}/decision` |
 | `/merge` preview | `GET /api/organizations/{pid}` ×2 |
 | `/merge` submit | `POST /api/organizations/merge` |

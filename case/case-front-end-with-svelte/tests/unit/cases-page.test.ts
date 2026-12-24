@@ -41,6 +41,7 @@ function stubCases() {
     urls.push(url.slice(url.indexOf("/api/cases")));
     if (url.includes("cursor=l2")) return answer(["B", "C"]);
     if (url.includes("cursor=s2")) return answer(["Found late"]);
+    if (url.includes("q=nothing")) return answer([]);
     if (url.includes("/search")) {
       return answer(["Found"], "/api/cases/search?q=housing&cursor=s2");
     }
@@ -91,5 +92,13 @@ describe("/cases", () => {
     await waitFor(() => expect(titles()).toEqual(["A", "B"]));
     page.url.search = "?housing";
     await waitFor(() => expect(titles()).toEqual(["Found"]));
+  });
+
+  it("does not call the registry empty when a search finds nothing", async () => {
+    page.url.search = "?nothing";
+    stubCases();
+    const { findByText, queryByText } = render(CasesPage);
+    await findByText("0");
+    expect(queryByText(/No cases yet/)).toBeNull();
   });
 });

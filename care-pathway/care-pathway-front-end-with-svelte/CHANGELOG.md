@@ -24,6 +24,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The review queue has **Load more**. It used to show the first page as if
   it were the whole queue. Deciding a row
   while more pages exist reloads the queue, so none is skipped.
+- An older answer that arrives late no longer replaces the queue of a newer
+  filter, **Load more** does not outlive a failed reload, and a pair decided
+  during a reload no longer comes back as pending (UPD-9).
 - Signing out works when the authentication service cannot be reached. It
   used to answer a 500 and leave you signed in. The local cookies now
   always go, and the failed revocation is logged without any credential.

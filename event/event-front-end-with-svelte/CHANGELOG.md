@@ -9,6 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — Load more on the event list (UPD-9)
+
+- An answer that arrives after a newer search no longer joins or replaces its
+  rows, and no longer brings back **Load more** for the old one.
+- **Load more** no longer shows a row twice when an event is created between
+  two pages.
+
 ### Removed
 
 - `EventRepository.checkDuplicates()`: nothing called it, and it typed the

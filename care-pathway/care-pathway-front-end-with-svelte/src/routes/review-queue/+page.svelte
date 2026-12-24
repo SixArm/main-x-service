@@ -60,43 +60,52 @@
     }
   }
 
+  // Counts loads, to discard an answer a later load has replaced.
+  let latest = 0;
+
   /** (Re)load the queue for the current status filter. */
   async function load() {
+    const mine = ++latest;
     loading = true;
     error = null;
+    // `next` carries the filter it was made for, so it goes with the list it
+    // followed.
+    next = null;
+    loadingMore = false;
     try {
       const response = await repo.listReviewQueue({
         status: statusFilter || undefined,
       });
+      if (mine !== latest) return;
       items = response.items;
       next = response.next;
     } catch (err) {
+      if (mine !== latest) return;
       error = describe(err);
     } finally {
-      loading = false;
+      if (mine === latest) loading = false;
     }
   }
 
   /** Append the page after the rows shown. */
   async function loadMore() {
-    const from = next;
-    if (!from || loadingMore) return;
+    if (!next || loadingMore) return;
+    const mine = latest;
     loadingMore = true;
     error = null;
     try {
-      const page = await repo.nextReviewQueuePage(from);
-      // A reload since then (a filter, a decision) has replaced the list
-      // this page followed.
-      if (next !== from) return;
+      const page = await repo.nextReviewQueuePage(next);
+      if (mine !== latest) return;
       // A pair queued between the two fetches moves a row we already hold
       // onto this page; the table is keyed by id.
       const held = new Set(items.map((i) => i.id));
       items = [...items, ...page.items.filter((i) => !held.has(i.id))];
       next = page.next;
     } catch (err) {
+      if (mine !== latest) return;
       error = describe(err);
     } finally {
-      loadingMore = false;
+      if (mine === latest) loadingMore = false;
     }
   }
 
@@ -106,7 +115,8 @@
    * "Pending" is selected) — refreshing in place rather than an extra
    * round trip. With more pages to come, the queue is loaded again
    * instead: the row leaving moves every later one up, and `next` would
-   * skip one.
+   * skip one. So it is when a reload is under way, whose answer may have
+   * been read before the decision.
    */
   async function decide(
     item: ReviewQueueItem,
@@ -116,7 +126,9 @@
     decideErrors = { ...decideErrors, [item.id]: "" };
     try {
       const decided = await repo.decideReview(item.id, status);
-      if (statusFilter && decided.status !== statusFilter) {
+      if (loading) {
+        await load();
+      } else if (statusFilter && decided.status !== statusFilter) {
         items = items.filter((i) => i.id !== item.id);
         if (next) await load();
       } else {

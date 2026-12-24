@@ -299,11 +299,10 @@ test("/tour renders anonymously with seven sections", async ({ page }) => {
 });
 
 // A case whose status has no column of its own sits in an extra column. A
-// real drag in or out of it must write nothing and leave the card where it
-// was; the last drag shows that the same gesture does write between statuses.
-test("board refuses drags into and out of the extra column", async ({
-  page,
-}) => {
+// real drag in or out of it, or within a card's own column, must write nothing
+// and leave the card where it was; the last drag shows that the same gesture
+// does write between statuses.
+test("board writes only a drag that changes a status", async ({ page }) => {
   const cases: Record<string, { title: string; status: unknown }> = {
     "case-open": { title: "Open case", status: "Open" },
     "case-custom": {
@@ -354,6 +353,7 @@ test("board refuses drags into and out of the extra column", async ({
 
   await drag("Tribunal case", "other", "Open");
   await drag("Open case", "Open", "other");
+  await drag("Open case", "Open", "Open");
   await expect(card("Tribunal case", "other")).toBeVisible();
   await expect(card("Open case", "Open")).toBeVisible();
 

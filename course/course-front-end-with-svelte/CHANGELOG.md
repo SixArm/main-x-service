@@ -9,6 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — Load more on the course list (UPD-9)
+
+- An answer that arrives after a newer search no longer joins or replaces its
+  rows, and no longer brings back **Load more** for the old one.
+- **Load more** no longer shows a row twice when a course is created between
+  two pages.
+
 ### Fixed — sign-out when the authentication service is down
 
 - Signing out works when the authentication service cannot be reached. It

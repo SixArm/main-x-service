@@ -1,0 +1,109 @@
+// The list pages by the service's signed cursor, whose URL carries the search
+// it was made for. An answer that arrived after a newer search once joined or
+// replaced that search's rows, and brought Load more back for the old one.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
+import { page } from "$app/state";
+import EventsPage from "../../src/routes/events/+page.svelte";
+
+const seen = vi.hoisted(() => ({
+  grid: null as null | { events: { id: string }[] },
+}));
+
+// The grid needs a real layout engine; keep the rows it is given.
+vi.mock("#lib/components/EventGrid.svelte", () => ({
+  default: (_: unknown, props: typeof seen.grid) => void (seen.grid = props),
+}));
+vi.mock("$app/state", async () => {
+  const { SvelteURL } = await import("svelte/reactivity");
+  return { page: { url: new SvelteURL("http://app.test/events") } };
+});
+
+const rows = () => (seen.grid?.events ?? []).map((r) => r.id);
+const hits = (ids: string[], cursor?: string) =>
+  Response.json(
+    { events: ids.map((id) => ({ id, name: id })), total: ids.length },
+    cursor
+      ? {
+          headers: {
+            link: `</api/events/search?cursor=${cursor}>; rel="next"`,
+          },
+        }
+      : {},
+  );
+
+/** An answer to give later. */
+function held() {
+  let release!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => (release = resolve));
+  return { response, release };
+}
+
+/** Let a released answer reach the page. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** Render the page over `reply`, which may hold an answer back. */
+function open(reply: (url: string) => Response | Promise<Response>) {
+  vi.stubGlobal("fetch", async (input: unknown) => reply(String(input)));
+  const view = render(EventsPage);
+  return {
+    ...view,
+    more: () => view.queryByRole("button", { name: "Load more" }),
+  };
+}
+
+describe("/events paging", () => {
+  beforeEach(() => {
+    seen.grid = null;
+    page.url.search = "";
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads the next page on request, holding each event once", async () => {
+    // The second page repeats a row, as it does when one is created between
+    // the two fetches.
+    const { findByRole, more } = open((url) =>
+      url.includes("cursor=c1") ? hits(["r2", "r3"]) : hits(["r1", "r2"], "c1"),
+    );
+    await fireEvent.click(await findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(rows()).toEqual(["r1", "r2", "r3"]));
+    expect(more()).toBeNull();
+  });
+
+  it("drops a page of the old search that lands after the new one", async () => {
+    const old = held();
+    const { findByRole, more } = open((url) => {
+      if (url.includes("cursor=c1")) return old.response;
+      return url.includes("q=new") ? hits(["r9"]) : hits(["r1"], "c1");
+    });
+    await fireEvent.click(await findByRole("button", { name: "Load more" }));
+    page.url.search = "?new";
+    await waitFor(() => expect(rows()).toEqual(["r9"]));
+
+    old.release(hits(["r2"], "c2"));
+    await settle();
+    expect(rows()).toEqual(["r9"]);
+    expect(more()).toBeNull();
+  });
+
+  it("keeps the newer search's rows when the older answer lands last", async () => {
+    const slow = held();
+    const { more } = open((url) => {
+      if (url.includes("q=slow")) return slow.response;
+      return url.includes("q=new") ? hits(["r9"]) : hits(["r1"]);
+    });
+    await waitFor(() => expect(rows()).toEqual(["r1"]));
+    page.url.search = "?slow";
+    await settle();
+    page.url.search = "?new";
+    await waitFor(() => expect(rows()).toEqual(["r9"]));
+
+    slow.release(hits(["r2"], "c2"));
+    await settle();
+    expect(rows()).toEqual(["r9"]);
+    expect(more()).toBeNull();
+  });
+});

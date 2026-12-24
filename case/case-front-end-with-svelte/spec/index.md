@@ -122,7 +122,9 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    which `nextLink` alone accepts) names the next page. The result count
    reads `{shown}+` while a next page exists and `{shown}` on the last,
    and a **Load more** button (`list.more`) appends the next page by
-   following that URL as sent.
+   following that URL as sent. An answer to a search since replaced is
+   discarded, each case is listed once, and a search that finds nothing
+   MUST NOT say there are no cases.
 13. Audit trail (`/[pid]/audit`, PRO-P15): one case's audit-log rows,
    newest first (`GET /api/cases/{pid}/audit`) — action, timestamp,
    actor (or none), and an expandable JSON snapshot where present.
@@ -141,14 +143,15 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    and otherwise lists (`GET /api/cases`). It MUST NOT answer a search by
    filtering the rows loaded so far. Both page as §6.12 does: the count
    reads `{shown}+` while a next page exists, and **Load more** follows
-   `Link: rel="next"`. The FilterBar filters only the rows loaded.
+   `Link: rel="next"`. The FilterBar filters only the rows loaded. A search
+   that finds nothing MUST NOT say there are no cases.
 16. Status board (`/board`): loads one page of 100 cases and MUST show a
    notice when the service names a next page. Every case loaded MUST be on
    the board: one whose status has no column (`Custom`, `Rejected`,
    `Withdrawn`, or none) sits in one extra column, "Other statuses", with
    its status on the card. That column is shown only when it has cases. A
    drag into or out of it MUST write nothing and move nothing, and a notice
-   says so.
+   says so. Nor does a drop on the card's own column write anything.
 
 ## 7. Non-functional requirements
 
