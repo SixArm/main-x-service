@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, entity, format, status, params, rows_total,\n                  rows_processed, rows_created, rows_upserted, rows_to_review,\n                  rows_errored, actor, idempotency_key, input_url, result_url,\n                  error_report_url, created_at AS \"created_at: _\",\n                  updated_at AS \"updated_at: _\", expires_at AS \"expires_at: _\"\n           FROM bulk_jobs\n           WHERE entity = $1 AND kind = $2 AND idempotency_key = $3\n           LIMIT 1",
+  "query": "SELECT id, kind, entity, format, status, params, rows_total,\n                  rows_processed, rows_created, rows_upserted, rows_to_review,\n                  rows_errored, actor, idempotency_key, input_url, result_url,\n                  error_report_url, created_at AS \"created_at: _\",\n                  updated_at AS \"updated_at: _\", expires_at AS \"expires_at: _\"\n           FROM bulk_jobs\n           WHERE entity = $1 AND kind = $2 AND idempotency_key = $3\n             AND actor IS NOT DISTINCT FROM $4\n           LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -228,6 +228,7 @@
       "Left": [
         "Text",
         "Text",
+        "Text",
         "Text"
       ]
     },
@@ -254,5 +255,5 @@
       true
     ]
   },
-  "hash": "133d68bcd0ee49bd541228b4cf36cd5b077c43d419a92b101410611454242f27"
+  "hash": "c0dea3e6fe18b4ccb522c384cee00578434b614804369d6575623745488c8928"
 }

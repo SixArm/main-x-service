@@ -600,6 +600,21 @@ organization's, with `provenance` in the initial schema rather than a
 follow-up migration, since there was no pre-existing table to keep
 backward-compatible).
 
+**A bulk job is its submitter's own** while enforcement is on.
+`GET /import/{id}` and `GET /export/{id}` answer `404` to anyone but the
+job's submitter (its `actor`) or a caller allowed a `destructive` action on
+no particular record, which the built-in policy grants `access=admin` and
+`svc=true`. `GET /bulk-jobs` lists the caller's own jobs, or every job to
+such a caller; `limit` counts only what is listed. A job with no submitter
+recorded is nobody's own.
+
+**An `Idempotency-Key` is its sender's own**, enforcement on or off. It
+names a job among those the same `actor` submitted, so an equal key from
+another caller starts another job. Submits with no token share one scope.
+The unique index is on `(entity, kind, actor, idempotency_key)` (migration
+`2026122400000001_bulk_jobs_key_per_actor`); going down, the oldest job
+keeps a key several callers used and the others lose theirs.
+
 **Lost jobs (`src/bulk/reconcile.rs`).** A worker process
 reconciles `bulk_jobs` with `axa_queue` at start and every five minutes, linking
 them by the queue row's `name` and `args->>'job_id'`. A `queued` or `running` job
@@ -720,7 +735,7 @@ MUST honour the same authz/masking before surfacing a case→person edge
 
 **Bulk import/export endpoints (§8.7, BLK-5).** `POST`/`GET
 /api/cases/import[/{id}]`, `POST`/`GET /api/cases/export[/{id}]`, `GET
-/api/cases/bulk-jobs` — mounted as a separate route table
+/api/cases/bulk-jobs` (who sees which job: §8.7) — mounted as a separate route table
 (`bulk::handlers::routes()`) alongside `controllers::cases::routes()`.
 `POST /import` falls under the same `DESTRUCTIVE_POST_SUFFIXES` /import
 entry named above; the privileged export paths (`masking_profile=full`
@@ -767,13 +782,16 @@ the caller's open transaction), which is how a `cases` row, its
 transaction under the `outbox` transport. The chain append's
 `pg_advisory_xact_lock`, head read and insert run on one connection.
 
-The schema is the plain SQL under `migrations/`, thirteen reversible
+The schema is the plain SQL under `migrations/`, seventeen reversible
 `<version>_<name>.up.sql` / `.down.sql` pairs (`2022010100000001_cases`,
 `…02_audit_logs`, `…03_merge_records`, `…04_event_outbox`,
 `…05_entity_links`, `2026072600000006_compliance`,
 `2026072700000007_case_content_hash`, `…08_blake3_digests`,
 `…09_sha3_digests`, `…10_drop_blake3`, `…11_integrity_mac`,
-`2026080300000012_review_queue`, `…13_bulk_jobs`), embedded by
+`2026080300000012_review_queue`, `…13_bulk_jobs`,
+`2026110900000014_review_queue_evidence`,
+`2026120500000001_name_candidate_index`, `…02_search_change_xid`,
+`2026122400000001_bulk_jobs_key_per_actor`), embedded by
 `sqlx::migrate!` and recorded in `_sqlx_migrations`. `db migrate | down
 [steps] | reset | status` run through `axa::sqlx`; `auto_migrate` is on
 in development. The BLAKE3 columns are added and then dropped, so the
@@ -811,8 +829,8 @@ UNIQUE, `match_score`, `match_quality`, `detection_method`,
 default `operator`, `reviewed_by`, `created_at`, `reviewed_at`) and
 `2026080300000013_bulk_jobs` (`id`,
 `kind`, `entity`, `format`, `status`, `params` JSONB, the `rows_*`
-counters, `actor`, `idempotency_key` with a `UNIQUE (entity, kind,
-idempotency_key)` index, `input_url`/`result_url`/`error_report_url`,
+counters, `actor`, `idempotency_key` with a unique index on `(entity,
+kind, actor, idempotency_key)`, `input_url`/`result_url`/`error_report_url`,
 `created_at`/`updated_at`/`expires_at`). Neither table is read by the
 matcher or by `entity_links`; `review_queue` rows reference `cases.pid`
 values but carry no foreign key (mirroring the family's other
@@ -1926,6 +1944,8 @@ the other v1 edge kinds even though it shares the same edge shape.
     export); `export_rejects_include_soft_deleted`; and
     `idempotent_resubmit_returns_the_same_job` /
     `keyless_submit_is_never_deduped` (SEC-B9 idempotency-key dedupe).
+    Job lists and keys were scoped to the submitter 2026-12-24 (§8.7;
+    `a_bulk_job_is_its_submitters_own` in `tests/bulk_record_level.rs`).
 - [x] **FHIR R5 API** (`Task` default; `CarePlan` roadmap) — adopt the
   family contract ([`agents/share/fhir.md`](../../../agents/share/fhir.md)).
   **Done:** `src/fhir/{mod,resources,search}.rs` + mounted

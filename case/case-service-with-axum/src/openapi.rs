@@ -217,6 +217,7 @@ fn bulk_paths() -> Value {
             },
             "/api/cases/bulk-jobs": {
                 "get": { "tags": ["bulk"], "summary": "Recent bulk jobs, newest first",
+                    "description": "The caller's own jobs, or every job for a caller allowed destructive actions.",
                     "responses": { "200": { "description": "Bulk jobs", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/BulkJobView" } } } } } } }
             }
     })

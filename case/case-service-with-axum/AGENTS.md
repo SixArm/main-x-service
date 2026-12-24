@@ -60,7 +60,7 @@ API URLs are version-free; select the version with the `Accepts-version` header 
 | GET | `/api/cases/import/{id}` | Import job status + counts + `errors_url` |
 | POST | `/api/cases/export` | Bulk export (JSON filter body) → `202 {job_id}` |
 | GET | `/api/cases/export/{id}` | Export job status + `download_url` |
-| GET | `/api/cases/bulk-jobs` | Recent bulk jobs, newest first |
+| GET | `/api/cases/bulk-jobs` | Recent bulk jobs, newest first; the caller's own unless record-free `destructive` (spec §8.7) |
 | GET/POST/PUT/DELETE | `/fhir/Task{,/{id}}` · `GET /fhir/metadata` | FHIR R5 `Task` CRUD + search (best-effort mapping) |
 | GET | `/api/compliance` | Service identification + build provenance |
 | GET | `/api/compliance/sbom` | CycloneDX SBOM + SOUP register |
@@ -211,7 +211,7 @@ src/
 │   ├── event_outbox.rs    transactional outbox row helpers (Phase 2)
 │   ├── bulk_jobs.rs       bulk-job CRUD + idempotency helpers (BLK-5)
 │   └── review_queue.rs    duplicate-review-queue CRUD (BLK-5; provenance from the start)
-migrations/               plain SQL, `2022010100000001_cases` … `2026080300000013_bulk_jobs` (.up/.down)
+migrations/               plain SQL, `2022010100000001_cases` … `2026122400000001_bulk_jobs_key_per_actor` (.up/.down)
 .sqlx/                    offline query data for the `query!` macros (regenerate with `cargo sqlx prepare`)
 config/                   development/production/test yaml
 tests/otlp_export.rs       the OTLP wiring proved over a real HTTP request, in-process collector, no database

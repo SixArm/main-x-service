@@ -433,22 +433,26 @@ fn is_job_owner(caller_sub: &str, job_actor: Option<&str>) -> bool {
     job_actor == Some(caller_sub)
 }
 
-/// Whether `caller` may view `job` (SEC-B4 IDOR/BOLA guard). When auth
-/// enforcement is off there is no caller identity and visibility is
-/// unchanged. When on, a caller may see a job they **own** or one they
-/// are **elevated** enough to reach (mirroring the export-elevation
+/// Whether `caller` sees every caller's jobs: always when auth enforcement
+/// is off, and otherwise when **elevated** (mirroring the export-elevation
 /// gate, so operators/service peers keep full visibility).
-fn caller_may_view_job(caller: &MaybeAuthUser, job: &bulk_jobs::Model) -> bool {
-    let Some(claims) = caller.claims() else {
-        return true;
-    };
-    is_job_owner(&claims.sub, job.actor.as_deref())
+fn sees_every_job(caller: &MaybeAuthUser) -> bool {
+    caller.claims().is_none()
         || authorize_record(
             caller,
             Action::Destructive,
             &std::collections::BTreeMap::new(),
         )
         .is_ok()
+}
+
+/// Whether `caller` may view `job` (SEC-B4 IDOR/BOLA guard): one they
+/// **own**, or any if they see every job ([`sees_every_job`]).
+fn caller_may_view_job(caller: &MaybeAuthUser, job: &bulk_jobs::Model) -> bool {
+    caller
+        .actor()
+        .is_some_and(|sub| is_job_owner(sub, job.actor.as_deref()))
+        || sees_every_job(caller)
 }
 
 /// Shared status lookup: load the job, confirming it is of `expect` kind,
@@ -487,14 +491,17 @@ struct ListQuery {
     limit: Option<u64>,
 }
 
-/// `GET /api/cases/bulk-jobs` — list recent bulk jobs, newest first.
+/// `GET /api/cases/bulk-jobs` — list the recent bulk jobs the caller may
+/// view, newest first; `limit` counts only those.
 #[debug_handler]
 async fn list_bulk_jobs(
     State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
     Query(q): Query<ListQuery>,
 ) -> Result<Response> {
     let limit = q.limit.unwrap_or(50).min(500);
-    let jobs = bulk_jobs::list_recent(&ctx.db, limit).await?;
+    let jobs =
+        bulk_jobs::list_recent(&ctx.db, sees_every_job(&caller), caller.actor(), limit).await?;
     let views: Vec<BulkJobView> = jobs.into_iter().map(BulkJobView::from).collect();
     format::json(views)
 }

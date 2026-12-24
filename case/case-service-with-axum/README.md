@@ -33,7 +33,7 @@ application, complaint, appeal, and so on.
 | GET | `/api/compliance` · `/api/compliance/sbom` | Service identification + SBOM |
 | POST/GET | `/api/cases/import[/{id}]` | Bulk import (JSONL/CSV) + job status |
 | POST/GET | `/api/cases/export[/{id}]` | Bulk export (JSONL/CSV) + job status |
-| GET | `/api/cases/bulk-jobs` | Recent bulk jobs |
+| GET | `/api/cases/bulk-jobs` | Your recent bulk jobs; everyone's for an admin |
 
 The full endpoint list — audit/chain-verification, checkpoints, masked
 view, GDPR export, bulk-links reconciliation — is in
