@@ -16,7 +16,8 @@ pub struct ErrorRow {
     pub row_number: usize,
     /// Offending field path (`""` for a whole-line parse failure).
     pub field: String,
-    /// Stable machine code: `parse` | `validation` | `database`.
+    /// Stable machine code: `parse` | `validation` | `forbidden` |
+    /// `database`.
     pub code: String,
     /// Human-readable explanation.
     pub message: String,
@@ -46,6 +47,19 @@ impl ErrorRow {
             field: field.into(),
             code: "validation".to_string(),
             message: message.into(),
+        }
+    }
+
+    /// A row whose stable key names a case the submitter may not write. The
+    /// policy's own reason is left out, as it is from the blanket guard's
+    /// refusals.
+    #[must_use]
+    pub fn forbidden(row_number: usize) -> Self {
+        Self {
+            row_number,
+            field: String::new(),
+            code: "forbidden".to_string(),
+            message: "not allowed to write the case this row names".to_string(),
         }
     }
 

@@ -36,7 +36,7 @@ API URLs are version-free; select the version with the `Accepts-version` header 
 | GET | `/api/cases/{pid}` | Fetch the stored `Case` (record-level ABAC; a `mask`-obligation allow returns the redacted view) |
 | GET | `/api/cases/{pid}/masked` | The masked view: `subjects` / `identifiers` / `same_as` / `case_number` redacted |
 | GET | `/api/cases/{pid}/export` | GDPR right-of-access export (audited; masked when the policy says so) |
-| PUT | `/api/cases/{pid}` | Replace payload |
+| PUT | `/api/cases/{pid}` | Replace payload (`403` where the case is masked for the caller) |
 | DELETE | `/api/cases/{pid}` | Soft-delete |
 | POST | `/api/cases/match` | Rank a `{query, candidates}` set |
 | POST | `/api/cases/check-duplicates` | Match a query against stored cases; each hit carries match `evidence` (aggregate only on a masked candidate) |
@@ -117,7 +117,7 @@ async job-based JSONL/CSV import + export via `src/bulk/` and an axa
 default export redaction and gating every export's audit write ahead of
 job completion (SEC-B8). No Parquet, no S3 in this rollout; see
 `spec/index.md` §8.7 for the SEC-B3 stable-key lock (closed
-2026-11-08) and the per-row-ABAC scope limitation. Deferred (spec §13): a front-end merge
+2026-11-08) and the submitter's record-level decision on each row. Deferred (spec §13): a front-end merge
 action (BUS-2/BUS-3 — the link-graph Fluvio consumer and rolling
 `FluvioSink` to the other nine services — have both since landed
 2026-08-03; no deployment yet points `CASE_FLUVIO_ENDPOINT` at a live

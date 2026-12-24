@@ -161,7 +161,7 @@ fn aux_paths() -> Value {
                     "responses": { "200": { "description": "Case", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Case" } } } }, "404": { "description": "Not found" } } },
                 "put": { "tags": ["cases"], "summary": "Replace a case's payload",
                     "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Case" } } } },
-                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CaseRef" } } } }, "404": { "description": "Not found" }, "422": { "description": "Validation failure" } } },
+                    "responses": { "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CaseRef" } } } }, "403": { "description": "The caller may not write this case, or may read it only masked" }, "404": { "description": "Not found" }, "422": { "description": "Validation failure" } } },
                 "delete": { "tags": ["cases"], "summary": "Soft-delete a case", "responses": { "200": { "description": "Deleted" } } }
             },
             "/api/cases/{pid}/audit": {
@@ -187,7 +187,7 @@ fn bulk_paths() -> Value {
                 "post": {
                     "tags": ["bulk"],
                     "summary": "Submit a bulk import job (multipart JSONL/CSV upload)",
-                    "description": "A declared destructive named POST (auth::DESTRUCTIVE_POST_SUFFIXES). Fields: file (required), format (jsonl|csv, default jsonl), dry_run.",
+                    "description": "A declared destructive named POST (auth::DESTRUCTIVE_POST_SUFFIXES). Fields: file (required), format (jsonl|csv, default jsonl), dry_run. A row that would replace a stored case the submitter may not write, or may read only masked, is refused, with code forbidden in the error report.",
                     "responses": {
                         "202": { "description": "Job accepted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JobAccepted" } } } },
                         "400": { "description": "Missing file / unsupported format / oversized upload" }
@@ -203,7 +203,7 @@ fn bulk_paths() -> Value {
                 "post": {
                     "tags": ["bulk"],
                     "summary": "Submit a bulk export job",
-                    "description": "Body: format (jsonl|csv), q, limit, offset, masking_profile (masked|full), include_soft_deleted. The unmasked full profile or include_soft_deleted requires elevated (Destructive) authorisation.",
+                    "description": "Body: format (jsonl|csv), q, limit, offset, masking_profile (masked|full), include_soft_deleted. The unmasked full profile or include_soft_deleted requires elevated (Destructive) authorisation. A case the submitter may not read is left out, and one it may read only masked is masked whatever the profile.",
                     "responses": {
                         "202": { "description": "Job accepted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JobAccepted" } } } },
                         "403": { "description": "Privileged export requested without elevated authorisation" }

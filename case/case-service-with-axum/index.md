@@ -66,7 +66,9 @@ agency-scoped `(agency_id, case_number)` pair, then the row's own `pid`
 queued in the review queue (`provenance = "import"`). Export defaults to
 the masked view (`mask_case`); the unmasked `full` profile requires
 elevated authorisation, and every export is audited before its
-`download_url` is ever surfaced.
+`download_url` is ever surfaced. A job acts with its submitter's rights on
+each stored case: an import row it may not write is refused (`forbidden`),
+and an export leaves out or masks what it may not read in full.
 
 ```text
 POST /api/cases/import  (multipart: file, format=jsonl|csv, dry_run?)

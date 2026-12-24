@@ -47,9 +47,12 @@
 //! through `crate::controllers::cases::mask_case` before encoding —
 //! see [`crate::bulk`]'s module docs, "Export governance", for why this
 //! reuses the single-record masked view rather than inventing a new
-//! redaction rule, and for the documented per-row-ABAC scope limitation.
-//! The privileged [`MaskingProfile::Full`] profile leaves records
-//! unmasked and is gated at the handler.
+//! redaction rule. The privileged [`MaskingProfile::Full`] profile is gated
+//! at the handler and leaves unmasked what the submitter may read unmasked.
+//!
+//! **Record-level decisions**: a job acts with its submitter's rights on
+//! each stored case. An import row takes the `write` decision on the case it
+//! would replace, and an export the `read` decision on each case it holds.
 
 use axa::postgres_sqlx::Db;
 use case_matcher::{Case, MatchConfig, MatchingEngine};
@@ -57,6 +60,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::models::{ModelError, ModelResult};
 
+use crate::auth::MaybeAuthUser;
 use crate::controllers::cases::mask_case;
 use crate::models::cases::Model as CaseModel;
 use crate::models::review_queue::{self, NewReviewItem};
@@ -75,6 +79,10 @@ pub struct ImportParams {
     /// Validate + classify but commit nothing (§4). Counts reflect the
     /// would-be result; no records are written.
     pub dry_run: bool,
+    /// Who submitted the job, for the record-level decision on each case a
+    /// row would replace. With `CASE_REQUIRE_AUTH` on, no caller means every
+    /// such row is refused.
+    pub caller: MaybeAuthUser,
 }
 
 /// The reconciled outcome of an import run. Invariant:
@@ -126,6 +134,10 @@ pub struct ExportParams {
     /// (the operator/spreadsheet format). Defaults to
     /// [`BulkFormat::Jsonl`].
     pub format: BulkFormat,
+    /// Who submitted the job, for the record-level read decision on each
+    /// case. With `CASE_REQUIRE_AUTH` on, no caller means nothing is
+    /// exported.
+    pub caller: MaybeAuthUser,
 }
 
 impl Default for ExportParams {
@@ -137,6 +149,7 @@ impl Default for ExportParams {
             masking_profile: MaskingProfile::Masked,
             include_soft_deleted: false,
             format: BulkFormat::Jsonl,
+            caller: MaybeAuthUser::default(),
         }
     }
 }
@@ -231,6 +244,41 @@ async fn lock_stable_key(conn: &mut PgConnection, key: &StableKey) -> ModelResul
     Ok(())
 }
 
+/// Why a keyed row was not written.
+#[derive(Debug)]
+enum UpsertError {
+    /// The submitter may not write the stored case the row names, or may
+    /// read it only masked.
+    Forbidden,
+    /// The lookup, the lock or the write failed.
+    Model(ModelError),
+}
+
+impl<E: Into<ModelError>> From<E> for UpsertError {
+    fn from(err: E) -> Self {
+        Self::Model(err.into())
+    }
+}
+
+impl UpsertError {
+    /// The error-report row for it.
+    fn into_row(self, row_number: usize) -> ErrorRow {
+        match self {
+            Self::Forbidden => ErrorRow::forbidden(row_number),
+            Self::Model(e) => ErrorRow::database(row_number, e.to_string()),
+        }
+    }
+}
+
+/// The record-level decision for `caller` on replacing the `stored` case, as
+/// `PUT /api/cases/{pid}` takes it. A no-op while `CASE_REQUIRE_AUTH` is off.
+fn authorize_write(
+    caller: &MaybeAuthUser,
+    stored: &CaseModel,
+) -> std::result::Result<(), UpsertError> {
+    crate::auth::authorize_replace(caller, &stored.to_case()?).map_err(|_| UpsertError::Forbidden)
+}
+
 /// The idempotent per-row upsert, serialized per stable key (SEC-B3): on
 /// its own transaction, take the stable-key advisory lock, find the
 /// existing record (if any) by the caller-resolved `key`, then
@@ -244,16 +292,18 @@ async fn lock_stable_key(conn: &mut PgConnection, key: &StableKey) -> ModelResul
 ///
 /// # Errors
 ///
-/// When the lock, the lookup, the write or the commit fails; the
-/// transaction rolls back and the lock is released.
+/// When the lock, the lookup, the write or the commit fails, or `caller`
+/// may not write the stored case; the transaction rolls back and the lock
+/// is released.
 async fn import_upsert(
     db: &PgPool,
     key: &StableKey,
     row: &BulkCaseRow,
+    caller: &MaybeAuthUser,
     actor: Option<&str>,
-) -> ModelResult<(CaseModel, bool)> {
+) -> std::result::Result<(CaseModel, bool), UpsertError> {
     let mut txn = db.begin().await?;
-    let (saved, was_upsert, after) = import_upsert_on(&mut txn, key, row, actor).await?;
+    let (saved, was_upsert, after) = import_upsert_on(&mut txn, key, row, caller, actor).await?;
     txn.commit().await?;
     after.run(db).await;
     Ok((saved, was_upsert))
@@ -266,17 +316,24 @@ async fn import_upsert(
 /// returned [`streaming::AfterCommit`]. Returns `(saved, was_upsert,
 /// after_commit)`.
 ///
+/// The decision on a stored case is taken with its row locked, so a change
+/// that commits first is decided on.
+///
 /// # Errors
 ///
-/// When the lock, the lookup or the write fails.
+/// When the lock, the lookup or the write fails, or `caller` may not write
+/// the stored case.
 async fn import_upsert_on(
     conn: &mut PgConnection,
     key: &StableKey,
     row: &BulkCaseRow,
+    caller: &MaybeAuthUser,
     actor: Option<&str>,
-) -> ModelResult<(CaseModel, bool, streaming::AfterCommit)> {
+) -> std::result::Result<(CaseModel, bool, streaming::AfterCommit), UpsertError> {
     lock_stable_key(&mut *conn, key).await?;
-    if let Some(existing) = find_existing(&mut *conn, key).await? {
+    if let Some(found) = find_existing(&mut *conn, key).await? {
+        let existing = CaseModel::lock_live(&mut *conn, found.pid).await?;
+        authorize_write(caller, &existing)?;
         let (saved, after) = streaming::update_on(&mut *conn, existing, &row.case, actor).await?;
         Ok((saved, true, after))
     } else {
@@ -488,17 +545,21 @@ async fn process_row(
     if params.dry_run {
         // Classify only; no write. A concurrent create between this read
         // and a later real run is immaterial — dry-run commits nothing.
-        return match find_existing(db, &key).await {
-            Ok(Some(_)) => RowOutcome::Upserted,
-            Ok(None) => RowOutcome::Created,
-            Err(e) => RowOutcome::Errors(vec![ErrorRow::database(row_number, e.to_string())]),
+        let refused = match find_existing(db, &key).await {
+            Ok(Some(existing)) => match authorize_write(&params.caller, &existing) {
+                Ok(()) => return RowOutcome::Upserted,
+                Err(e) => e,
+            },
+            Ok(None) => return RowOutcome::Created,
+            Err(e) => e.into(),
         };
+        return RowOutcome::Errors(vec![refused.into_row(row_number)]);
     }
 
-    match import_upsert(db, &key, &row, actor).await {
+    match import_upsert(db, &key, &row, &params.caller, actor).await {
         Ok((_saved, true)) => RowOutcome::Upserted,
         Ok((_saved, false)) => RowOutcome::Created,
-        Err(e) => RowOutcome::Errors(vec![ErrorRow::database(row_number, e.to_string())]),
+        Err(e) => RowOutcome::Errors(vec![e.into_row(row_number)]),
     }
 }
 
@@ -594,9 +655,11 @@ pub async fn process_import_job(
 /// encoding is [`jsonl`] or [`csv`] per `params.format`.
 ///
 /// Uses [`CaseModel::search_paged`] when `params.query` is set, else
-/// [`CaseModel::list_paged`]. Every record is then run through
-/// [`apply_masking`] per `params.masking_profile` (see [`crate::bulk`]'s
-/// module docs, "Export governance").
+/// [`CaseModel::list_paged`]. A case `params.caller` may not read is left
+/// out, and one masked for it is masked whatever the profile asked for. The
+/// rest go through [`apply_masking`] per `params.masking_profile` (see
+/// [`crate::bulk`]'s module docs, "Export governance"). A payload that does
+/// not parse cannot be decided on, and is left out.
 ///
 /// # Errors
 ///
@@ -617,12 +680,23 @@ pub async fn process_export_job(db: &PgPool, params: &ExportParams) -> axa::Resu
         CaseModel::list_paged(db, limit, params.offset).await?
     };
 
-    let cases: Vec<Case> = models.iter().filter_map(|m| m.to_case().ok()).collect();
-    let masked = apply_masking(cases, params.masking_profile);
-    let rows: Vec<BulkCaseRow> = models
+    let (pids, cases): (Vec<_>, Vec<_>) = models
         .iter()
-        .zip(masked)
-        .map(|(m, case)| BulkCaseRow::with_pid(m.pid, case))
+        .filter_map(|m| {
+            let case = m.to_case().ok()?;
+            let obligations = crate::auth::read_visibility(&params.caller, &case)?;
+            let shown = if crate::auth::is_masked(&obligations) {
+                mask_case(&case)
+            } else {
+                case
+            };
+            Some((m.pid, shown))
+        })
+        .unzip();
+    let rows: Vec<BulkCaseRow> = pids
+        .into_iter()
+        .zip(apply_masking(cases, params.masking_profile))
+        .map(|(pid, case)| BulkCaseRow::with_pid(pid, case))
         .collect();
     let row_count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
     let bytes = match params.format {
@@ -836,7 +910,10 @@ mod db_tests {
             &db,
             &input,
             BulkFormat::Jsonl,
-            &ImportParams { dry_run: true },
+            &ImportParams {
+                dry_run: true,
+                ..ImportParams::default()
+            },
             None,
         )
         .await
@@ -1105,6 +1182,7 @@ mod db_tests {
 #[cfg(test)]
 mod stable_key_lock_tests {
     use super::{BulkCaseRow, import_upsert, import_upsert_on, stable_key_lock_string};
+    use crate::auth::MaybeAuthUser;
     use crate::bulk::stable_key::{StableKey, resolve_stable_key};
     use case_matcher::Case;
     use sqlx::{Connection as _, PgConnection, PgPool};
@@ -1160,14 +1238,19 @@ mod stable_key_lock_tests {
         let opts = db.connect_options();
         let mut first_conn = PgConnection::connect_with(&opts).await.unwrap();
         let mut first = first_conn.begin().await.unwrap();
-        let (_, first_was_upsert, first_after) = import_upsert_on(&mut first, &key, &row, None)
-            .await
-            .expect("first upsert");
+        let (_, first_was_upsert, first_after) =
+            import_upsert_on(&mut first, &key, &row, &MaybeAuthUser::default(), None)
+                .await
+                .expect("first upsert");
         assert!(!first_was_upsert, "the first import creates the row");
 
         let second = tokio::spawn({
             let (db, key, row) = (db.clone(), key.clone(), row.clone());
-            async move { import_upsert(&db, &key, &row, None).await.map(|(_, up)| up) }
+            async move {
+                import_upsert(&db, &key, &row, &MaybeAuthUser::default(), None)
+                    .await
+                    .map(|(_, up)| up)
+            }
         });
 
         let mut watcher = PgConnection::connect_with(&opts).await.unwrap();

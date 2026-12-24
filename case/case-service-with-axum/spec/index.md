@@ -99,7 +99,8 @@ PascalCase strings; `Custom` as `{"Custom":"label"}`.
    problem).
    Written only to a live record: if a delete or an erasure commits after this
    request read it, the answer is `404` and nothing is written. FHIR
-   `PUT` is the same.
+   `PUT` is the same. A caller for whom the case is masked is refused
+   (`403`, §9).
 5. `DELETE /api/cases/{pid}` — soft-delete.
 6. `POST /api/cases/match` — rank an explicit `{query, candidates}` set
    (no persistence).
@@ -534,23 +535,24 @@ is governed more strictly than for non-personal entities:
   caller. `include_soft_deleted` defaults `false` and, like person's
   reference implementation, is rejected as not-yet-supported rather
   than silently leaking or ignoring the flag.
-- **Known, documented gap: no per-row record-level ABAC inside the
-  async export worker.** `GET /api/cases` (list) and
-  `GET /api/cases/search` apply per-row SEC-G3 concealment
-  (`resource.case_type`/`status`/`priority`-gated policy) against the
-  *live* caller's verified claims. The bulk export **worker** does not
-  re-apply this, because it runs asynchronously with no live HTTP
-  request or bearer token to evaluate a record-level decision against —
-  synthesising `Claims` from data stored at submission time, rather
-  than an actually-verified token, would itself be an unverified
-  privilege-check bypass path, which is a worse defect than not
-  building the feature. This matches the person reference
-  implementation, which has the same limitation despite having
-  record-level ABAC as a general capability — so it is a family-wide
-  gap, not a case-specific shortcut. **Follow-up:** closing it needs
-  either a way to carry a verified caller identity into an async job
-  (a short-lived, job-scoped credential the worker can present back to
-  the ABAC engine) or a synchronous-only privileged-export path.
+- **Record-level decisions.** A job acts with its submitter's rights on
+  each stored case; with `CASE_REQUIRE_AUTH` off nothing changes. The
+  claims verified at submission are kept in `bulk_jobs.params.caller`,
+  without the session id and display name, and no endpoint returns them.
+  - An **import** row whose stable key names a stored case takes the
+    decision `PUT` takes on it (§9: `write`, and not masked for the
+    submitter), on the row locked for the write, and in a dry run too. A refusal is an error-report row with code `forbidden`,
+    without the policy's reason; the other rows still load.
+  - An **export** leaves out a case the submitter may not read and masks
+    one it may read only masked, whatever `masking_profile` asked for. This
+    applies to every row the export selects, so it will apply to
+    soft-deleted rows if `include_soft_deleted` is ever supported. The
+    decision comes after `limit` and `offset`, so an export may hold fewer
+    than `limit` rows. A case whose payload cannot be read is left out.
+  - A job with no submitter recorded, as one queued before this was added,
+    may replace no stored case and exports nothing while enforcement is on.
+  - The policy is the one in force when the job runs; the submitter's
+    attributes are those of its token at submission.
 - **Every export is audited, unconditionally, and the audit write
   gates delivery (SEC-B8).** Unlike the opt-in, default-off
   `CASE_AUDIT_READS` read-auditing this crate already had (§12.0's
@@ -690,6 +692,17 @@ so a policy can grant a *masked* read (e.g. cross-department) without a
 separate endpoint. A `mask:<group>` or malformed `mask:` obligation masks
 in full too, since this service has no field groups. This makes ABAC the driver for the case service's
 per-record masking (previously a deferred item).
+
+**A masked caller may not replace a case.** It cannot send back what it was
+not shown, so a `PUT` built from the masked view would put the redacted
+values over the real ones. `PUT /api/cases/{pid}`, `PUT /fhir/Task/{id}` and
+an import row that would replace a stored case are refused where any mask
+obligation applies to the caller on that case, on the `write` decision or on
+the `read` decision (`auth::authorize_replace`): `403`, over FHIR an
+`OperationOutcome` with code `forbidden`, and in an import an error row with
+code `forbidden`. It is decided on the stored case, on the locked row, with
+the `write` decision above, and is a no-op while enforcement is off.
+Deletes, links and merges do not take it.
 
 **Cross-service link authorisation (governance).** The `subject_of` /
 `about` edge (§8.6) is **sensitive data**: the edge itself asserts a
@@ -1047,6 +1060,23 @@ the other v1 edge kinds even though it shares the same edge shape.
 
 ## 13. Tasks (live work queue)
 
+- [x] **2026-12-24 — A masked caller may not replace a case (repo
+      `tasks.md` UPD-2).** A caller who could write a case but read it only
+      masked could `PUT` the masked view back, over REST, FHIR or a bulk
+      import, and wipe `subjects`, `identifiers`, `same_as` and
+      `case_number`. It is now refused (§9). Tests:
+      `tests/export_masking.rs` and `tests/bulk_record_level.rs`
+      `an_import_may_not_replace_a_case_masked_for_the_submitter`; each
+      failed before.
+- [x] **2026-12-24 — Bulk import and export take the submitter's
+      record-level decisions (repo `tasks.md` UPD-2).** An import could
+      replace a case its submitter may not write, and an export held every
+      case it selected, unmasked under `full` (§8.7). The job now keeps the
+      submitter's verified claims, which settles the open question this
+      section and §16 carried: the claims are not synthesised, and only the
+      submit handlers write them. Also fixed: one unreadable payload shifted
+      the `pid` of every later export row onto another case. Tests:
+      `tests/bulk_record_level.rs`; each failed before.
 - [x] **2026-12-24 — Merge and delete races, and copies an erasure left
       (repo `tasks.md` UPD-3, UPD-4).** A merge folded payloads read before
       it locked the rows, so an edit committed in between was lost, and its
@@ -1869,7 +1899,8 @@ the other v1 edge kinds even though it shares the same edge shape.
     at the time; concurrent importers are serialized since SEC-B3
     (2026-11-08, §8.7 "Concurrency").
   - [x] Per-row error report (`src/bulk/error_report.rs`, CSV) with
-    `row_number, field, code, message`; one bad row never aborts the
+    `row_number, field, code, message` (`code`: `parse`, `validation`,
+    `forbidden` or `database`); one bad row never aborts the
     load; counts reconcile (`rows_total = created + upserted + errored`,
     with `rows_to_review <= rows_created`).
   - [x] **Governance ([bulk import / export §8](../../../agents/share/bulk-import-export.md),
@@ -1879,8 +1910,8 @@ the other v1 edge kinds even though it shares the same edge shape.
     authorisation checked at submission; **every** export writes an
     `audit_logs` row (`actor`, filter, format, row count, masking
     profile — even for zero rows) and the write **gates delivery**
-    (SEC-B8). Known gap, documented in §8.7: no per-row record-level ABAC
-    inside the async export worker.
+    (SEC-B8). The submitter's record-level decisions were added
+    2026-12-24 (§8.7).
   - **Acceptance (all DB-gated, `src/bulk/pipeline.rs::db_tests` +
     `src/models/bulk_jobs.rs::db_tests`):**
     `import_is_idempotent_on_the_agency_case_number_key` (re-submitting
@@ -2042,14 +2073,6 @@ checkpoints, keyed MAC, SBOM (§12.0/§12.0.1, 2026-07-25..27), FHIR R5
 - Key-set refresh: the boot-time paseto-keys fetch is once-only — add a
   rotation-triggered refetch (e.g. on `UnknownKid`) or a periodic
   refresh loop?
-- **Bulk export (§8.7): per-row record-level ABAC inside the async
-  worker.** The worker has no live bearer token to evaluate a
-  record-level (`resource.case_type`/`status`/`priority`) decision
-  against. A fix needs either a short-lived, job-scoped credential the
-  worker can present back to the ABAC engine, or restricting
-  record-level-sensitive exports to a synchronous-only path — also
-  likely a family-level design question, since the person reference
-  implementation shares the same gap.
 - **Bulk artifact storage: S3 backend.** `src/bulk/store.rs`'s
   `ArtifactStore` trait is async specifically to make this additive
   later (care-pathway's `S3ArtifactStore` is the template); not built in

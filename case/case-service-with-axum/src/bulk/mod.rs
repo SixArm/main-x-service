@@ -68,23 +68,14 @@
 //!   when `CASE_REQUIRE_AUTH` is off. This check runs **synchronously at
 //!   submission time**, against the live caller who made the `POST
 //!   /api/cases/export` request.
-//! - **Known, documented gap — not a silent omission:** unlike
-//!   `GET /api/cases` (list) and `GET /api/cases/search`, which apply
-//!   per-row SEC-G3 concealment via [`crate::auth::read_visibility`]
-//!   against the *live* caller's verified claims, the bulk export
-//!   **worker** does not re-apply record-level (`resource.case_type` /
-//!   `status` / `priority`) ABAC per row. The reason is structural, not
-//!   an oversight: the worker runs asynchronously with no live HTTP
-//!   request or bearer token to evaluate against, and synthesising
-//!   `Claims` from data stored at submission time — rather than an
-//!   actually-verified token — would itself be an unverified
-//!   privilege-check bypass path, which is a worse defect than not
-//!   building the feature. **This matches the person reference
-//!   implementation**, which also does not re-apply its own record-level
-//!   ABAC inside its async bulk-export worker despite having the
-//!   capability generally — so this is a family-wide limitation, not a
-//!   case-specific shortcut, and is recorded as a follow-up in the crate
-//!   spec (§13) rather than left implicit.
+//! - **The submitter's record-level read decision applies to each case**,
+//!   whatever the profile, as on `GET /api/cases`: a case it may not read is
+//!   left out and one it may read only masked is masked. The worker has no
+//!   live request, so the job keeps the claims verified at submission in
+//!   `bulk_jobs.params.caller`
+//!   ([`crate::auth::MaybeAuthUser::to_job_param`]). They are written only
+//!   by the submit handlers, from a verified token, and no endpoint returns
+//!   them. A job with none recorded exports nothing while enforcement is on.
 //! - `include_soft_deleted` defaults `false` and, like person's
 //!   reference implementation, is rejected as not-yet-supported when
 //!   requested `true` rather than silently leaking or ignoring it.

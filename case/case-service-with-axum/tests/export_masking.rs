@@ -104,6 +104,8 @@ async fn mask_obligation_redacts_reads_and_exports() {
               "when": { "dept": ["grouped"] }, "obligations": ["mask:contacts"] },
             { "effect": "allow", "actions": ["read"],
               "when": { "dept": ["malformed"] }, "obligations": ["mask:"] },
+            { "effect": "allow", "actions": ["write"],
+              "when": { "dept": ["redacting"] }, "obligations": ["mask"] },
             { "effect": "allow", "actions": ["destructive"], "when": { "access": ["admin"] } },
             { "effect": "allow", "actions": ["write"], "when": { "access": ["write"] } }
         ]
@@ -283,6 +285,70 @@ async fn mask_obligation_redacts_reads_and_exports() {
                 }
             }
         }
+
+        // A caller masked on the read, or on the write itself, may not
+        // replace the case, over REST or FHIR: it would put the redacted
+        // values over the real ones. The case is left as it was.
+        let mut admitted = Vec::new();
+        for dept in ["partner", "grouped", "malformed", "redacting"] {
+            for path in ["/api/cases", "/fhir/Task"] {
+                let (k, v) = auth_header(&mint(&kid, &[("dept", &[dept]), ("access", &["write"])]));
+                let body = if path == "/api/cases" {
+                    masked.clone()
+                } else {
+                    json!({ "resourceType": "Task", "status": "in-progress", "intent": "order",
+                            "description": "Housing benefit appeal" })
+                };
+                let answer = request
+                    .put(&format!("{path}/{pid}"))
+                    .add_header(k, v)
+                    .json(&body)
+                    .await;
+                let refused: Value = serde_json::from_str(&answer.text()).unwrap();
+                let code = if path == "/api/cases" {
+                    &refused["code"]
+                } else {
+                    &refused["issue"][0]["code"]
+                };
+                let stored: Value = serde_json::from_str(
+                    &request
+                        .get(&format!("/api/cases/{pid}"))
+                        .add_header(ok_k.clone(), ok_v.clone())
+                        .await
+                        .text(),
+                )
+                .unwrap();
+                if answer.status_code() != 403 || code != "forbidden" || stored != full {
+                    admitted.push(format!("{dept} {path}: {} {refused}", answer.status_code()));
+                }
+            }
+        }
+        assert!(admitted.is_empty(), "{admitted:#?}");
+
+        // An unmasked writer still may, and a masked caller may still delete.
+        let (k, v) = auth_header(&mint(&kid, &[("access", &["write"])]));
+        let answer = request
+            .put(&format!("/api/cases/{pid}"))
+            .add_header(k, v)
+            .json(&full)
+            .await;
+        assert_eq!(answer.status_code(), 200, "{}", answer.text());
+        let (k, v) = auth_header(&mint(&kid, &[("access", &["write"])]));
+        let created: Value = request
+            .post("/api/cases")
+            .add_header(k, v)
+            .json(&json!({ "title": "Parking permit" }))
+            .await
+            .json();
+        let (k, v) = auth_header(&mint(
+            &kid,
+            &[("dept", &["partner"]), ("access", &["admin"])],
+        ));
+        let answer = request
+            .delete(&format!("/api/cases/{}", created["pid"].as_str().unwrap()))
+            .add_header(k, v)
+            .await;
+        assert_eq!(answer.status_code(), 200, "{}", answer.text());
 
         // The recent-events feed keeps the event and blanks its title for a
         // caller who may read the case only masked.

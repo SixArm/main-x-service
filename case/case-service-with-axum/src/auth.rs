@@ -678,6 +678,32 @@ pub fn authorize_record(
     }
 }
 
+/// Authorize **replacing** the stored `case`: the `write` decision on its
+/// attributes, for a caller who is not under a `mask` obligation there, on
+/// the write or on the read.
+///
+/// A masked caller is refused because it cannot send back what it was not
+/// shown: a replacement built from the masked view would put the redacted
+/// values over the real ones (`agents/share/privacy.md`). A no-op when
+/// `CASE_REQUIRE_AUTH` is off, like [`authorize_record`].
+///
+/// # Errors
+///
+/// `401` with no verified claims; `403` when the policy denies the write,
+/// or masks this case for the caller.
+pub fn authorize_replace(caller: &MaybeAuthUser, case: &Case) -> Result<(), (StatusCode, String)> {
+    let attrs = case_resource_attrs(case);
+    let write = authorize_record(caller, Action::Write, &attrs)?;
+    let read = authorize_record(caller, Action::Read, &attrs).unwrap_or_default();
+    if is_masked(&write) || is_masked(&read) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "this case is masked for the caller, so it may not be replaced".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether an allow's obligations ask for the masked view.
 ///
 /// This service has one mask and no field groups, so any mask obligation
@@ -842,6 +868,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
 /// valid bearer token is present and `None` otherwise. Handlers use it to
 /// stamp the caller identity (e.g. the audit `actor`) without requiring
 /// authentication on the route.
+#[derive(Debug, Clone, Default)]
 pub struct MaybeAuthUser(pub Option<Claims>);
 
 impl MaybeAuthUser {
@@ -856,6 +883,28 @@ impl MaybeAuthUser {
     #[must_use]
     pub fn claims(&self) -> Option<&Claims> {
         self.0.as_ref()
+    }
+
+    /// The caller as a bulk job's `params` keep it, so the worker takes the
+    /// record-level decisions the caller's own requests would get; `null`
+    /// with no token. The session id and the display name decide nothing
+    /// and are left out.
+    #[must_use]
+    pub fn to_job_param(&self) -> serde_json::Value {
+        let claims = self.0.as_ref().map(|c| Claims {
+            sid: String::new(),
+            name: String::new(),
+            ..c.clone()
+        });
+        serde_json::to_value(claims).unwrap_or_default()
+    }
+
+    /// The caller [`Self::to_job_param`] stored. Absent or unreadable is no
+    /// caller, which every record-level decision refuses while
+    /// `CASE_REQUIRE_AUTH` is on.
+    #[must_use]
+    pub fn from_job_param(stored: Option<&serde_json::Value>) -> Self {
+        Self(stored.and_then(|v| serde_json::from_value(v.clone()).ok()))
     }
 }
 

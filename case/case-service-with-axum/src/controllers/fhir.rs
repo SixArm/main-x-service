@@ -166,19 +166,24 @@ fn validated(case: &Case) -> Result<(), Response> {
 
 /// The record-level decision a write takes on the *stored* case, as `PUT`
 /// / `DELETE /api/cases/{pid}` take it (SEC-G10): without it a `resource.*`
-/// policy enforced on the native surface was bypassed here.
+/// policy enforced on the native surface was bypassed here. An update is
+/// also refused where the case is masked for the caller.
 #[allow(clippy::result_large_err)]
 fn authorized_write(caller: &MaybeAuthUser, action: Action, stored: &Case) -> Result<(), Response> {
-    crate::auth::authorize_record(caller, action, &crate::auth::case_resource_attrs(stored))
-        .map(|_| ())
-        .map_err(|(status, reason)| {
-            let code = if status == StatusCode::FORBIDDEN {
-                "forbidden"
-            } else {
-                "login"
-            };
-            fhir_error(status, code, reason)
-        })
+    let decision = if action == Action::Write {
+        crate::auth::authorize_replace(caller, stored)
+    } else {
+        crate::auth::authorize_record(caller, action, &crate::auth::case_resource_attrs(stored))
+            .map(|_| ())
+    };
+    decision.map_err(|(status, reason)| {
+        let code = if status == StatusCode::FORBIDDEN {
+            "forbidden"
+        } else {
+            "login"
+        };
+        fhir_error(status, code, reason)
+    })
 }
 
 /// The answer when a lookup by id fails: `404` for an unknown or malformed

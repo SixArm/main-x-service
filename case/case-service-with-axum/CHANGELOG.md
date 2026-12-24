@@ -31,8 +31,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - An update or a delete, over REST and FHIR, now takes its record-level decision
   on the case as locked for the write. Before, a case closed just before the
   write could still be changed by a caller who may not change a closed case.
+- A caller who may read a case only masked can no longer replace it: `PUT` over
+  REST and FHIR is `403`, and a bulk import row is `forbidden`. Sending the
+  masked view back used to wipe the case's subjects, identifiers, `same_as` and
+  case number. A policy that masks on the write decision is refused too.
 - A FHIR read, update or delete answers `500`, not `404`, when the database
   cannot look the case up.
+- Bulk import refuses a row that would replace a case the submitter may not
+  write, in a dry run too: `forbidden` in the error report. Bulk export leaves
+  out a case the submitter may not read and masks one it may read only masked,
+  `full` profile included. With `CASE_REQUIRE_AUTH` on, a job queued before
+  this upgrade replaces no stored case and exports nothing: submit it again.
+- A bulk export no longer puts the wrong `pid` on a case. One unreadable payload
+  used to shift the `pid` of every row after it.
 - A merge now reads both cases under its locks, so an edit that commits just
   before it is kept, and its history row commits with it: if that row cannot be
   written, nothing is merged.

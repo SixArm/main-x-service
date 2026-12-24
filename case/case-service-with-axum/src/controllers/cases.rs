@@ -527,7 +527,8 @@ async fn get_export(
 /// `422` on validation failure; `404` when the `pid` is unknown, or is
 /// deleted while the update waits for its row; `403` when the record-level
 /// ABAC policy denies writing this specific case (evaluated against the
-/// *stored* case's attributes) with enforcement on.
+/// *stored* case's attributes), or masks it for the caller, with
+/// enforcement on.
 #[debug_handler]
 async fn update(
     Path(pid): Path<String>,
@@ -544,12 +545,7 @@ async fn update(
     let model = CaseModel::find_and_lock(&mut txn, &pid)
         .await
         .map_err(super::model_not_found)?;
-    crate::auth::authorize_record(
-        &caller,
-        Action::Write,
-        &crate::auth::case_resource_attrs(&model.to_case()?),
-    )
-    .map_err(record_rejection)?;
+    crate::auth::authorize_replace(&caller, &model.to_case()?).map_err(record_rejection)?;
     let (updated, after) = streaming::update_on(&mut txn, model, &case, caller.actor()).await?;
     txn.commit().await?;
     // Audit is written by `streaming` (see `create`).

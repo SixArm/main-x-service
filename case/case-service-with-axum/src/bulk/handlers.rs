@@ -267,15 +267,7 @@ async fn import_case(
         ));
     };
 
-    let job_id = enqueue_import(
-        &ctx,
-        format,
-        &bytes,
-        dry_run,
-        actor_of(&caller),
-        idempotency_key,
-    )
-    .await?;
+    let job_id = enqueue_import(&ctx, format, &bytes, dry_run, &caller, idempotency_key).await?;
     Ok((StatusCode::ACCEPTED, Json(JobAccepted { job_id })).into_response())
 }
 
@@ -290,13 +282,17 @@ async fn enqueue_import(
     format: BulkFormat,
     bytes: &[u8],
     dry_run: bool,
-    actor: Option<String>,
+    caller: &MaybeAuthUser,
     idempotency_key: Option<String>,
 ) -> Result<Uuid> {
     let (job, reused) = bulk_jobs::create_or_get_idempotent(
         &ctx.db,
-        NewBulkJob::import(format, serde_json::json!({ "dry_run": dry_run }), actor)
-            .with_idempotency_key(idempotency_key),
+        NewBulkJob::import(
+            format,
+            serde_json::json!({ "dry_run": dry_run, "caller": caller.to_job_param() }),
+            actor_of(caller),
+        )
+        .with_idempotency_key(idempotency_key),
     )
     .await?;
 
@@ -347,10 +343,9 @@ async fn export_case(
     // `CASE_REQUIRE_AUTH` is off; otherwise the ABAC policy must allow a
     // `destructive` action (`access=admin` / `svc=true` under the
     // default policy). A default (masked, active-only) export skips this
-    // and stays open to any authorised caller. See `crate::bulk`'s
-    // module docs, "Export governance", for the documented scope
-    // limitation this check does **not** cover (per-row record-level
-    // concealment inside the async worker).
+    // and stays open to any authorised caller. The worker then takes the
+    // submitter's record-level read decision on each case, whatever the
+    // profile (`crate::bulk`'s module docs, "Export governance").
     if export_requires_elevation(masking_profile, include_soft_deleted) {
         authorize_record(
             &caller,
@@ -385,6 +380,7 @@ async fn export_case(
         "include_soft_deleted".to_string(),
         serde_json::json!(include_soft_deleted),
     );
+    params.insert("caller".to_string(), caller.to_job_param());
 
     let (job, reused) = bulk_jobs::create_or_get_idempotent(
         &ctx.db,
