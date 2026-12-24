@@ -1053,6 +1053,14 @@ async fn account_erasure_failing_late_leaves_nothing_changed() {
             events.iter().all(|e| e.event != "account_erased"),
             "no account_erased row for an erasure that did not happen"
         );
+        // Step 4 undone: the rate limiter still counts the address.
+        let counted: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM auth_rate_limits WHERE email_key = $1")
+                .bind(&original_email)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+        assert!(counted > 0, "the rate-limiter delete must be rolled back");
 
         // The bearer still works, and a retry with the fault gone erases fully.
         let retry = request

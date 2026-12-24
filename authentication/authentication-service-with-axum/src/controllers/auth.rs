@@ -62,6 +62,19 @@ fn user_agent_of(headers: &HeaderMap) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// The longest email address the issuance endpoints act on, in bytes: the
+/// most an SMTP path can carry (RFC 5321 §4.5.3.1.3).
+///
+/// A longer one gets the usual `200` before the limiter and the audit
+/// trail. Both would store it, unbounded, for a caller who is not signed in,
+/// and one too long for the limiter's index fails its insert, which the
+/// limiter treats as allowed.
+const MAX_EMAIL_BYTES: usize = 254;
+
+/// The longest display name signup stores, in bytes: the family's text cap
+/// (SEC-M1). A longer one is ignored, like one that is too short.
+const MAX_NAME_BYTES: usize = 1024;
+
 /// Map an exceeded magic-link issuance quota to an HTTP `429`. Returning
 /// this *before* any account lookup or token issuance keeps abuse cheap to
 /// reject and preserves the always-`200` anti-enumeration shape on the
@@ -259,6 +272,9 @@ async fn signup(
     client: ClientAddr,
     Json(params): Json<SignupParams>,
 ) -> Result<Response> {
+    if params.email.len() > MAX_EMAIL_BYTES {
+        return format::empty_json();
+    }
     let source_ip = source_ip_of(client);
     // Throttle per email before any work, so abuse cannot email-bomb a
     // victim or probe for accounts. Over the limit → 429, no token issued.
@@ -279,7 +295,7 @@ async fn signup(
     let name = params
         .name
         .clone()
-        .filter(|n| n.chars().count() >= 2)
+        .filter(|n| n.chars().count() >= 2 && n.len() <= MAX_NAME_BYTES)
         .unwrap_or_else(|| default_name(&params.email));
 
     let (user, existing) =
@@ -356,6 +372,9 @@ async fn request_magic_link(
     client: ClientAddr,
     Json(params): Json<MagicLinkParams>,
 ) -> Result<Response> {
+    if params.email.len() > MAX_EMAIL_BYTES {
+        return format::empty_json();
+    }
     let source_ip = source_ip_of(client);
     // Throttle per email before any lookup (see `signup`).
     if rate_limit::check(&ctx.db, &params.email).await.is_err() {
@@ -767,7 +786,8 @@ async fn account_audit(auth: AuthUser, State(ctx): State<AppContext>) -> Result<
 /// GDPR Art. 17 (right to erasure). Soft-deletes + anonymises the
 /// account: stamps `users.deleted_at`, replaces `email`/`name` with a
 /// tombstone (so referential history and the audit trail keep their
-/// integrity), revokes all of the subject's sessions, and records an
+/// integrity), removes the address from the audit trail and the rate
+/// limiter, revokes all of the subject's sessions, and records an
 /// `account_erased` audit row. After erasure the bearer token still
 /// verifies cryptographically until `exp`, but `/me` and the export
 /// treat the subject as gone (`401`). Idempotent: erasing an
@@ -783,7 +803,7 @@ async fn delete_account(
 
     let pid = user.pid;
     let email = user.email.clone();
-    // AU-G1: the four steps are one transaction, so a failure part-way
+    // AU-G1: the steps are one transaction, so a failure part-way
     // leaves the subject exactly as they were rather than half erased
     // (sessions revoked but the account intact, or the account tombstoned
     // but the audit trail still carrying the email). On an early return
@@ -799,6 +819,8 @@ async fn delete_account(
     // `unknown_email` rows) and in `sessions.user_agent`. Scrub both so the
     // GDPR erasure is complete.
     AuthEvent::scrub_subject_email(&mut *txn, pid, &email).await?;
+    // The rate limiter keys its rows by the address too.
+    rate_limit::forget(&mut txn, &email).await?;
     sessions::Model::scrub_user_agent_for_user(&mut *txn, pid).await?;
     txn.commit().await?;
     // The final `account_erased` audit row carries only the pid — writing the

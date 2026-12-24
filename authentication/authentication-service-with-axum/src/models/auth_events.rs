@@ -107,8 +107,9 @@ pub fn format_attribute_assignment_detail(
 }
 
 /// The `event` value for an ABAC attribute-assignment audit row, written
-/// whenever an operator changes a user's `users.attributes` (via the
-/// `user_attributes` CLI task or the admin HTTP API). Distinct from the
+/// whenever a user's `users.attributes` are changed: by an operator (via the
+/// `user_attributes` CLI task or the admin HTTP API) or by the claims of an
+/// OIDC sign-in. Distinct from the
 /// authentication events so a compliance reviewer can filter for
 /// authorization changes.
 pub const ATTRIBUTES_ASSIGNED: &str = "attributes_assigned";
@@ -243,7 +244,8 @@ impl Model {
     /// The row's subject is the **target** user (`email` / `user_pid`);
     /// the `detail` captures the operation (`op`), the affected `key`
     /// where applicable, and the **actor** who made the change (`cli`
-    /// for the CLI task, or the admin's `pid:<uuid>` for the HTTP API) —
+    /// for the CLI task, the admin's `pid:<uuid>` for the HTTP API, or
+    /// `oidc` for an identity provider's claims) —
     /// the fixed `auth_events` shape has no actor column, so the actor
     /// rides in `detail`. Attribute **values** are deliberately omitted
     /// (a value like a department can itself be sensitive; the value set

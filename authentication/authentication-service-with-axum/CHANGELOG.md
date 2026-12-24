@@ -10,6 +10,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security
+
+- An identity provider can no longer give a user a standing `access=admin`
+  when `AUTH_ADMIN_REQUIRE_EXPIRY` is on: that value is withheld, the rest is
+  stored, and the audit trail says so. Attribute changes from OIDC claims now
+  write an `attributes_assigned` audit row with `actor=oidc`.
+- Sign-up and magic-link requests for an email over 254 bytes get the usual
+  answer and are no longer stored. Before, anyone could fill the audit trail
+  with text of any length, unthrottled.
+- Sign-up ignores a display name over 1024 bytes, which it used to store.
+- Account erasure also deletes the address from the magic-link rate limiter,
+  and an hourly sweep deletes the limiter's rows once they are past its window.
+
+### Fixed
+
+- An OIDC sign-in with `AUTH_OIDC_CLAIM_MAP` unset, empty or malformed no
+  longer clears the user's attributes and sessions. A malformed map is logged
+  as an error.
+- A grant duration such as `2é` or `9000000000000000s` is refused with `422`
+  instead of a panic.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

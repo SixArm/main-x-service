@@ -36,7 +36,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::models::auth_rate_limits;
 
@@ -139,9 +139,7 @@ async fn check_at_inner(
     now: DateTime<Utc>,
 ) -> Result<Result<(), RetryAfter>, sqlx::Error> {
     let key = normalize_key(key);
-    // Window start: rows older than this have aged out.
-    let cutoff =
-        now - chrono::Duration::seconds(i64::try_from(WINDOW.as_secs()).unwrap_or(i64::MAX));
+    let cutoff = window_start(now);
 
     let mut txn = db.begin().await?;
 
@@ -173,6 +171,32 @@ async fn check_at_inner(
     auth_rate_limits::insert(&mut txn, &key, now).await?;
     txn.commit().await?;
     Ok(Ok(()))
+}
+
+/// The start of the [`WINDOW`] ending at `now`; older rows have aged out.
+fn window_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    now - chrono::Duration::seconds(i64::try_from(WINDOW.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// Drop every key's rows that have aged out of the window, returning how
+/// many went. A check prunes only its own key, so without this an address
+/// asked about once would be kept for good.
+///
+/// # Errors
+///
+/// Propagates any database error from the `DELETE`.
+pub async fn prune_aged_out(db: &PgPool) -> Result<u64, sqlx::Error> {
+    auth_rate_limits::prune_all(db, window_start(Utc::now())).await
+}
+
+/// Forget `email`, for GDPR erasure. It runs on the caller's connection, so
+/// that it joins the erasure's transaction.
+///
+/// # Errors
+///
+/// Propagates any database error from the `DELETE`.
+pub async fn forget(conn: &mut PgConnection, email: &str) -> Result<(), sqlx::Error> {
+    auth_rate_limits::delete_key(conn, &normalize_key(email)).await
 }
 
 /// Clear all rate-limit state (empty the table). A test-support helper so

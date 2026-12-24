@@ -29,6 +29,9 @@ pub const REDIRECT_URL_ENV: &str = "AUTH_OIDC_REDIRECT_URL";
 /// Inline JSON claim-name → attribute-key map (e.g.
 /// `{"groups":"dept","role":"access"}`).
 /// [`CLAIM_MAP_FILE_ENV`] takes precedence when both are set.
+///
+/// With a map, each sign-in **replaces** the user's attributes with what the
+/// map yields. Unset, empty or invalid, a sign-in leaves them alone.
 pub const CLAIM_MAP_ENV: &str = "AUTH_OIDC_CLAIM_MAP";
 /// Path to a file holding the same JSON shape as [`CLAIM_MAP_ENV`].
 pub const CLAIM_MAP_FILE_ENV: &str = "AUTH_OIDC_CLAIM_MAP_FILE";
@@ -64,8 +67,9 @@ pub struct OidcConfig {
     pub client_secret: String,
     /// This service's own callback URL.
     pub redirect_url: String,
-    /// Claim name → attribute key.
-    pub claim_map: BTreeMap<String, String>,
+    /// Claim name → attribute key. `None` when no usable, non-empty map is
+    /// configured, and a sign-in then leaves the user's attributes alone.
+    pub claim_map: Option<BTreeMap<String, String>>,
     /// Whether an unknown email auto-provisions on first sign-in.
     pub jit_provisioning: bool,
     /// Required `amr` claim values (any one matches, case-insensitive).
@@ -93,7 +97,7 @@ impl OidcConfig {
         let redirect_url = std::env::var(REDIRECT_URL_ENV)
             .ok()
             .filter(|v| !v.is_empty())?;
-        let claim_map = claim_map_from_env().unwrap_or_default();
+        let claim_map = claim_map_from_env();
         let jit_provisioning = std::env::var(JIT_PROVISIONING_ENV)
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let auth_methods =
@@ -178,13 +182,40 @@ fn client_secret_from_env() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// The configured claim map, or `None` when there is none to apply. An
+/// invalid one is logged by its variable's name, never its contents, and is
+/// not taken for an empty map, which would clear every user's attributes.
 fn claim_map_from_env() -> Option<BTreeMap<String, String>> {
-    let raw = if let Ok(path) = std::env::var(CLAIM_MAP_FILE_ENV) {
-        std::fs::read_to_string(path).ok()?
+    let set = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let (variable, raw) = if let Some(path) = set(CLAIM_MAP_FILE_ENV) {
+        (CLAIM_MAP_FILE_ENV, std::fs::read_to_string(path).ok())
     } else {
-        std::env::var(CLAIM_MAP_ENV).ok()?
+        (CLAIM_MAP_ENV, Some(set(CLAIM_MAP_ENV)?))
     };
-    serde_json::from_str(&raw).ok()
+    let map: Option<BTreeMap<String, String>> = raw.and_then(|raw| serde_json::from_str(&raw).ok());
+    if map.is_none() {
+        tracing::error!(
+            variable,
+            "the OIDC claim map is not a readable JSON object of strings; \
+             sign-ins leave user attributes unchanged"
+        );
+    }
+    map.filter(|map| !map.is_empty())
+}
+
+/// Take a standing `access=admin` out of `attrs`, returning whether there was
+/// one. An `access` left with no value goes too.
+pub fn withhold_standing_admin(attrs: &mut BTreeMap<String, Vec<String>>) -> bool {
+    if !crate::models::attribute_grants::contains_admin_grant(attrs) {
+        return false;
+    }
+    if let Some(values) = attrs.get_mut("access") {
+        values.retain(|value| value != "admin");
+        if values.is_empty() {
+            attrs.remove("access");
+        }
+    }
+    true
 }
 
 /// Map an ID token's extra claims into an ABAC attrs map via

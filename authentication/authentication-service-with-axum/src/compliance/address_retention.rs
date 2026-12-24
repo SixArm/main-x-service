@@ -7,6 +7,10 @@
 //! (`super::audit_integrity` leaves `source_ip` out of its pre-image), so
 //! emptying one breaks nothing.
 //!
+//! The same sweep drops the magic-link limiter's rows once they are past its
+//! window ([`rate_limit::prune_aged_out`](crate::rate_limit::prune_aged_out)): each holds an email address, and is
+//! of no use after that.
+//!
 //! One statement per table, so replicas running it together do no harm.
 
 use std::time::Duration;
@@ -14,6 +18,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use crate::models::{auth_events, sessions};
+use crate::rate_limit;
 
 /// The setting, in whole days. `0` keeps nothing past the next sweep.
 pub const RETENTION_ENV: &str = "AUTH_AUDIT_ADDRESS_RETENTION_DAYS";
@@ -43,7 +48,8 @@ pub fn retention_days(raw: Option<&str>) -> Result<i32, String> {
     }
 }
 
-/// Remove addresses older than `days`, returning how many went.
+/// Remove client addresses older than `days`, and rate-limiter rows past the
+/// limiter's window, returning how many went.
 ///
 /// # Errors
 ///
@@ -51,6 +57,7 @@ pub fn retention_days(raw: Option<&str>) -> Result<i32, String> {
 pub async fn scrub(db: &PgPool, days: i32) -> Result<u64, sqlx::Error> {
     let mut rows = auth_events::Model::scrub_source_ip_older_than(db, days).await?;
     rows += sessions::Model::scrub_source_ip_older_than(db, days).await?;
+    rows += rate_limit::prune_aged_out(db).await?;
     Ok(rows)
 }
 
@@ -60,7 +67,11 @@ async fn run(db: PgPool, days: i32) {
         ticker.tick().await;
         match scrub(&db, days).await {
             Ok(0) => {}
-            Ok(rows) => tracing::info!(rows, days, "client addresses removed"),
+            Ok(rows) => tracing::info!(
+                rows,
+                days,
+                "client addresses and aged-out rate-limit rows removed"
+            ),
             Err(error) => tracing::error!(%error, "client address sweep failed"),
         }
     }

@@ -447,6 +447,25 @@ async fn revoke_attribute_grant_early_and_reject_missing_reason() {
             .await;
         assert_eq!(bad.status_code(), 422);
 
+        // A duration no date can hold, or cut inside a character -> 422.
+        for expires_in in ["2é", "9000000000000000s"] {
+            let (k, v) = auth_header(&admin_token);
+            let bad = request
+                .post(&format!(
+                    "/api/auth/admin/users/{target_pid}/attribute-grants"
+                ))
+                .add_header(k, v)
+                .json(&serde_json::json!({
+                    "key": "access",
+                    "values": ["admin"],
+                    "expires_in": expires_in,
+                    "approver": "siro@nhs.wales",
+                    "reason": "CHG-1001"
+                }))
+                .await;
+            assert_eq!(bad.status_code(), 422, "{expires_in}");
+        }
+
         // Valid grant -> 201.
         let (k, v) = auth_header(&admin_token);
         let create = request

@@ -377,12 +377,12 @@ pub fn parse_duration_secs(raw: &str) -> Result<i64, String> {
             "invalid duration `{raw}`: expected `<positive-int><s|m|h|d>`, e.g. `2h`"
         ));
     }
-    let unit = trimmed
-        .chars()
-        .last()
+    let mut chars = trimmed.chars();
+    let unit = chars
+        .next_back()
         .map(|c| c.to_ascii_lowercase())
         .ok_or_else(|| format!("invalid duration `{raw}`"))?;
-    let amount_str = &trimmed[..trimmed.len() - 1];
+    let amount_str = chars.as_str();
     if !amount_str.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!(
             "invalid duration `{raw}`: expected digits followed by s, m, h, or d"
@@ -410,6 +410,11 @@ pub fn parse_duration_secs(raw: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("duration `{raw}` overflows maximum supported TTL"))
 }
 
+/// `secs` after `now`, or `None` when no date can hold it.
+fn seconds_after(now: DateTime<FixedOffset>, secs: i64) -> Option<DateTime<FixedOffset>> {
+    now.checked_add_signed(Duration::try_seconds(secs)?)
+}
+
 /// Resolve grant expiration from mutually exclusive `expires_in` or
 /// `expires_at` (RFC 3339), rejecting past timestamps and anything above
 /// `max_ttl_secs` when configured.
@@ -417,7 +422,8 @@ pub fn parse_duration_secs(raw: &str) -> Result<i64, String> {
 /// # Errors
 ///
 /// When neither or both are supplied, the value fails to parse, is not in the
-/// future relative to `now`, or exceeds `max_ttl_secs`.
+/// future relative to `now`, is beyond the last date that can be represented,
+/// or exceeds `max_ttl_secs`.
 pub fn resolve_expiry(
     now: DateTime<FixedOffset>,
     expires_in: Option<&str>,
@@ -436,7 +442,8 @@ pub fn resolve_expiry(
         }
         (Some(dur), None) => {
             let secs = parse_duration_secs(dur)?;
-            now + Duration::seconds(secs)
+            seconds_after(now, secs)
+                .ok_or_else(|| format!("duration `{dur}` is beyond the last supported date"))?
         }
         (None, Some(ts)) => DateTime::parse_from_rfc3339(ts)
             .map_err(|e| format!("invalid `expires_at` timestamp `{ts}`: {e}"))?,
@@ -446,7 +453,7 @@ pub fn resolve_expiry(
         return Err("grant expiry must be in the future".to_string());
     }
     if let Some(max_secs) = max_ttl_secs
-        && resolved > now + Duration::seconds(max_secs)
+        && seconds_after(now, max_secs).is_some_and(|latest| resolved > latest)
     {
         return Err(format!(
             "grant expiry exceeds configured maximum TTL of {max_secs}s ({MAX_GRANT_TTL_ENV})"
@@ -576,6 +583,32 @@ mod tests {
             assert!(parse_duration_secs(trimmed_bad).is_err(), "{bad:?}");
         }
         assert_eq!(parse_duration_secs("2m "), Ok(120));
+    }
+
+    /// A unit that is not one byte long is refused, not sliced through.
+    #[test]
+    fn parse_duration_secs_refuses_a_multibyte_unit() {
+        for bad in ["2é", "é", "2時", "é2h", "２h"] {
+            assert!(parse_duration_secs(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// An expiry beyond the last representable date is refused, whichever
+    /// limit it passes, and an unreachable TTL cap refuses nothing.
+    #[test]
+    fn resolve_expiry_refuses_an_unrepresentable_date() {
+        let now = utc(2026, 12, 2, 12, 0);
+        for bad in ["9000000000000000s", "9223372036854775807s", "100000000000d"] {
+            assert!(resolve_expiry(now, Some(bad), None, None).is_err(), "{bad}");
+            assert!(
+                resolve_expiry(now, Some(bad), None, Some(3_600)).is_err(),
+                "{bad} with a cap"
+            );
+        }
+        assert_eq!(
+            resolve_expiry(now, Some("2h"), None, Some(i64::MAX)),
+            Ok(utc(2026, 12, 2, 14, 0))
+        );
     }
 
     #[test]

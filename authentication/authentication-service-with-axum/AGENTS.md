@@ -232,7 +232,7 @@ config/                    development/production/test yaml (keys/ holds only a 
 | `AUTH_OIDC_CLIENT_SECRET` | — | This service's client secret, inline. `AUTH_OIDC_CLIENT_SECRET_FILE` takes precedence when both are set. |
 | `AUTH_OIDC_CLIENT_SECRET_FILE` | — | Path form of the above. |
 | `AUTH_OIDC_REDIRECT_URL` | — | This service's own callback URL, registered with the IdP (`.../api/auth/oidc/callback`). |
-| `AUTH_OIDC_CLAIM_MAP` | — | Inline JSON claim-name → attribute-key map (e.g. `{"groups":"dept"}`); every mapped key/value still passes through `AUTH_ATTRIBUTE_VOCABULARY` exactly as a CLI/admin-API assignment would. `AUTH_OIDC_CLAIM_MAP_FILE` takes precedence when both are set. |
+| `AUTH_OIDC_CLAIM_MAP` | — | Inline JSON claim-name → attribute-key map (e.g. `{"groups":"dept"}`); every mapped key/value still passes through `AUTH_ATTRIBUTE_VOCABULARY` exactly as a CLI/admin-API assignment would, and `AUTH_ADMIN_REQUIRE_EXPIRY` withholds a mapped `access=admin`. With a map, each sign-in replaces the user's attributes; unset, empty or invalid (logged as an error), it leaves them alone. `AUTH_OIDC_CLAIM_MAP_FILE` takes precedence when both are set. |
 | `AUTH_OIDC_CLAIM_MAP_FILE` | — | Path form of the above. |
 | `AUTH_OIDC_JIT_PROVISIONING` | off | `1`/`true` ⇒ a first successful federated sign-in for an unknown email auto-creates a passwordless account. Default **off** — the safer of §7a's two documented leans (an IdP should not silently control account creation); a deployment opts in explicitly. |
 

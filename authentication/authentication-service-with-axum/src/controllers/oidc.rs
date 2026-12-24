@@ -55,6 +55,7 @@
 //! account creation, which a deployment should opt into, not inherit.
 
 use axa::extract::Query;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -74,7 +75,7 @@ use openidconnect::{
 use serde::{Deserialize, Serialize};
 
 use crate::controllers::auth::{allowed_frontends, choose_frontend, default_frontend};
-use crate::models::{auth_events::Model as AuthEvent, sessions, users};
+use crate::models::{attribute_grants, auth_events::Model as AuthEvent, sessions, users};
 use crate::oidc::OidcConfig;
 
 /// Short-lived flow-state cookie: carries the CSRF state, nonce, and
@@ -320,6 +321,71 @@ async fn find_or_provision_user(
     }
 }
 
+/// **Replace** `user`'s attributes with what `claim_map` yields from the ID
+/// token's claims, under the rules an operator's assignment follows: with
+/// `AUTH_ADMIN_REQUIRE_EXPIRY` on, a standing `access=admin` is withheld (the
+/// rest is stored and the sign-in goes on), and a change is audited as
+/// `attributes_assigned`.
+async fn assign_mapped_attributes(
+    ctx: &AppContext,
+    user: users::Model,
+    raw_claims: &serde_json::Value,
+    claim_map: &BTreeMap<String, String>,
+    source_ip: Option<&str>,
+) -> Result<users::Model> {
+    let (mut attrs, skipped_claims) = crate::oidc::map_claims(raw_claims, claim_map);
+    if !skipped_claims.is_empty() {
+        tracing::warn!(
+            claims = ?skipped_claims,
+            "OIDC claim mapping skipped one or more configured claims"
+        );
+    }
+    let require_expiry =
+        attribute_grants::require_expiry_from_env().map_err(|e| Error::string(&e))?;
+    if require_expiry && crate::oidc::withhold_standing_admin(&mut attrs) {
+        tracing::warn!(
+            user_pid = %user.pid,
+            "OIDC claims map to a standing access=admin, withheld because \
+             AUTH_ADMIN_REQUIRE_EXPIRY is on"
+        );
+        AuthEvent::record_best_effort(
+            &ctx.db,
+            "oidc_sign_in",
+            Some(&user.email),
+            Some(user.pid),
+            Some("standing_admin_withheld"),
+            source_ip,
+        )
+        .await;
+    }
+
+    let attributes = users::attributes_to_value(&attrs);
+    let changed = user.attributes != attributes;
+    let updated = user
+        .set_attributes(&ctx.db, attributes)
+        .await
+        .map_err(|e| Error::string(&e.to_string()))?;
+    // SEC-A8 (same reasoning as the admin-API attribute path): a live
+    // session already snapshotted the OLD attrs, so revoke before the
+    // bridge can lead to a new one being established.
+    sessions::Model::revoke_all_for_user(&ctx.db, updated.pid)
+        .await
+        .map_err(|e| Error::string(&e.to_string()))?;
+    if changed {
+        AuthEvent::record_attribute_assignment_best_effort(
+            &ctx.db,
+            Some(&updated.email),
+            updated.pid,
+            "replace",
+            None,
+            "oidc",
+            source_ip,
+        )
+        .await;
+    }
+    Ok(updated)
+}
+
 /// Bridge the now-verified `IdP` identity onto the front end's own
 /// origin by minting a single-use, short-lived magic-link token
 /// ([`users::Model::create_magic_link`] — SEC-A9 hash-at-rest, SEC-A4
@@ -432,27 +498,14 @@ async fn callback(
             "multi-factor authentication is required by this deployment",
         ));
     }
-    let (attrs, skipped_claims) = crate::oidc::map_claims(&raw_claims, &config.claim_map);
-    if !skipped_claims.is_empty() {
-        tracing::warn!(
-            claims = ?skipped_claims,
-            "OIDC claim mapping skipped one or more configured claims"
-        );
+
+    let mut user = find_or_provision_user(&ctx, &email, &config, source_ip.as_deref()).await?;
+    if let Some(claim_map) = &config.claim_map {
+        user = assign_mapped_attributes(&ctx, user, &raw_claims, claim_map, source_ip.as_deref())
+            .await?;
     }
 
-    let user = find_or_provision_user(&ctx, &email, &config, source_ip.as_deref()).await?;
-    let updated = user
-        .set_attributes(&ctx.db, users::attributes_to_value(&attrs))
-        .await
-        .map_err(|e| Error::string(&e.to_string()))?;
-    // SEC-A8 (same reasoning as the admin-API attribute path): a live
-    // session already snapshotted the OLD attrs, so revoke before the
-    // bridge below can lead to a new one being established.
-    sessions::Model::revoke_all_for_user(&ctx.db, updated.pid)
-        .await
-        .map_err(|e| Error::string(&e.to_string()))?;
-
-    let response = bridge_to_frontend(&ctx, &updated, &frontend, source_ip.as_deref()).await?;
+    let response = bridge_to_frontend(&ctx, &user, &frontend, source_ip.as_deref()).await?;
     Ok(response)
 }
 

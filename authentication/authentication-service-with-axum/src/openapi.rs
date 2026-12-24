@@ -154,9 +154,12 @@ fn auth_paths() -> Value {
                 "get": {
                     "tags": ["audit"],
                     "summary": "Recent authentication events (system-wide audit trail)",
-                    "description": "Newest-first authentication audit events (signup, magic-link request/redeem, signout, account_erased), capped at 100. Rows carry the event name, normalised email, subject pid, and an outcome marker — never tokens or secrets. Deliberately unauthenticated (mirrors the family /audit/recent pattern); the GDPR right-of-access requirement is met by the bearer-gated per-subject /api/auth/account/audit instead.",
+                    "description": "Newest-first authentication audit events (signup, magic-link request/redeem, signout, account_erased), capped at 100. Rows carry the event name, normalised email, subject pid, and an outcome marker — never tokens or secrets. Requires access=admin, because the rows name accounts; a subject reads their own through /api/auth/account/audit.",
+                    "security": [{ "bearer": [] }],
                     "responses": {
-                        "200": { "description": "Recent auth events", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/AuthEvent" } } } } }
+                        "200": { "description": "Recent auth events", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/AuthEvent" } } } } },
+                        "401": { "description": "Missing or invalid bearer token" },
+                        "403": { "description": "The caller does not hold access=admin" }
                     }
                 }
             }
@@ -182,7 +185,7 @@ fn account_paths() -> Value {
                 "get": {
                     "tags": ["account"],
                     "summary": "GDPR right of access — the subject's own audit trail",
-                    "description": "Returns only the authenticated subject's own auth_events rows (matched by pid or email), newest first — the bearer-gated, per-subject counterpart to the open system-wide /api/auth/audit/recent.",
+                    "description": "Returns only the authenticated subject's own auth_events rows (matched by pid or email), newest first — the bearer-gated, per-subject counterpart to the admin-only /api/auth/audit/recent.",
                     "security": [{ "bearer": [] }],
                     "responses": {
                         "200": { "description": "The subject's audit events", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/AccountAuditExport" } } } } },
@@ -538,7 +541,8 @@ mod tests {
         assert!(paths["/api/auth/magic-link/{token}"]["get"].is_object());
         assert!(paths["/api/auth/me"]["get"].is_object());
         assert!(paths["/api/auth/signout"]["post"].is_object());
-        assert!(paths["/api/auth/audit/recent"]["get"].is_object());
+        let recent = &paths["/api/auth/audit/recent"]["get"];
+        assert!(recent["security"].is_array() && recent["responses"]["403"].is_object());
         assert!(paths["/api/auth/account/export"]["get"].is_object());
         assert!(paths["/api/auth/account/audit"]["get"].is_object());
         assert!(paths["/api/auth/account"]["delete"].is_object());

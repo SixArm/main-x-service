@@ -44,6 +44,33 @@ pub async fn prune(
     Ok(())
 }
 
+/// Drop every request older than `cutoff`, whatever its key.
+///
+/// # Errors
+///
+/// When the statement fails.
+pub async fn prune_all(db: &PgPool, cutoff: DateTime<Utc>) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query!(
+        "DELETE FROM auth_rate_limits WHERE requested_at < $1",
+        cutoff,
+    )
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+/// Drop every request this key has recorded.
+///
+/// # Errors
+///
+/// When the statement fails.
+pub async fn delete_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM auth_rate_limits WHERE email_key = $1", key)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// How many requests this key has recorded, and the oldest of them.
 /// `count(*)` always returns one row: `(0, None)` for an unseen key.
 ///

@@ -133,7 +133,10 @@ removed templates — it renders from the `src/i18n.rs` catalog (§6.11).
    enumeration). The optional `locale` (BCP-47; `en` / `cy`; unknown or
    absent ⇒ `en`) selects only the **language of the magic-link email**;
    it never changes the response shape, so the anti-enumeration contract
-   holds (see §6.11).
+   holds (see §6.11). An `email` over 254 bytes, the longest that can be
+   delivered to, gets the same `200` and nothing else: it is not rate-limited
+   (§6.7), audited or stored, so an unauthenticated caller cannot fill the
+   database with one. §6.2 does the same.
 2. `POST /api/auth/magic-link {email, locale?}` — issue a magic link for
    an existing account. Always `200`. `locale` behaves exactly as in
    §6.1.
@@ -197,6 +200,9 @@ single-use (cleared on consumption).
    sliding-window behaviour is verified by DB-gated tests. A DB error fails
    open (the request is allowed) — the surrounding handler needs the DB
    anyway, so failing closed would only lock out legitimate sign-ins.
+   Each row holds an email address, so rows past the window are deleted by
+   the hourly address-retention sweep, and erasure (§6.9) deletes the
+   subject's.
 
 8. `GET /api-docs/openapi.json` + `GET /swagger-ui` — the hand-written
    OpenAPI 3 document and a Swagger UI page.
@@ -213,7 +219,8 @@ single-use (cleared on consumption).
      `/audit/recent`, §12).
    - `DELETE /api/auth/account` (session cookie, CSRF-protected) —
      **right to erasure** (Art. 17): soft-delete + anonymise the `users`
-     row (stamp `deleted_at`, tombstone `email`/`name`), revoke all the
+     row (stamp `deleted_at`, tombstone `email`/`name`), remove the
+     address from `auth_events` and `auth_rate_limits`, revoke all the
      subject's sessions, and record an `account_erased` audit row. After
      erasure `/me` and the export treat the subject as gone (`401`); any
      already-minted PASETO expires within its ~5-min TTL. Idempotent.
@@ -286,8 +293,20 @@ single-use (cleared on consumption).
       earliest grant expiry, and `compliance::attribute_grant_expiry`
       sweeps due grants on `AUTH_ATTRIBUTE_GRANT_SWEEP_SECS` (default 30s)
       to mark them expired, revoke live sessions, and audit `op=expire`.
+      An expiry that is malformed, or beyond the last date the service can
+      represent, is refused (`422` over HTTP).
       Until assigned, users hold `{}` and are read-only under the
       family's default policy.
+    - **OIDC claims** (`oidc` feature) are the third source. With a valid,
+      non-empty `AUTH_OIDC_CLAIM_MAP[_FILE]`, each sign-in **replaces** the
+      user's permanent attributes with what the map yields, and a change
+      writes an `attributes_assigned` row with `actor=oidc`. With
+      `AUTH_ADMIN_REQUIRE_EXPIRY=true` a mapped `access=admin` is withheld,
+      the rest is stored, the sign-in goes on, and an `oidc_sign_in` row
+      records `standing_admin_withheld`. With no map, or an empty one, a
+      sign-in leaves the attributes and live sessions alone. An invalid map
+      (bad JSON, or an unreadable file) does the same and is logged as an
+      error that names the variable and never its contents.
 
 13. **Keyed integrity verification** (`src/compliance/`, landed
     2026-07-28 — see §13 for the doc-catch-up note). `GET
@@ -602,7 +621,8 @@ catalog.
 - *Right to erasure (Art. 17)* — `DELETE /api/auth/account` (bearer)
   **soft-deletes + anonymises**: stamp `users.deleted_at`, replace
   `email` with a `pid`-keyed unroutable tombstone
-  (`deleted+<pid>@invalid`) and `name` with `"deleted user"`, revoke all
+  (`deleted+<pid>@invalid`) and `name` with `"deleted user"`, remove the
+  address from `auth_events` and `auth_rate_limits`, revoke all
   the subject's sessions, and record an `account_erased` audit row. The
   row survives so referential history and the audit trail keep their
   integrity (erasure is anonymisation, not deletion). Every read path
@@ -625,6 +645,24 @@ per-subject `GET /api/auth/account/audit` — a subject's own trail reachable
 only by that subject.
 
 ## 13. Tasks (live work queue)
+
+- [x] **2026-12-24 — Five audit defects in sign-in and attribute handling.**
+      Each has a test that failed before its fix.
+      1. OIDC claims skipped `AUTH_ADMIN_REQUIRE_EXPIRY` and the
+         `attributes_assigned` audit row (§6.12):
+         `callback_withholds_a_standing_admin_and_audits_the_assignment`.
+      2. An unset or malformed `AUTH_OIDC_CLAIM_MAP` cleared the user's
+         attributes at sign-in (§6.12):
+         `callback_leaves_attributes_alone_without_a_usable_claim_map`.
+      3. Erasure left the address in `auth_rate_limits`, and nothing pruned
+         an address asked about once (§6.7, §6.9):
+         `erasure_removes_the_address_from_the_rate_limiter`,
+         `the_sweep_drops_rate_limiter_rows_past_the_window`.
+      4. The issuance endpoints stored an `email` of any length (§6.1):
+         `an_overlong_email_is_answered_as_usual_and_stored_nowhere`.
+      5. A grant duration with a multi-byte unit, or past the last date,
+         panicked (§6.12): two unit tests in `src/models/attribute_grants.rs`
+         and `revoke_attribute_grant_early_and_reject_missing_reason`.
 
 - [x] **2026-11-20 — SEC-A1 follow-up: the boot check loads the seed.**
       `ensure_signing_seed` checked only that `TOKEN_PRIVATE_KEY_SEED` or

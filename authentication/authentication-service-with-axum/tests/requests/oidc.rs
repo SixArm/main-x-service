@@ -155,6 +155,8 @@ fn clear_oidc_env() {
         std::env::remove_var("AUTH_OIDC_JIT_PROVISIONING");
         std::env::remove_var("AUTH_OIDC_REQUIRED_AMR");
         std::env::remove_var("AUTH_OIDC_REQUIRED_ACR");
+        std::env::remove_var("AUTH_OIDC_CLAIM_MAP_FILE");
+        std::env::remove_var("AUTH_ADMIN_REQUIRE_EXPIRY");
     }
 }
 
@@ -513,6 +515,17 @@ async fn callback_for(
     stub: &StubState,
     email: &str,
 ) -> axum_test::TestResponse {
+    callback_with_claims(request, issuer, stub, email, json!({})).await
+}
+
+/// [`callback_for`], with `extra` claims in the ID token.
+async fn callback_with_claims(
+    request: &TestServer,
+    issuer: &str,
+    stub: &StubState,
+    email: &str,
+    extra: Value,
+) -> axum_test::TestResponse {
     let login = request.get("/api/auth/oidc/login").await;
     let location = login.header("location").to_str().unwrap().to_string();
     let query: std::collections::HashMap<_, _> = url::Url::parse(&location)
@@ -529,11 +542,14 @@ async fn callback_for(
         .unwrap()
         .to_string();
     let now = chrono::Utc::now().timestamp();
-    let claims = json!({
+    let mut claims = json!({
         "iss": issuer, "sub": "idp-subject-jit", "aud": "test-client",
         "exp": now + 300, "iat": now, "nonce": query["nonce"],
         "email": email, "email_verified": true,
     });
+    for (name, value) in extra.as_object().expect("extra claims are an object") {
+        claims[name] = value.clone();
+    }
     *stub.id_token.lock().expect("lock") = Some(sign_id_token(&claims, "test-kid"));
     request
         .get(&format!(
@@ -697,6 +713,155 @@ async fn callback_enforces_required_amr_mfa_and_audits_refusal() {
         // 2. Multi-factor `["pwd", "mfa"]` succeeds and redirects to /verify bridge.
         let allowed = complete_with_amr(json!(["pwd", "mfa"])).await;
         assert_eq!(allowed.status_code(), 303, "{}", allowed.text());
+    })
+    .await;
+    clear_oidc_env();
+}
+
+/// The details of the `event` audit rows, newest first.
+async fn audited(ctx: &axa::AppContext, event: &str) -> Vec<String> {
+    authentication_service::models::auth_events::Model::recent(&ctx.db, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.event == event)
+        .filter_map(|e| e.detail)
+        .collect()
+}
+
+/// `AUTH_ADMIN_REQUIRE_EXPIRY` holds for an identity provider too: a mapped
+/// `access=admin` is withheld and the rest is stored. A change of
+/// attributes is audited once, and signing in again unchanged is not.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test --features oidc -- --ignored`"]
+async fn callback_withholds_a_standing_admin_and_audits_the_assignment() {
+    use authentication_service::models::users;
+
+    let (issuer, stub) = serve_stub_idp().await;
+    set_oidc_env(
+        &issuer,
+        "http://localhost:3000/api/auth/oidc/callback",
+        Some(r#"{"role":"access","dept":"dept"}"#),
+        false,
+    );
+    // SAFETY: see `set_oidc_env`; `#[serial]` prevents cross-test races.
+    unsafe {
+        std::env::set_var("AUTH_ADMIN_REQUIRE_EXPIRY", "true");
+    }
+    request::<App, _, _>(|request, ctx| async move {
+        let email = "idp.admin@example.com";
+        users::Model::create_passwordless(&ctx.db, email, "IdP Admin")
+            .await
+            .expect("seed user");
+        let claims = json!({ "role": ["admin", "write"], "dept": "cardiology" });
+
+        let response = callback_with_claims(&request, &issuer, &stub, email, claims.clone()).await;
+        assert_eq!(response.status_code(), 303, "{}", response.text());
+        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+        assert_eq!(
+            user.attributes,
+            json!({ "access": ["write"], "dept": ["cardiology"] })
+        );
+        assert_eq!(
+            audited(&ctx, "attributes_assigned").await,
+            ["op=replace actor=oidc"]
+        );
+        assert!(
+            audited(&ctx, "oidc_sign_in")
+                .await
+                .contains(&"standing_admin_withheld".to_string())
+        );
+
+        // The same claims again change nothing, so no second row.
+        let response = callback_with_claims(&request, &issuer, &stub, email, claims).await;
+        assert_eq!(response.status_code(), 303, "{}", response.text());
+        assert_eq!(audited(&ctx, "attributes_assigned").await.len(), 1);
+
+        // Admin alone leaves no empty `access` key behind.
+        let claims = json!({ "role": "admin", "dept": "cardiology" });
+        let response = callback_with_claims(&request, &issuer, &stub, email, claims.clone()).await;
+        assert_eq!(response.status_code(), 303, "{}", response.text());
+        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+        assert_eq!(user.attributes, json!({ "dept": ["cardiology"] }));
+
+        // Without the policy the same claim is stored, and audited.
+        // SAFETY: as above.
+        unsafe {
+            std::env::set_var("AUTH_ADMIN_REQUIRE_EXPIRY", "false");
+        }
+        let response = callback_with_claims(&request, &issuer, &stub, email, claims).await;
+        assert_eq!(response.status_code(), 303, "{}", response.text());
+        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+        assert_eq!(
+            user.attributes,
+            json!({ "access": ["admin"], "dept": ["cardiology"] })
+        );
+        assert_eq!(audited(&ctx, "attributes_assigned").await.len(), 3);
+    })
+    .await;
+    clear_oidc_env();
+}
+
+/// With no usable claim map (unset, blank, empty, malformed, or a file
+/// that cannot be read) a sign-in leaves the operator's attributes and the
+/// user's live sessions alone.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test --features oidc -- --ignored`"]
+async fn callback_leaves_attributes_alone_without_a_usable_claim_map() {
+    use authentication_service::models::{sessions, users};
+
+    let (issuer, stub) = serve_stub_idp().await;
+    request::<App, _, _>(|request, ctx| async move {
+        let email = "operator.assigned@example.com";
+        let assigned = json!({ "access": ["write"], "dept": ["oncology"] });
+        let user = users::Model::create_passwordless(&ctx.db, email, "Assigned")
+            .await
+            .expect("seed user")
+            .set_attributes(&ctx.db, assigned.clone())
+            .await
+            .expect("operator assigns attributes");
+        sessions::Model::issue(&ctx.db, "live-session", user.pid, None, None, json!({}))
+            .await
+            .expect("a live session");
+
+        let missing_file = "/nonexistent/claim-map.json";
+        for (map, map_file) in [
+            (None, None),
+            (Some(" "), None),
+            (Some("{}"), None),
+            (Some("{not json"), None),
+            (Some(r#"{"dept":["dept"]}"#), None),
+            (Some(r#"{"dept":"dept"}"#), Some(missing_file)),
+        ] {
+            set_oidc_env(
+                &issuer,
+                "http://localhost:3000/api/auth/oidc/callback",
+                map,
+                false,
+            );
+            if let Some(path) = map_file {
+                // SAFETY: see `set_oidc_env`.
+                unsafe {
+                    std::env::set_var("AUTH_OIDC_CLAIM_MAP_FILE", path);
+                }
+            }
+            let claims = json!({ "dept": "cardiology" });
+            let response = callback_with_claims(&request, &issuer, &stub, email, claims).await;
+            assert_eq!(response.status_code(), 303, "{map:?}: {}", response.text());
+            let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+            assert_eq!(user.attributes, assigned, "{map:?} {map_file:?}");
+            assert!(
+                sessions::Model::find_all_by_user_pid(&ctx.db, user.pid)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(sessions::Model::is_active),
+                "{map:?} {map_file:?}: sessions stay live"
+            );
+        }
+        assert!(audited(&ctx, "attributes_assigned").await.is_empty());
     })
     .await;
     clear_oidc_env();
