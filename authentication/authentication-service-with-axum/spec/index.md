@@ -220,7 +220,8 @@ single-use (cleared on consumption).
    - `DELETE /api/auth/account` (session cookie, CSRF-protected) —
      **right to erasure** (Art. 17): soft-delete + anonymise the `users`
      row (stamp `deleted_at`, tombstone `email`/`name`), remove the
-     address from `auth_events` and `auth_rate_limits`, revoke all the
+     address from `auth_events` and `auth_rate_limits`, clear the subject
+     from the free text of attribute grants (§12), revoke all the
      subject's sessions, and record an `account_erased` audit row. After
      erasure `/me` and the export treat the subject as gone (`401`); any
      already-minted PASETO expires within its ~5-min TTL. Idempotent.
@@ -299,14 +300,27 @@ single-use (cleared on consumption).
       family's default policy.
     - **OIDC claims** (`oidc` feature) are the third source. With a valid,
       non-empty `AUTH_OIDC_CLAIM_MAP[_FILE]`, each sign-in **replaces** the
-      user's permanent attributes with what the map yields, and a change
-      writes an `attributes_assigned` row with `actor=oidc`. With
+      user's permanent attributes with what the map yields: a claim the token
+      leaves out removes the attribute it maps to. A change is stored and the
+      user's live sessions revoked in one transaction, and it writes an
+      `attributes_assigned` row with `actor=oidc`. A sign-in that yields the
+      values the user already has, in any order, writes nothing and revokes
+      nothing. With
       `AUTH_ADMIN_REQUIRE_EXPIRY=true` a mapped `access=admin` is withheld,
       the rest is stored, the sign-in goes on, and an `oidc_sign_in` row
       records `standing_admin_withheld`. With no map, or an empty one, a
       sign-in leaves the attributes and live sessions alone. An invalid map
       (bad JSON, or an unreadable file) does the same and is logged as an
       error that names the variable and never its contents.
+      A readable map in which **no** attribute key is usable (each is
+      malformed, reserved, or not in `AUTH_ATTRIBUTE_VOCABULARY`) **refuses
+      the sign-in**: `500`, an `oidc_sign_in` row with
+      `claim_map_unusable`, and no change to accounts, attributes or
+      sessions. Such a map shows the deployment means the provider to decide
+      attributes but cannot say what they are. Applying it would clear an
+      operator's assignments, and ignoring it would keep a privilege the
+      provider may have withdrawn. A map with at least one usable key is
+      applied, and each unusable key is logged and yields nothing.
 
 13. **Keyed integrity verification** (`src/compliance/`, landed
     2026-07-28 — see §13 for the doc-catch-up note). `GET
@@ -623,7 +637,13 @@ catalog.
   `email` with a `pid`-keyed unroutable tombstone
   (`deleted+<pid>@invalid`) and `name` with `"deleted user"`, remove the
   address from `auth_events` and `auth_rate_limits`, revoke all
-  the subject's sessions, and record an `account_erased` audit row. The
+  the subject's sessions, and record an `account_erased` audit row. An
+  attribute grant's `approver` and `reason` are free text, kept in
+  `attribute_grants` and in the `detail` of its `attributes_assigned` row.
+  In the same transaction the subject's email is replaced there with
+  `"deleted user"` in every row, and their name in their own rows. A name in
+  another person's row stays, because it may be a namesake's. A scrubbed audit
+  row no longer matches its digests, as for the `email` column. The
   row survives so referential history and the audit trail keep their
   integrity (erasure is anonymisation, not deletion). Every read path
   (`/me`, export) treats a `deleted_at` user as gone (`401`), even while
@@ -645,6 +665,23 @@ per-subject `GET /api/auth/account/audit` — a subject's own trail reachable
 only by that subject.
 
 ## 13. Tasks (live work queue)
+
+- [x] **2026-12-24 — OIDC attribute changes and erasure (UPD-7).** Each has a
+      test that failed before its fix.
+      1. Every OIDC sign-in with a claim map revoked the user's other
+         sessions, changed or not (§6.12):
+         `callback_revokes_sessions_only_when_the_attributes_change`.
+      2. A claim map with no usable attribute key cleared the user's
+         attributes (§6.12):
+         `callback_refuses_a_claim_map_with_no_usable_attribute`.
+      3. Erasure left the subject's email and name in the free text of
+         attribute grants and their audit rows (§12):
+         `erasure_removes_the_subject_from_grant_free_text`,
+         `erasure_leaves_the_audit_actor_alone`.
+      4. Signing out with an erased account's bearer wrote the email back into
+         the audit trail:
+         `signing_out_after_erasure_does_not_record_the_email_again`.
+      5. `cargo doc --features oidc` failed on two links in `src/oidc.rs`.
 
 - [x] **2026-12-24 — Five audit defects in sign-in and attribute handling.**
       Each has a test that failed before its fix.

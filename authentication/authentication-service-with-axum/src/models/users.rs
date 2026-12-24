@@ -774,9 +774,10 @@ impl Model {
     /// - Returns an error if the database update fails.
     pub async fn set_attributes(
         self,
-        db: &PgPool,
+        db: impl Into<axa::postgres_sqlx::Db<'_>>,
         attributes: serde_json::Value,
     ) -> ModelResult<Model> {
+        let mut conn = db.into().acquire().await?;
         validate(&self.name, &self.email)?;
         let row = sqlx::query_as!(
             Self,
@@ -794,7 +795,7 @@ impl Model {
             self.id,
             attributes,
         )
-        .fetch_optional(db)
+        .fetch_optional(&mut *conn)
         .await?;
         updated(row)
     }

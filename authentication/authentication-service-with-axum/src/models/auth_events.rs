@@ -348,6 +348,48 @@ impl Model {
         Ok(res.rows_affected())
     }
 
+    /// GDPR erasure: take the subject's email, and in their own rows their
+    /// name, out of the approver and reason an attribute assignment records in
+    /// `detail`. What was done, to which key and by whom stays as it was.
+    ///
+    /// # Errors
+    ///
+    /// When an update fails.
+    pub async fn scrub_subject_detail(
+        db: impl Into<axa::postgres_sqlx::Db<'_>>,
+        user_pid: Uuid,
+        email: &str,
+        name: &str,
+    ) -> ModelResult<()> {
+        let mut conn = db.into().acquire().await?;
+        // The free text is quoted as JSON, so look for it as JSON writes it.
+        let quoted = |text: &str| {
+            let json = serde_json::Value::from(text).to_string();
+            json[1..json.len() - 1].to_string()
+        };
+        let patterns = super::erasure_patterns(user_pid, &quoted(email), &quoted(name));
+        for (whose, pattern) in patterns {
+            sqlx::query!(
+                r#"UPDATE auth_events AS e
+                   SET detail = regexp_replace(e.detail, $2, $3, t.start, 0, 'i')
+                   FROM (SELECT id, COALESCE(NULLIF(strpos(detail, ' approver="'), 0),
+                                             strpos(detail, ' reason="')) AS start
+                         FROM auth_events
+                         WHERE event = $4
+                           AND ($1::uuid IS NULL OR user_pid = $1)
+                           AND detail ~* $2) AS t
+                   WHERE e.id = t.id AND t.start > 0"#,
+                whose,
+                pattern,
+                super::users::TOMBSTONE_NAME,
+                ATTRIBUTES_ASSIGNED,
+            )
+            .execute(&mut *conn)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Empty `source_ip` on every row older than `days` (the address
     /// retention sweep, `crate::compliance::address_retention`). The
     /// column is outside the integrity pre-image, so the rows still

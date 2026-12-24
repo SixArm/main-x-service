@@ -88,7 +88,7 @@ alongside OIDC in the same pass.
 | GET | `/api/auth/audit/recent` | Admin | System-wide authentication audit trail (newest 100). `401` no/invalid token, `403` unless `access=admin` (SEC-A2 — the rows carry emails, an enumeration oracle if left open). |
 | GET | `/api/auth/account/export` | Session | GDPR right of access: the subject's data (`users` + `sessions` + `auth_events`). |
 | GET | `/api/auth/account/audit` | Session | GDPR right of access: the subject's own audit trail. |
-| DELETE | `/api/auth/account` | Session | GDPR right to erasure: soft-delete + anonymise + revoke sessions + audit. |
+| DELETE | `/api/auth/account` | Session | GDPR right to erasure: soft-delete + anonymise + clear the email and name from grants and audit rows + revoke sessions + audit. |
 | GET | `/api/auth/admin/users/{pid}/attributes` | Admin | Show a user's ABAC subject attributes. `403` unless the caller carries `access=admin`. |
 | PUT | `/api/auth/admin/users/{pid}/attributes` | Admin | Replace a user's ABAC attribute map (body `{ "attributes": { … } }`); validates keys/values, writes an `attributes_assigned` audit row. |
 | GET | `/api/compliance/audit/verify` | Bearer | Recompute SHA-256/SHA-3/MAC digests over `auth_events` rows; reports any row whose content no longer matches what was stored. Any authenticated caller (not admin-gated — see note). |
@@ -232,7 +232,7 @@ config/                    development/production/test yaml (keys/ holds only a 
 | `AUTH_OIDC_CLIENT_SECRET` | — | This service's client secret, inline. `AUTH_OIDC_CLIENT_SECRET_FILE` takes precedence when both are set. |
 | `AUTH_OIDC_CLIENT_SECRET_FILE` | — | Path form of the above. |
 | `AUTH_OIDC_REDIRECT_URL` | — | This service's own callback URL, registered with the IdP (`.../api/auth/oidc/callback`). |
-| `AUTH_OIDC_CLAIM_MAP` | — | Inline JSON claim-name → attribute-key map (e.g. `{"groups":"dept"}`); every mapped key/value still passes through `AUTH_ATTRIBUTE_VOCABULARY` exactly as a CLI/admin-API assignment would, and `AUTH_ADMIN_REQUIRE_EXPIRY` withholds a mapped `access=admin`. With a map, each sign-in replaces the user's attributes; unset, empty or invalid (logged as an error), it leaves them alone. `AUTH_OIDC_CLAIM_MAP_FILE` takes precedence when both are set. |
+| `AUTH_OIDC_CLAIM_MAP` | — | Inline JSON claim-name → attribute-key map (e.g. `{"groups":"dept"}`); every mapped key/value still passes through `AUTH_ATTRIBUTE_VOCABULARY` exactly as a CLI/admin-API assignment would, and `AUTH_ADMIN_REQUIRE_EXPIRY` withholds a mapped `access=admin`. With a map, each sign-in replaces the user's attributes, and revokes their sessions if that changed anything; unset, empty or unreadable (logged as an error), it leaves them alone; a map with no usable attribute key refuses the sign-in (`500`). `AUTH_OIDC_CLAIM_MAP_FILE` takes precedence when both are set. |
 | `AUTH_OIDC_CLAIM_MAP_FILE` | — | Path form of the above. |
 | `AUTH_OIDC_JIT_PROVISIONING` | off | `1`/`true` ⇒ a first successful federated sign-in for an unknown email auto-creates a passwordless account. Default **off** — the safer of §7a's two documented leans (an IdP should not silently control account creation); a deployment opts in explicitly. |
 

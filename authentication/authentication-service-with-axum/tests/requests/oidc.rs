@@ -866,3 +866,126 @@ async fn callback_leaves_attributes_alone_without_a_usable_claim_map() {
     .await;
     clear_oidc_env();
 }
+
+/// A sign-in whose claims yield the attributes the user already has changes
+/// nothing: their other sessions stay live. A changed or withdrawn claim
+/// does revoke them, since each holds a copy of the old attributes, and a
+/// withdrawn claim removes the attribute it maps to (UPD-7).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test --features oidc -- --ignored`"]
+async fn callback_revokes_sessions_only_when_the_attributes_change() {
+    use authentication_service::models::{sessions, users};
+
+    let (issuer, stub) = serve_stub_idp().await;
+    set_oidc_env(
+        &issuer,
+        "http://localhost:3000/api/auth/oidc/callback",
+        Some(r#"{"groups":"team","dept":"dept"}"#),
+        false,
+    );
+    request::<App, _, _>(|request, ctx| async move {
+        let email = "two.devices@example.com";
+        let user = users::Model::create_passwordless(&ctx.db, email, "Two Devices")
+            .await
+            .expect("seed user")
+            .set_attributes(
+                &ctx.db,
+                json!({ "team": ["a", "b"], "dept": ["cardiology"] }),
+            )
+            .await
+            .expect("stored attributes");
+
+        for (claims, stored, stays_live) in [
+            // The same groups in another order are the same attributes.
+            (
+                json!({ "groups": ["b", "a"], "dept": "cardiology" }),
+                json!({ "team": ["a", "b"], "dept": ["cardiology"] }),
+                true,
+            ),
+            (
+                json!({ "groups": ["a"], "dept": "cardiology" }),
+                json!({ "team": ["a"], "dept": ["cardiology"] }),
+                false,
+            ),
+            // `dept` is gone from the token, so it is gone from the user.
+            (json!({ "groups": ["a"] }), json!({ "team": ["a"] }), false),
+        ] {
+            let sid = format!("session for {claims}");
+            sessions::Model::issue(&ctx.db, &sid, user.pid, None, None, json!({}))
+                .await
+                .expect("a live session");
+            let response =
+                callback_with_claims(&request, &issuer, &stub, email, claims.clone()).await;
+            assert_eq!(response.status_code(), 303, "{claims}: {}", response.text());
+            let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+            assert_eq!(user.attributes, stored, "{claims}");
+            let live = sessions::Model::find_all_by_user_pid(&ctx.db, user.pid)
+                .await
+                .unwrap()
+                .iter()
+                .any(sessions::Model::is_active);
+            assert_eq!(live, stays_live, "{claims}");
+        }
+        assert_eq!(audited(&ctx, "attributes_assigned").await.len(), 2);
+    })
+    .await;
+    clear_oidc_env();
+}
+
+/// A claim map that names no usable attribute can say nothing about the
+/// user, so the sign-in is refused: applying it would clear their attributes,
+/// and ignoring it would keep a privilege the identity provider may have
+/// withdrawn. Nothing changes, and no account is provisioned (UPD-7).
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test --features oidc -- --ignored`"]
+async fn callback_refuses_a_claim_map_with_no_usable_attribute() {
+    use authentication_service::models::{sessions, users};
+
+    let (issuer, stub) = serve_stub_idp().await;
+    set_oidc_env(
+        &issuer,
+        "http://localhost:3000/api/auth/oidc/callback",
+        Some(r#"{"dept":"Dept","mail":"email"}"#),
+        true,
+    );
+    request::<App, _, _>(|request, ctx| async move {
+        let email = "operator.assigned@example.com";
+        let assigned = json!({ "access": ["write"], "dept": ["oncology"] });
+        let user = users::Model::create_passwordless(&ctx.db, email, "Assigned")
+            .await
+            .expect("seed user")
+            .set_attributes(&ctx.db, assigned.clone())
+            .await
+            .expect("operator assigns attributes");
+        sessions::Model::issue(&ctx.db, "live-session", user.pid, None, None, json!({}))
+            .await
+            .expect("a live session");
+
+        let claims = json!({ "dept": "cardiology" });
+        let response = callback_with_claims(&request, &issuer, &stub, email, claims.clone()).await;
+        assert_eq!(response.status_code(), 500, "{}", response.text());
+        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
+        assert_eq!(user.attributes, assigned);
+        assert!(
+            sessions::Model::find_all_by_user_pid(&ctx.db, user.pid)
+                .await
+                .unwrap()
+                .iter()
+                .all(sessions::Model::is_active)
+        );
+        assert_eq!(audited(&ctx, "oidc_sign_in").await, ["claim_map_unusable"]);
+
+        let newcomer = "new.starter@example.com";
+        let response = callback_with_claims(&request, &issuer, &stub, newcomer, claims).await;
+        assert_eq!(response.status_code(), 500, "{}", response.text());
+        assert!(
+            users::Model::find_by_email(&ctx.db, newcomer)
+                .await
+                .is_err()
+        );
+    })
+    .await;
+    clear_oidc_env();
+}

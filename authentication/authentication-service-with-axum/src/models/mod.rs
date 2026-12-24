@@ -120,6 +120,46 @@ pub(crate) fn to_i64(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+/// What GDPR erasure looks for in free text that may name the subject, as
+/// `(whose rows, pattern)`: the email in anyone's (`None`), then the name in
+/// the subject's own. Another person's row may mean a namesake, so a name is
+/// not taken out of it. Case is the query's to ignore.
+pub(crate) fn erasure_patterns(
+    user_pid: uuid::Uuid,
+    email: &str,
+    name: &str,
+) -> Vec<(Option<uuid::Uuid>, String)> {
+    // Every ASCII character but a letter or digit is escaped, so the text
+    // matches only itself.
+    let literal = |text: &str| {
+        text.chars().fold(String::new(), |mut out, c| {
+            if c.is_ascii() && !c.is_ascii_alphanumeric() {
+                out.push('\\');
+            }
+            out.push(c);
+            out
+        })
+    };
+    let mut patterns = Vec::new();
+    // The whole address: not the end or the start of a longer one.
+    if !email.trim().is_empty() {
+        patterns.push((
+            None,
+            format!(
+                r"(?<![A-Za-z0-9._%+-]){}(?![A-Za-z0-9-]|\.[A-Za-z0-9])",
+                literal(email.trim())
+            ),
+        ));
+    }
+    if !name.trim().is_empty() {
+        patterns.push((
+            Some(user_pid),
+            format!(r"(?<!\w){}(?!\w)", literal(name.trim())),
+        ));
+    }
+    patterns
+}
+
 /// Delete every row from the service's tables, for `db truncate` and the
 /// test harness.
 ///

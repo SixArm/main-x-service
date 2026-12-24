@@ -4,9 +4,9 @@
 //! Magic link stays the default; this whole feature is opt-in per
 //! deployment, gated at two levels: the Cargo feature `oidc` (a
 //! deployment that never federates pulls in no extra HTTP/JWT stack
-//! at all), and — once compiled in — [`OidcConfig::from_env`] returns
+//! at all), and — once compiled in — [`crate::oidc::OidcConfig::from_env`] returns
 //! `None` unless the deployment has actually set
-//! [`ISSUER_URL_ENV`], so a build with the feature compiled in still
+//! [`crate::oidc::ISSUER_URL_ENV`], so a build with the feature compiled in still
 //! behaves exactly as before until configured.
 
 use std::collections::BTreeMap;
@@ -31,7 +31,9 @@ pub const REDIRECT_URL_ENV: &str = "AUTH_OIDC_REDIRECT_URL";
 /// [`CLAIM_MAP_FILE_ENV`] takes precedence when both are set.
 ///
 /// With a map, each sign-in **replaces** the user's attributes with what the
-/// map yields. Unset, empty or invalid, a sign-in leaves them alone.
+/// map yields. Unset, empty or not a JSON object of strings, a sign-in leaves
+/// them alone. A map in which no attribute key is usable refuses the sign-in
+/// ([`names_a_usable_attribute`]).
 pub const CLAIM_MAP_ENV: &str = "AUTH_OIDC_CLAIM_MAP";
 /// Path to a file holding the same JSON shape as [`CLAIM_MAP_ENV`].
 pub const CLAIM_MAP_FILE_ENV: &str = "AUTH_OIDC_CLAIM_MAP_FILE";
@@ -203,6 +205,21 @@ fn claim_map_from_env() -> Option<BTreeMap<String, String>> {
     map.filter(|map| !map.is_empty())
 }
 
+/// Whether `claim_map` names at least one attribute this deployment can
+/// assign: a valid key, listed in the vocabulary where there is one.
+///
+/// Without one the map yields nothing for anybody. Applying it would clear
+/// every user's attributes, and ignoring it would keep a privilege the `IdP`
+/// may have withdrawn, so the callback refuses the sign-in. This looks only at
+/// the map: a claim a token leaves out still removes its attribute.
+#[must_use]
+pub fn names_a_usable_attribute(claim_map: &BTreeMap<String, String>) -> bool {
+    use crate::tasks::attributes::{validate_key, vocabulary};
+    claim_map
+        .values()
+        .any(|key| validate_key(key).is_ok() && vocabulary().check(key, &[]).is_ok())
+}
+
 /// Take a standing `access=admin` out of `attrs`, returning whether there was
 /// one. An `access` left with no value goes too.
 pub fn withhold_standing_admin(attrs: &mut BTreeMap<String, Vec<String>>) -> bool {
@@ -346,6 +363,19 @@ mod tests {
         let (attrs, skipped) = map_claims(&claims, &map);
         assert!(attrs.is_empty());
         assert_eq!(skipped.len(), 1);
+    }
+
+    #[test]
+    fn a_claim_map_needs_one_usable_attribute() {
+        let map = |keys: &[&str]| -> BTreeMap<String, String> {
+            keys.iter()
+                .map(|key| (format!("claim for {key}"), (*key).to_string()))
+                .collect()
+        };
+        assert!(names_a_usable_attribute(&map(&["dept"])));
+        assert!(names_a_usable_attribute(&map(&["Not Lowercase", "dept"])));
+        // Malformed, and reserved for the token's own identity.
+        assert!(!names_a_usable_attribute(&map(&["Not Lowercase", "email"])));
     }
 
     #[test]

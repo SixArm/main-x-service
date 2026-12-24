@@ -246,6 +246,37 @@ impl Model {
         Ok(rows)
     }
 
+    /// GDPR erasure: take the subject's email, and in their own rows their
+    /// name, out of the free text of every grant, past ones included
+    /// ([`users::TOMBSTONE_NAME`] stands in its place).
+    ///
+    /// # Errors
+    ///
+    /// When an update fails.
+    pub async fn scrub_subject(
+        db: impl Into<axa::postgres_sqlx::Db<'_>>,
+        user_pid: Uuid,
+        email: &str,
+        name: &str,
+    ) -> ModelResult<()> {
+        let mut conn = db.into().acquire().await?;
+        for (whose, pattern) in super::erasure_patterns(user_pid, email, name) {
+            sqlx::query!(
+                "UPDATE attribute_grants
+                 SET approver = regexp_replace(approver, $2, $3, 'gi'),
+                     reason = regexp_replace(reason, $2, $3, 'gi')
+                 WHERE ($1::uuid IS NULL OR user_pid = $1)
+                   AND (approver ~* $2 OR reason ~* $2)",
+                whose,
+                pattern,
+                users::TOMBSTONE_NAME,
+            )
+            .execute(&mut *conn)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Atomically mark every overdue unrevoked grant as expired and return
     /// the newly expired rows.
     ///

@@ -55,7 +55,7 @@
 //! account creation, which a deployment should opt into, not inherit.
 
 use axa::extract::Query;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -325,7 +325,8 @@ async fn find_or_provision_user(
 /// token's claims, under the rules an operator's assignment follows: with
 /// `AUTH_ADMIN_REQUIRE_EXPIRY` on, a standing `access=admin` is withheld (the
 /// rest is stored and the sign-in goes on), and a change is audited as
-/// `attributes_assigned`.
+/// `attributes_assigned`. Claims that yield what the user already has change
+/// nothing, so the user's other sessions stay live.
 async fn assign_mapped_attributes(
     ctx: &AppContext,
     user: users::Model,
@@ -359,31 +360,46 @@ async fn assign_mapped_attributes(
         .await;
     }
 
-    let attributes = users::attributes_to_value(&attrs);
-    let changed = user.attributes != attributes;
-    let updated = user
-        .set_attributes(&ctx.db, attributes)
-        .await
-        .map_err(|e| Error::string(&e.to_string()))?;
+    if same_attributes(&user.attrs(), &attrs) {
+        return Ok(user);
+    }
     // SEC-A8 (same reasoning as the admin-API attribute path): a live
     // session already snapshotted the OLD attrs, so revoke before the
-    // bridge can lead to a new one being established.
-    sessions::Model::revoke_all_for_user(&ctx.db, updated.pid)
+    // bridge can lead to a new one being established. One transaction: the
+    // next sign-in sees no change, so a revocation that failed after the
+    // write would never be tried again.
+    let mut txn = ctx.db.begin().await?;
+    let updated = user
+        .set_attributes(&mut *txn, users::attributes_to_value(&attrs))
         .await
         .map_err(|e| Error::string(&e.to_string()))?;
-    if changed {
-        AuthEvent::record_attribute_assignment_best_effort(
-            &ctx.db,
-            Some(&updated.email),
-            updated.pid,
-            "replace",
-            None,
-            "oidc",
-            source_ip,
-        )
-        .await;
-    }
+    sessions::Model::revoke_all_for_user(&mut *txn, updated.pid)
+        .await
+        .map_err(|e| Error::string(&e.to_string()))?;
+    txn.commit().await?;
+    AuthEvent::record_attribute_assignment_best_effort(
+        &ctx.db,
+        Some(&updated.email),
+        updated.pid,
+        "replace",
+        None,
+        "oidc",
+        source_ip,
+    )
+    .await;
     Ok(updated)
+}
+
+/// Whether two attribute maps grant the same values, in any order: an
+/// identity provider need not list a user's groups the same way twice.
+fn same_attributes(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>) -> bool {
+    let sets = |attrs: &BTreeMap<String, Vec<String>>| -> BTreeMap<String, BTreeSet<String>> {
+        attrs
+            .iter()
+            .map(|(key, values)| (key.clone(), values.iter().cloned().collect()))
+            .collect()
+    };
+    sets(a) == sets(b)
 }
 
 /// Bridge the now-verified `IdP` identity onto the front end's own
@@ -496,6 +512,30 @@ async fn callback(
         .await;
         return Err(forbidden_oidc(
             "multi-factor authentication is required by this deployment",
+        ));
+    }
+
+    // Before any account is found or provisioned: such a map would clear the
+    // user's attributes, and skipping it would keep whatever they last held.
+    if let Some(claim_map) = &config.claim_map
+        && !crate::oidc::names_a_usable_attribute(claim_map)
+    {
+        tracing::error!(
+            "the OIDC claim map ({}) names no attribute this deployment can \
+             assign; sign-ins are refused until it is corrected or removed",
+            crate::oidc::CLAIM_MAP_ENV
+        );
+        AuthEvent::record_best_effort(
+            &ctx.db,
+            "oidc_sign_in",
+            Some(&email),
+            None,
+            Some("claim_map_unusable"),
+            source_ip.as_deref(),
+        )
+        .await;
+        return Err(Error::string(
+            "the OIDC claim map names no usable attribute",
         ));
     }
 

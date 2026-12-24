@@ -204,7 +204,7 @@ siblings' — there is no `<P>_` pattern to fit into.
 | `AUTH_OIDC_CLIENT_SECRET_FILE` | — | File holding the client secret; outranks `AUTH_OIDC_CLIENT_SECRET` |
 | `AUTH_OIDC_CLIENT_SECRET` | — | Inline client secret |
 | `AUTH_OIDC_REDIRECT_URL` | — | This service's callback (`…/api/auth/oidc/callback`), exactly as registered at the provider |
-| `AUTH_OIDC_CLAIM_MAP` / `_FILE` | none | JSON claim-name → ABAC attribute key; top-level string or string-array claims only; `_FILE` wins |
+| `AUTH_OIDC_CLAIM_MAP` / `_FILE` | none | JSON claim-name → ABAC attribute key; top-level string or string-array claims only; `_FILE` wins. A sign-in replaces the user's attributes, and revokes their sessions, only if that changes them; a map with no usable attribute key refuses the sign-in (`500`) |
 | `AUTH_OIDC_JIT_PROVISIONING` | off | `1`/`true` auto-creates an account on a first federated sign-in; default answers `403` |
 
 Front-end side (each SvelteKit app, not the service): `PUBLIC_OIDC_SIGNIN_ENABLED=true`

@@ -341,3 +341,200 @@ async fn an_overlong_name_is_not_stored() {
     })
     .await;
 }
+
+/// GDPR Art. 17: erasure also takes the subject's email out of the free text
+/// kept with time-bound grants, in `attribute_grants` and in the audit row's
+/// `detail`, whoever the grant was for, and their name out of their own
+/// rows. Longer addresses that contain it, and other people, are left alone.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with: cargo test -- --ignored"]
+async fn erasure_removes_the_subject_from_grant_free_text() {
+    use authentication_service::models::{
+        attribute_grants,
+        auth_events::{AttributeAssignmentMeta, Model as AuthEvent},
+        users,
+    };
+
+    request::<App, _, _>(|request, ctx| async move {
+        let logged_in = prepare_data::init_user_login(&request, &ctx).await;
+        let (pid, email) = (logged_in.user.pid, logged_in.user.email.clone());
+        // Quoted in JSON, and full of regular-expression characters.
+        let name = r#"Jo "J." O'Neil (Ops)"#;
+        sqlx::query("UPDATE users SET name = $1 WHERE pid = $2")
+            .bind(name)
+            .bind(pid)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        let other = users::Model::create_passwordless(&ctx.db, "other@example.com", "Other")
+            .await
+            .unwrap();
+
+        let loud = email.to_uppercase();
+        let own_reason = format!("cover for {name}, ask {email}.");
+        let other_reason = format!("not {email}.uk nor x{email}; {name} agreed");
+        let expires_at = chrono::Utc::now().fixed_offset() + chrono::Duration::hours(1);
+        for (user_pid, approver, reason) in [
+            (pid, name, &own_reason),
+            (other.pid, loud.as_str(), &other_reason),
+        ] {
+            attribute_grants::Model::create(
+                &ctx.db,
+                user_pid,
+                "access",
+                &["write".to_string()],
+                expires_at,
+                approver,
+                reason,
+                "cli",
+            )
+            .await
+            .unwrap();
+            AuthEvent::record_attribute_assignment_with_meta_best_effort(
+                &ctx.db,
+                None,
+                user_pid,
+                "grant",
+                Some("access"),
+                "cli",
+                &AttributeAssignmentMeta {
+                    approver: Some(approver),
+                    reason: Some(reason),
+                    expires_at: None,
+                },
+                None,
+            )
+            .await;
+        }
+
+        let (header, value) = prepare_data::auth_header(&logged_in.token);
+        let erase = request
+            .delete("/api/auth/account")
+            .add_header(header, value)
+            .await;
+        assert_eq!(erase.status_code(), 200, "{}", erase.text());
+
+        let grants: Vec<(String, String)> =
+            sqlx::query_as("SELECT approver, reason FROM attribute_grants ORDER BY id")
+                .fetch_all(&ctx.db)
+                .await
+                .unwrap();
+        assert_eq!(
+            grants,
+            [
+                (
+                    "deleted user".to_string(),
+                    "cover for deleted user, ask deleted user.".to_string()
+                ),
+                ("deleted user".to_string(), other_reason.clone()),
+            ]
+        );
+        let details: Vec<String> = sqlx::query_scalar(
+            "SELECT detail FROM auth_events WHERE event = 'attributes_assigned' ORDER BY id",
+        )
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap();
+        let quoted = serde_json::to_string(&other_reason).unwrap();
+        assert_eq!(
+            details,
+            [
+                "op=grant key=access actor=cli approver=\"deleted user\" \
+                 reason=\"cover for deleted user, ask deleted user.\""
+                    .to_string(),
+                format!("op=grant key=access actor=cli approver=\"deleted user\" reason={quoted}"),
+            ]
+        );
+    })
+    .await;
+}
+
+/// A name that is also a word of the audit row's own format changes only the
+/// free text, never who made the assignment.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with: cargo test -- --ignored"]
+async fn erasure_leaves_the_audit_actor_alone() {
+    use authentication_service::models::auth_events::{
+        AttributeAssignmentMeta, Model as AuthEvent,
+    };
+
+    request::<App, _, _>(|request, ctx| async move {
+        let logged_in = prepare_data::init_user_login(&request, &ctx).await;
+        let pid = logged_in.user.pid;
+        sqlx::query("UPDATE users SET name = 'cli' WHERE pid = $1")
+            .bind(pid)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        for reason in [None, Some("cli asked")] {
+            AuthEvent::record_attribute_assignment_with_meta_best_effort(
+                &ctx.db,
+                None,
+                pid,
+                "set",
+                Some("access"),
+                "cli",
+                &AttributeAssignmentMeta {
+                    reason,
+                    ..AttributeAssignmentMeta::default()
+                },
+                None,
+            )
+            .await;
+        }
+
+        let (header, value) = prepare_data::auth_header(&logged_in.token);
+        let erase = request
+            .delete("/api/auth/account")
+            .add_header(header, value)
+            .await;
+        assert_eq!(erase.status_code(), 200, "{}", erase.text());
+
+        let details: Vec<String> = sqlx::query_scalar(
+            "SELECT detail FROM auth_events WHERE event = 'attributes_assigned' ORDER BY id",
+        )
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap();
+        assert_eq!(
+            details,
+            [
+                "op=set key=access actor=cli",
+                "op=set key=access actor=cli reason=\"deleted user asked\"",
+            ]
+        );
+    })
+    .await;
+}
+
+/// An erased account's bearer verifies until it expires. Signing out with it
+/// must not write the erased address back into the audit trail.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL; run with: cargo test -- --ignored"]
+async fn signing_out_after_erasure_does_not_record_the_email_again() {
+    request::<App, _, _>(|request, ctx| async move {
+        let logged_in = prepare_data::init_user_login(&request, &ctx).await;
+        let (header, value) = prepare_data::auth_header(&logged_in.token);
+        let erase = request
+            .delete("/api/auth/account")
+            .add_header(header.clone(), value.clone())
+            .await;
+        assert_eq!(erase.status_code(), 200, "{}", erase.text());
+        let signout = request
+            .post("/api/auth/signout")
+            .add_header(header, value)
+            .await;
+        assert_eq!(signout.status_code(), 200, "{}", signout.text());
+
+        let emails: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT email FROM auth_events WHERE event = 'signout'")
+                .fetch_all(&ctx.db)
+                .await
+                .unwrap();
+        assert_eq!(emails, [None]);
+    })
+    .await;
+}

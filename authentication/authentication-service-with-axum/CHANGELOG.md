@@ -22,12 +22,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign-up ignores a display name over 1024 bytes, which it used to store.
 - Account erasure also deletes the address from the magic-link rate limiter,
   and an hourly sweep deletes the limiter's rows once they are past its window.
+- Account erasure also clears the subject's email, and in their own rows their
+  name, from the approver and reason of attribute grants and of the audit rows
+  that record them (UPD-7). Signing out with an erased account's bearer no
+  longer writes the email back into the audit trail.
+- An OIDC sign-in is refused with `500` when `AUTH_OIDC_CLAIM_MAP` names no
+  usable attribute (UPD-7). Before, it cleared the user's attributes.
 
 ### Fixed
 
 - An OIDC sign-in with `AUTH_OIDC_CLAIM_MAP` unset, empty or malformed no
   longer clears the user's attributes and sessions. A malformed map is logged
   as an error.
+- An OIDC sign-in revokes the user's other sessions only when their attributes
+  changed (UPD-7). Before, every sign-in with a claim map did.
+- `cargo doc --features oidc` builds without warnings again.
 - A grant duration such as `2é` or `9000000000000000s` is refused with `422`
   instead of a panic.
 

@@ -197,7 +197,7 @@ fn account_paths() -> Value {
                 "delete": {
                     "tags": ["account"],
                     "summary": "GDPR right to erasure — delete the subject's account",
-                    "description": "Soft-deletes + anonymises the account: stamps users.deleted_at, replaces email/name with a tombstone (so referential history and the audit trail keep their integrity), revokes all of the subject's sessions, and records an account_erased audit row. After erasure the bearer token still verifies cryptographically until exp, but /me and the export treat the subject as gone (401). Idempotent.",
+                    "description": "Soft-deletes + anonymises the account: stamps users.deleted_at, replaces email/name with a tombstone (so referential history and the audit trail keep their integrity), clears the email and name from the audit trail and from attribute grants, revokes all of the subject's sessions, and records an account_erased audit row. After erasure the bearer token still verifies cryptographically until exp, but /me and the export treat the subject as gone (401). Idempotent.",
                     "security": [{ "bearer": [] }],
                     "responses": {
                         "200": { "description": "Account erased (soft-delete + anonymise)" },

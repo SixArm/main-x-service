@@ -676,10 +676,16 @@ async fn signout(
     if let Ok(session) = sessions::Model::find_by_jid(&ctx.db, &claims.sid).await {
         session.revoke(&ctx.db).await?;
     }
+    // The bearer outlives an erased account, so take the email from the account:
+    // the token's copy would put the erased address back in the audit trail.
+    let email = users::Model::find_active_by_pid(&ctx.db, &claims.sub)
+        .await
+        .ok()
+        .map(|user| user.email);
     AuthEvent::record_best_effort(
         &ctx.db,
         "signout",
-        Some(&claims.email),
+        email.as_deref(),
         uuid::Uuid::parse_str(&claims.sub).ok(),
         None,
         source_ip_of(client).as_deref(),
@@ -787,7 +793,8 @@ async fn account_audit(auth: AuthUser, State(ctx): State<AppContext>) -> Result<
 /// account: stamps `users.deleted_at`, replaces `email`/`name` with a
 /// tombstone (so referential history and the audit trail keep their
 /// integrity), removes the address from the audit trail and the rate
-/// limiter, revokes all of the subject's sessions, and records an
+/// limiter, takes the email and name out of the free text of attribute
+/// grants, revokes all of the subject's sessions, and records an
 /// `account_erased` audit row. After erasure the bearer token still
 /// verifies cryptographically until `exp`, but `/me` and the export
 /// treat the subject as gone (`401`). Idempotent: erasing an
@@ -803,6 +810,7 @@ async fn delete_account(
 
     let pid = user.pid;
     let email = user.email.clone();
+    let name = user.name.clone();
     // AU-G1: the steps are one transaction, so a failure part-way
     // leaves the subject exactly as they were rather than half erased
     // (sessions revoked but the account intact, or the account tombstoned
@@ -819,6 +827,10 @@ async fn delete_account(
     // `unknown_email` rows) and in `sessions.user_agent`. Scrub both so the
     // GDPR erasure is complete.
     AuthEvent::scrub_subject_email(&mut *txn, pid, &email).await?;
+    // An attribute grant's approver and reason are free text that may name the
+    // subject, kept with the grant and in its audit row.
+    AuthEvent::scrub_subject_detail(&mut *txn, pid, &email, &name).await?;
+    attribute_grants::Model::scrub_subject(&mut *txn, pid, &email, &name).await?;
     // The rate limiter keys its rows by the address too.
     rate_limit::forget(&mut txn, &email).await?;
     sessions::Model::scrub_user_agent_for_user(&mut *txn, pid).await?;

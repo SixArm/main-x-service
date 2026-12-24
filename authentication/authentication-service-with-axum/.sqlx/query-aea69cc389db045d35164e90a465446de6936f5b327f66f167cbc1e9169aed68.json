@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE attribute_grants\n                 SET approver = regexp_replace(approver, $2, $3, 'gi'),\n                     reason = regexp_replace(reason, $2, $3, 'gi')\n                 WHERE ($1::uuid IS NULL OR user_pid = $1)\n                   AND (approver ~* $2 OR reason ~* $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aea69cc389db045d35164e90a465446de6936f5b327f66f167cbc1e9169aed68"
+}

@@ -24,7 +24,9 @@
 //! scrubs (SEC-A7). Erasure therefore invalidates the MAC on the scrubbed
 //! rows by design — the row genuinely no longer says what it said. Those
 //! rows report as mismatched, which is the correct reading: an erasure is
-//! a deliberate, recorded modification, not a silent one.
+//! a deliberate, recorded modification, not a silent one. The same holds
+//! for the approver and reason in an `attributes_assigned` row's `detail`,
+//! which erasure clears of the subject's email and name.
 
 use uuid::Uuid;
 

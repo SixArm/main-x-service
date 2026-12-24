@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_events AS e\n                   SET detail = regexp_replace(e.detail, $2, $3, t.start, 0, 'i')\n                   FROM (SELECT id, COALESCE(NULLIF(strpos(detail, ' approver=\"'), 0),\n                                             strpos(detail, ' reason=\"')) AS start\n                         FROM auth_events\n                         WHERE event = $4\n                           AND ($1::uuid IS NULL OR user_pid = $1)\n                           AND detail ~* $2) AS t\n                   WHERE e.id = t.id AND t.start > 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3f1237520c74551ad0c639b06fb84a17628cc756bc33f7c4d0509e04ddcd68a7"
+}
