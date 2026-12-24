@@ -11,7 +11,7 @@ shell scripts.
 | Status | Proposed (2026-11-04). Nothing below is implemented unless marked **exists**. |
 | Tasks | [`tasks.md`](../../tasks.md) Phase 12 (`LCI-*`) |
 | Theme | [`plan.md`](../../plan.md) Theme G |
-| Builds on | [`scripts/ci-check.sh`](../../scripts/ci-check.sh), [`scripts/ci-crates.sh`](../../scripts/ci-crates.sh), [`scripts/ci-front-ends.sh`](../../scripts/ci-front-ends.sh), [`scripts/test-db.sh`](../../scripts/test-db.sh), [`.woodpecker.yml`](../../.woodpecker.yml), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) |
+| Builds on | [`scripts/ci-check.sh`](../../scripts/ci-check.sh), [`scripts/ci-crates.sh`](../../scripts/ci-crates.sh), [`scripts/ci-front-ends.sh`](../../scripts/ci-front-ends.sh), [`scripts/ci-front-end-e2e.sh`](../../scripts/ci-front-end-e2e.sh), [`scripts/test-db.sh`](../../scripts/test-db.sh), [`.woodpecker.yml`](../../.woodpecker.yml), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) |
 
 ## 1. Assessment — where we actually are
 

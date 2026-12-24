@@ -44,6 +44,16 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(lost, [])
 
 
+    def test_every_path_runs_the_e2e_suites_through_the_shared_script(self) -> None:
+        # ci-local.sh once had its own copy, without the `smoke` filter, so
+        # person's suite could not pass locally without live services.
+        for name in (".woodpecker.yml", ".github/workflows/ci.yml", "scripts/ci-local.sh"):
+            with self.subTest(name=name):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("scripts/ci-front-end-e2e.sh", text)
+                self.assertNotIn("playwright test", text)
+
+
 class DiscoveryScriptTests(unittest.TestCase):
     def run_in_empty_tree(self, script: str, find: str | None = None, **env: str):
         with tempfile.TemporaryDirectory() as tmp:

@@ -229,7 +229,7 @@ else
         run fe-build "${fe}" run_in "${fe}" pnpm run build
         if grep -Fxq "${fe}" ci/front-end-e2e-suites.txt; then
           # Serial by construction: this loop never backgrounds a suite.
-          run fe-e2e "${fe}" run_in "${fe}" pnpm exec playwright test
+          run fe-e2e "${fe}" scripts/ci-front-end-e2e.sh "${fe}"
         else
           echo "==> fe-e2e [${fe}]: not enrolled in ci/front-end-e2e-suites.txt (by design, not a skip)"
         fi

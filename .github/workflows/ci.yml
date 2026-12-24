@@ -163,11 +163,7 @@ jobs:
           cd '${{ matrix.front-end }}'
           if grep -Fxq '${{ matrix.front-end }}' ../../ci/front-end-e2e-suites.txt; then
             pnpm exec playwright install --with-deps chromium
-            if grep -q 'name: "smoke"' playwright.config.ts || grep -q "name: 'smoke'" playwright.config.ts; then
-              pnpm exec playwright test --project=smoke
-            else
-              pnpm exec playwright test
-            fi
+            ../../scripts/ci-front-end-e2e.sh '${{ matrix.front-end }}'
           else
             echo "not enrolled in ci/front-end-e2e-suites.txt — skipping e2e"
           fi
