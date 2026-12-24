@@ -130,7 +130,8 @@ Soundex is initial-letter-preserving: `Smyth ↔ Smith` matches
 
 Beside `score`, every match result carries the matcher's Fellegi–Sunter
 `evidence` (`src/matching/evidence.rs`), and the batch scan auto-merges a
-pair only when it is `proven` as well as above `auto_merge_threshold`.
+pair only when it is `proven` as well as above `auto_merge_threshold`,
+both when scanned and again on the courses as the merge locked them.
 Agreement on the course name is weighed by the name's own frequency in
 the registry (`src/matching/frequencies.rs`) once it holds 1 000 or more
 courses. See spec §6.1 and `agents/share/match-evidence.md`.

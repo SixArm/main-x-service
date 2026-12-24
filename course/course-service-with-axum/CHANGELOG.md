@@ -9,6 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — the batch scan could merge a pair that was no longer proven
+
+- An automatic merge scores the pair again from the two courses it has locked.
+  If an edit since the scan read them means the pair may no longer be merged
+  automatically, nothing is merged and the pair is queued as `Pending` with its
+  new score and evidence.
+
 ### Fixed — a merge left instances, syllabus sections and links behind
 
 - A merge now moves the duplicate's instances that are not deleted, its

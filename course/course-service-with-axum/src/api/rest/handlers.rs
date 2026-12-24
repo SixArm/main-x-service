@@ -23,6 +23,7 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::PoisonError;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -914,7 +915,8 @@ pub async fn merge_courses(
         req.duplicate_course_id,
         req.merged_by.as_deref(),
         req.merge_reason.as_deref(),
-        None,
+        // An operator's request is not gated: the score is for the record.
+        &|main, duplicate| Ok(state.matcher.match_courses(main, duplicate).score),
     )
     .await
     {
@@ -927,29 +929,33 @@ pub async fn merge_courses(
     }
 }
 
+/// Decides a merge on the survivor and the duplicate as read under the lock:
+/// the score to record, or an error to refuse it.
+type MergeJudge<'a> = dyn Fn(&Course, &Course) -> crate::Result<f64> + Send + Sync + 'a;
+
 /// Merge `duplicate_id` into `main_id`, then do what follows a merge: the
 /// search index, the audit rows and events for both courses and the merge
 /// itself, and `course_merged_total`. The one path for an operator's merge
 /// and the batch scan's automatic one.
 ///
-/// `score` is the score that motivated the merge; without one the two
-/// courses are scored as the repository read them under its lock.
+/// `judge` is given the two courses as the repository read them under its
+/// lock, and returns the score to record, or an error to refuse the merge.
 ///
 /// # Errors
 ///
 /// [`crate::Error::Conflict`], having written nothing, when either course is
-/// not active.
+/// not active, and `judge`'s error, also having written nothing.
 async fn merge_and_publish(
     state: &AppState,
     main_id: Uuid,
     duplicate_id: Uuid,
     merged_by: Option<&str>,
     merge_reason: Option<&str>,
-    score: Option<f64>,
+    judge: &MergeJudge<'_>,
 ) -> crate::Result<MergeOutcome> {
     let fold = |main: &Course, duplicate: &Course, moved: &MovedChildren| {
+        let score = judge(main, duplicate)?;
         let (merged, transferred) = fold_duplicate_into_main(main, duplicate, moved);
-        let score = score.unwrap_or_else(|| state.matcher.match_courses(main, duplicate).score);
         let record = MergeRecord {
             id: Uuid::new_v4(),
             main_course_id: main.id,
@@ -961,7 +967,7 @@ async fn merge_and_publish(
             transferred_data: Some(transferred),
             merged_at: Utc::now(),
         };
-        (merged, record)
+        Ok((merged, record))
     };
     let done = state
         .course_repository
@@ -1308,16 +1314,20 @@ async fn run_batch_dedup(
                 if disposition == DedupDisposition::Skip {
                     continue;
                 }
-                let status = if disposition == DedupDisposition::AutoMerge {
-                    if !auto_merge(state, probe.id, candidate.id, r.score).await? {
+                let (r, status) = if disposition == DedupDisposition::AutoMerge {
+                    let Some(judged) =
+                        auto_merge(state, probe.id, candidate.id, req, &frequencies).await?
+                    else {
                         continue;
-                    }
+                    };
+                    judged
+                } else {
+                    (r, ReviewStatus::Pending)
+                };
+                if status == ReviewStatus::AutoMerged {
                     soft_deleted.insert(candidate.id);
                     response.auto_merged += 1;
-                    ReviewStatus::AutoMerged
-                } else {
-                    ReviewStatus::Pending
-                };
+                }
                 response.duplicates_found += 1;
                 let item = batch_review_item(probe.id, candidate.id, r, status);
                 if status == ReviewStatus::AutoMerged {
@@ -1413,29 +1423,57 @@ fn dedup_disposition(
 /// scan, awaited inline so the dedup loop can keep accurate counters.
 ///
 /// The merge reads both courses itself, under its lock, so a survivor that
-/// already absorbed one duplicate in this scan keeps what it absorbed.
-/// Returns `false`, having written nothing, when either is no longer
-/// active.
+/// already absorbed one duplicate in this scan keeps what it absorbed. The
+/// pair is scored again from that read, because the scan judged copies that
+/// may have been edited since.
+///
+/// Returns that result with `AutoMerged`, or with `Pending`, having written
+/// nothing, when the pair may no longer be merged automatically. Returns
+/// `None`, having written nothing, when either course is no longer active.
 async fn auto_merge(
     state: &AppState,
     main_id: Uuid,
     duplicate_id: Uuid,
-    score: f64,
-) -> crate::Result<bool> {
-    match merge_and_publish(
+    req: &BatchDeduplicationRequest,
+    frequencies: &crate::matching::CourseFrequencies,
+) -> crate::Result<Option<(crate::matching::MatchResult, ReviewStatus)>> {
+    let judged = std::sync::Mutex::new(None);
+    let judge = |main: &Course, duplicate: &Course| {
+        let r = state
+            .matcher
+            .match_courses_with_frequencies(main, duplicate, frequencies);
+        let disposition = dedup_disposition(
+            r.score,
+            &r.evidence,
+            req.threshold,
+            req.auto_merge_threshold,
+        );
+        let score = r.score;
+        *judged.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
+        if disposition == DedupDisposition::AutoMerge {
+            Ok(score)
+        } else {
+            Err(crate::Error::Conflict(
+                "the pair changed and is no longer proven".into(),
+            ))
+        }
+    };
+    let merged = merge_and_publish(
         state,
         main_id,
         duplicate_id,
         Some("system:batch-dedup"),
         Some("auto-merge above auto_merge_threshold"),
-        Some(score),
+        &judge,
     )
-    .await
-    {
-        Ok(_) => Ok(true),
+    .await;
+    // Set only once both courses were found active under the lock.
+    let judged = judged.into_inner().unwrap_or_else(PoisonError::into_inner);
+    match merged {
+        Ok(_) => Ok(judged.map(|r| (r, ReviewStatus::AutoMerged))),
         Err(crate::Error::Conflict(why)) => {
             tracing::warn!("auto_merge skipped: {why}");
-            Ok(false)
+            Ok(judged.map(|r| (r, ReviewStatus::Pending)))
         }
         Err(e) => Err(e),
     }

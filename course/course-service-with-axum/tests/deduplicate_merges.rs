@@ -137,6 +137,41 @@ async fn a_survivor_of_two_merges_keeps_both_and_each_emits_merged() {
     assert_eq!(from, duplicates, "one `merged` row for each duplicate");
 }
 
+/// Scan while `editor` holds its uncommitted edits, commit them once Postgres
+/// reports the scan's merge waiting on a row lock, and return the answer.
+async fn scan_while_editing(
+    app: axum::Router,
+    state: &course_service::api::rest::AppState,
+    editor: sqlx::Transaction<'static, sqlx::Postgres>,
+) -> Value {
+    let scan = tokio::spawn(deduplicate(app));
+    // Wait, up to a minute, until Postgres reports a backend waiting on
+    // a lock.
+    let mut blocked = false;
+    for _ in 0..1200 {
+        if scan.is_finished() {
+            break;
+        }
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&state.db)
+        .await
+        .expect("activity");
+        if waiting > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    editor.commit().await.expect("commit");
+    let body = scan.await.expect("scan");
+
+    assert!(blocked, "the scan never reached the merge");
+    body
+}
+
 /// A course deleted while the scan is merging it is not merged, and the
 /// other course is left as it was.
 #[tokio::test]
@@ -154,28 +189,8 @@ async fn a_pair_whose_course_was_just_deleted_is_skipped() {
         .execute(&mut *deleter)
         .await
         .expect("delete");
-    let scan = tokio::spawn(deduplicate(app));
-    // Wait, up to ten seconds, until Postgres reports a backend waiting on
-    // a lock.
-    let mut blocked = false;
-    for _ in 0..200 {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(&state.db)
-        .await
-        .expect("activity");
-        if waiting > 0 {
-            blocked = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    deleter.commit().await.expect("commit");
-    let body = scan.await.expect("scan");
+    let body = scan_while_editing(app, &state, deleter).await;
 
-    assert!(blocked, "the scan never reached the merge");
     for list in ["auto_merged_items", "review_items"] {
         assert!(
             !body[list].to_string().contains(&gone.to_string()),
@@ -195,4 +210,67 @@ async fn a_pair_whose_course_was_just_deleted_is_skipped() {
         .expect("read")
         .expect("the other course survives");
     assert_eq!(kept.keywords, ["kept"], "and is unchanged");
+}
+
+/// The scan judged the pair proven, then one course's DOI was corrected
+/// before the merge locked it. The merge judges the pair again on what it
+/// read under the lock, so nothing is merged and the pair waits for a person.
+#[tokio::test]
+#[ignore = "requires PostgreSQL (DB_URL)"]
+async fn a_pair_edited_out_of_proof_is_queued_instead() {
+    let (app, state) = boot().await;
+    let name = common::unique_name("EditedMeanwhile");
+    let doi = format!("10.5555/{}", Uuid::new_v4().simple());
+    let mut ids = Vec::new();
+    for keyword in ["one", "two"] {
+        ids.push(common::seed_full_course(&state, &course(&name, &doi, keyword)).await);
+    }
+
+    let mut editor = state.db.begin().await.expect("begin");
+    for sql in [
+        "UPDATE courses SET description = 'corrected' WHERE id = $1",
+        "UPDATE course_identifiers SET value = '10.5555/corrected-' || $1::text
+         WHERE course_id = $1",
+    ] {
+        let done = sqlx::query(sql)
+            .bind(ids[1])
+            .execute(&mut *editor)
+            .await
+            .expect("edit");
+        assert_eq!(done.rows_affected(), 1, "{sql}");
+    }
+    let body = scan_while_editing(app, &state, editor).await;
+
+    let ours = |list: &str| -> Vec<Value> {
+        let items = body[list].as_array().expect("a list");
+        items
+            .iter()
+            .filter(|item| {
+                ids.iter()
+                    .all(|id| item.to_string().contains(&id.to_string()))
+            })
+            .cloned()
+            .collect()
+    };
+    assert!(ours("auto_merged_items").is_empty(), "{body}");
+    let queued = ours("review_items");
+    assert_eq!(queued.len(), 1, "the pair is queued: {body}");
+    assert_eq!(queued[0]["status"], "Pending", "{queued:?}");
+    assert_eq!(
+        queued[0]["evidence"]["strength"], "contradicted",
+        "with the evidence that stopped the merge: {queued:?}"
+    );
+    for (id, keyword) in ids.iter().zip(["one", "two"]) {
+        let kept = state.course_repository.get_by_id(id).await.expect("read");
+        let kept = kept.expect("both courses survive");
+        assert_eq!(kept.keywords, [keyword], "nothing was folded in");
+    }
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM course_merge_records WHERE main_course_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_one(&state.db)
+    .await
+    .expect("history");
+    assert_eq!(recorded, 0, "no merge is on record");
 }

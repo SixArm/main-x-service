@@ -100,11 +100,18 @@ async fn call_while_editing(
 }
 
 async fn create(app: &axum::Router, label: &str) -> Uuid {
-    let name = format!("{} {label}", Uuid::new_v4().simple());
-    let body = json!({ "name": name });
-    let (status, created) = call(app, "POST", "/api/courses", Some(&body)).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    created["id"].as_str().unwrap().parse().unwrap()
+    // Two random names can score as duplicates, which is a `409`.
+    for _ in 0..20 {
+        let name = format!("{} {label}", Uuid::new_v4().simple());
+        let body = json!({ "name": name });
+        let (status, created) = call(app, "POST", "/api/courses", Some(&body)).await;
+        if status == StatusCode::CONFLICT {
+            continue;
+        }
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        return created["id"].as_str().unwrap().parse().unwrap();
+    }
+    panic!("twenty random names in a row were refused as duplicates")
 }
 
 /// Both records are edited while the merge waits for their rows. The

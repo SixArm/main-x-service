@@ -70,9 +70,10 @@ pub struct MovedChildren {
 }
 
 /// How a merge folds the duplicate (second) into the survivor (first): the
-/// survivor to store, and the history row that says what moved.
+/// survivor to store, and the history row that says what moved. An error
+/// refuses the merge, and nothing is written.
 pub type MergeFold<'a> =
-    dyn Fn(&Course, &Course, &MovedChildren) -> (Course, MergeRecord) + Send + Sync + 'a;
+    dyn Fn(&Course, &Course, &MovedChildren) -> Result<(Course, MergeRecord)> + Send + Sync + 'a;
 
 /// What [`CourseRepository::merge`] committed.
 #[derive(Debug, Clone)]
@@ -148,7 +149,8 @@ pub trait CourseRepository: Send + Sync {
     /// also enqueues a `Merged` outbox row for the survivor (carrying the
     /// duplicate's pid via `merged_from`) and a `Deleted` one for the
     /// duplicate. Returns [`crate::Error::Conflict`], having written
-    /// nothing, when either course is not active.
+    /// nothing, when either course is not active, and `fold`'s own error,
+    /// also having written nothing, when it refuses the pair.
     async fn merge(
         &self,
         main_id: &Uuid,
@@ -704,7 +706,7 @@ impl CourseRepository for PgCourseRepository {
             .ok_or(crate::Error::NotFound)?;
 
         let moved = move_children(&mut txn, *duplicate_id, *main_id).await?;
-        let (survivor, record) = fold(&main_before, &duplicate, &moved);
+        let (survivor, record) = fold(&main_before, &duplicate, &moved)?;
 
         // Apply the survivor's parent + child rows (shared with `update`).
         apply_course_update(&mut txn, &survivor).await?;
@@ -2099,7 +2101,12 @@ mod outbox_atomicity_tests {
     }
 
     /// A fold that renames the survivor, to show whether it was written.
-    fn rename(main: &Course, duplicate: &Course, _: &MovedChildren) -> (Course, MergeRecord) {
+    #[allow(clippy::unnecessary_wraps)] // the shape of a `MergeFold`
+    fn rename(
+        main: &Course,
+        duplicate: &Course,
+        _: &MovedChildren,
+    ) -> crate::Result<(Course, MergeRecord)> {
         let mut merged = main.clone();
         merged.name = format!("{}, merged", main.name);
         let record = MergeRecord {
@@ -2113,7 +2120,7 @@ mod outbox_atomicity_tests {
             transferred_data: None,
             merged_at: chrono::Utc::now(),
         };
-        (merged, record)
+        Ok((merged, record))
     }
 
     /// Create writes a `created` outbox row in the same transaction as the
