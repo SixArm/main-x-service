@@ -199,7 +199,7 @@ sensitive identifiers or party emails.
   `matching::permits_auto_merge`) is merged by the scan through the same
   path as `POST /api/events/merge` (`handlers::merge_by_id`: the same
   row locks, self-merge refusal, audit and outbox rows and index
-  updates, both events read fresh), into the **older** event (earlier
+  updates, both events read under the locks), into the **older** event (earlier
   `created_at`, then the lower id), and its row becomes `automerged`.
   `consistent` and `contradicted` pairs stay `pending` whatever their
   score. A merge that fails (an event already merged away earlier in
@@ -209,8 +209,8 @@ sensitive identifiers or party emails.
 - Merge picks the surviving record; transfers identifiers, alternate
   names, keywords, locations, parties, and `same_as` URLs; appends the
   duplicate's primary name as an `alternate_name` on the survivor;
-  adds a `Replaces` link; soft-deletes the duplicate; records a JSON
-  snapshot; emits a `Merged` event.
+  adds a `Replaces` link; soft-deletes the duplicate; returns a JSON
+  snapshot (not stored, §10); emits a `Merged` event.
 
 ### 6.5 Validation and normalisation
 

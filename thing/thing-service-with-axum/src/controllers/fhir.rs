@@ -290,12 +290,23 @@ async fn remove(Path(id): Path<String>, State(state): State<AppState>) -> Respon
             );
         }
     };
-    if let Err(e) = state.thing_repository.soft_delete(&uuid).await {
-        return fhir_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "exception",
-            e.to_string(),
-        );
+    match state.thing_repository.soft_delete(&uuid).await {
+        Ok(()) => {}
+        // Deleted or merged away since the read above.
+        Err(crate::Error::NotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("Device/{id} not found"),
+            );
+        }
+        Err(e) => {
+            return fhir_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "exception",
+                e.to_string(),
+            );
+        }
     }
     if let Err(error) =
         crate::search::delete_off_runtime(&state.search_engine, &uuid.to_string()).await

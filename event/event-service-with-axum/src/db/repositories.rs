@@ -23,6 +23,24 @@ use super::models::{
 
 pub use super::audit::AuditContext;
 
+/// What a merge carried over from the duplicate, by field.
+pub type Transferred = serde_json::Map<String, serde_json::Value>;
+
+/// How a merge folds the duplicate (second) into the survivor (first): the
+/// survivor to store, and what it took.
+pub type MergeFold<'a> = dyn Fn(&Event, &Event) -> (Event, Transferred) + Send + Sync + 'a;
+
+/// What [`EventRepository::merge`] committed.
+#[derive(Debug, Clone)]
+pub struct MergeOutcome {
+    /// The survivor as stored.
+    pub survivor: Event,
+    /// The duplicate as it was read under the lock, before its deletion.
+    pub duplicate: Event,
+    /// What the fold said it carried over.
+    pub transferred: Transferred,
+}
+
 /// CRUD + simple search abstraction for [`Event`]. Object-safe (via
 /// `async_trait`) so it can be held as `Arc<dyn EventRepository>`.
 #[async_trait::async_trait]
@@ -67,25 +85,30 @@ pub trait EventRepository: Send + Sync {
     /// [`Error::Validation`](crate::Error::Validation) if the event
     /// cannot be re-read after the update.
     async fn update(&self, event: &Event) -> Result<Event>;
-    /// Merge the `duplicate_id` record into `survivor`: apply the
-    /// survivor's parent + child row updates and soft-delete the
-    /// duplicate **in one transaction**, so the whole merge commits (or
-    /// rolls back) atomically. Under the outbox transport this enqueues a
-    /// `Merged` outbox row for the survivor (carrying the duplicate's pid
-    /// via `merged_from`) and a `Deleted` outbox row for the duplicate on
-    /// the same transaction. Returns the reloaded survivor.
+    /// Merge `duplicate_id` into `main_id` **in one transaction**: lock both
+    /// rows, read both events under the lock, store the survivor `fold`
+    /// returns and soft-delete the duplicate. Under the outbox transport this
+    /// also enqueues a `Merged` outbox row for the survivor (carrying the
+    /// duplicate's pid via `merged_from`) and a `Deleted` one for the
+    /// duplicate.
     ///
     /// # Errors
     ///
-    /// Returns an error if the transaction or any query fails, or
-    /// [`Error::Validation`](crate::Error::Validation) if the survivor
-    /// cannot be re-read after the merge.
-    async fn merge(&self, survivor: &Event, duplicate_id: &Uuid) -> Result<Event>;
+    /// Returns [`Error::Conflict`](crate::Error::Conflict), having written
+    /// nothing, when either event is not active, or an error if the
+    /// transaction or any query fails.
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<MergeOutcome>;
     /// Soft-delete an event by id.
     ///
     /// # Errors
     ///
-    /// Returns an error if the update query fails.
+    /// Returns [`Error::EventNotFound`](crate::Error::EventNotFound) when no
+    /// active event has the id, or an error if the update query fails.
     async fn delete(&self, id: &Uuid) -> Result<()>;
     /// List active events with `limit`/`offset` pagination.
     ///
@@ -1232,27 +1255,25 @@ async fn lock_merge_participants(
 /// `deleted_by` and leaving every other column (and the child rows)
 /// in place. Shared by [`EventRepository::delete`] and
 /// [`EventRepository::merge`], which runs it on its own transaction.
+///
+/// # Errors
+/// [`crate::Error::EventNotFound`] when the event was deleted or merged away
+/// since the caller's check: the first deletion time stands (UPD-3).
 async fn apply_soft_delete_row(conn: &mut PgConnection, id: &Uuid) -> Result<()> {
     let done = sqlx::query!(
-        "UPDATE events SET deleted_at = $2, deleted_by = 'system' WHERE id = $1",
+        "UPDATE events SET deleted_at = $2, deleted_by = 'system'
+         WHERE id = $1 AND deleted_at IS NULL",
         id,
         Utc::now(),
     )
     .execute(&mut *conn)
     .await?;
-    // As under the ORM, an update that touches no row is an error.
     if done.rows_affected() == 0 {
-        return Err(not_updated());
+        return Err(crate::Error::EventNotFound(id.to_string()));
     }
     // Digests over the deleted record, so verification can still check it
     // (AUD-C12): the `updated_at` trigger has just changed the row.
     PgEventRepository::stamp_digests(conn, id).await
-}
-
-/// The error a soft delete that matched no row returns,
-/// with the message the ORM used for it.
-fn not_updated() -> crate::Error {
-    crate::Error::Database("None of the records are updated".into())
 }
 
 /// A `LIMIT` / `OFFSET` bound: Postgres takes `BIGINT`, the callers count
@@ -1628,26 +1649,35 @@ impl EventRepository for PgEventRepository {
         Ok(result)
     }
 
-    async fn merge(&self, survivor: &Event, duplicate_id: &Uuid) -> Result<Event> {
-        // Snapshots for the audit trail: the survivor's pre-image for the
-        // UPDATE row, the duplicate's pre-image for the DELETE row (and to
-        // build the duplicate's `Deleted` outbox envelope).
-        let old_survivor = self.get_by_id(&survivor.id).await?;
-        let old_duplicate = self.get_by_id(duplicate_id).await?;
-
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<MergeOutcome> {
         // The whole merge — survivor row updates + duplicate soft-delete +
         // both outbox rows — commits (or rolls back) under one transaction.
         let mut txn = self.db.begin().await?;
 
-        // SEC-B5: the merged payload was computed from unlocked reads, so
-        // lock both rows before writing and check under the lock that both
-        // are still active. Otherwise two concurrent merges of one
-        // duplicate both apply, and "B into A" racing "A into B" deletes
-        // both. The loser gets `Conflict` and writes nothing.
-        lock_merge_participants(&mut txn, survivor.id, *duplicate_id).await?;
+        // SEC-B5: lock both rows and check under the lock that both are
+        // active. Otherwise two concurrent merges of one duplicate both
+        // apply, and "B into A" racing "A into B" deletes both. The loser
+        // gets `Conflict` and writes nothing.
+        lock_merge_participants(&mut txn, *main_id, *duplicate_id).await?;
+
+        // Read both only now, so the fold cannot overwrite an edit
+        // committed before the locks were taken (UPD-3). They are also the
+        // pre-images for the audit trail.
+        let main = Self::read_event(&mut txn, main_id)
+            .await?
+            .ok_or_else(|| crate::Error::EventNotFound(main_id.to_string()))?;
+        let duplicate = Self::read_event(&mut txn, duplicate_id)
+            .await?
+            .ok_or_else(|| crate::Error::EventNotFound(duplicate_id.to_string()))?;
+        let (survivor, transferred) = fold(&main, &duplicate);
 
         // Apply the survivor's parent + child rows (shared with `update`).
-        apply_update_rows(&mut txn, survivor).await?;
+        apply_update_rows(&mut txn, &survivor).await?;
 
         // Soft-delete the duplicate (shared with `delete`).
         apply_soft_delete_row(&mut txn, duplicate_id).await?;
@@ -1658,22 +1688,18 @@ impl EventRepository for PgEventRepository {
         // `Deleted` outbox row for the duplicate — both inside this
         // transaction. A no-op under the memory transport.
         if self.transport.is_outbox() {
-            OutboxInsert::for_merge(survivor, duplicate_id)?
+            OutboxInsert::for_merge(&survivor, duplicate_id)?
                 .insert_on(&mut txn)
                 .await?;
-            if let Some(dup) = old_duplicate.as_ref() {
-                OutboxInsert::for_event(dup, EventKind::Deleted)?
-                    .insert_on(&mut txn)
-                    .await?;
-            }
+            OutboxInsert::for_event(&duplicate, EventKind::Deleted)?
+                .insert_on(&mut txn)
+                .await?;
         }
 
-        txn.commit().await?;
-
-        let result = self
-            .get_by_id(&survivor.id)
+        let result = Self::read_event(&mut txn, main_id)
             .await?
-            .ok_or_else(|| crate::Error::Validation("Event not found after merge".into()))?;
+            .ok_or_else(|| crate::Error::EventNotFound(main_id.to_string()))?;
+        txn.commit().await?;
 
         // Post-commit in-memory stream (memory transport keeps this): a
         // `Merged` for the survivor and a `Deleted` for the duplicate.
@@ -1689,8 +1715,8 @@ impl EventRepository for PgEventRepository {
 
         // Audit rows, as the old flow did: an UPDATE trail for the survivor
         // and a DELETE trail for the duplicate.
-        if let (Some(old), Ok(new_json)) = (old_survivor, serde_json::to_value(&result))
-            && let Ok(old_json) = serde_json::to_value(&old)
+        if let (Ok(old_json), Ok(new_json)) =
+            (serde_json::to_value(&main), serde_json::to_value(&result))
         {
             self.log_audit(
                 "UPDATE",
@@ -1701,9 +1727,7 @@ impl EventRepository for PgEventRepository {
             )
             .await;
         }
-        if let Some(dup) = old_duplicate
-            && let Ok(dup_json) = serde_json::to_value(&dup)
-        {
+        if let Ok(dup_json) = serde_json::to_value(&duplicate) {
             self.log_audit(
                 "DELETE",
                 *duplicate_id,
@@ -1713,7 +1737,11 @@ impl EventRepository for PgEventRepository {
             )
             .await;
         }
-        Ok(result)
+        Ok(MergeOutcome {
+            survivor: result,
+            duplicate,
+            transferred,
+        })
     }
 
     async fn delete(&self, id: &Uuid) -> Result<()> {
@@ -2052,6 +2080,13 @@ mod tests {
             .expect("connect to DB_URL")
     }
 
+    /// A fold that renames the survivor, to show whether it was written.
+    fn rename(main: &Event, _: &Event) -> (Event, super::Transferred) {
+        let mut merged = main.clone();
+        merged.name = format!("{}, merged", main.name);
+        (merged, super::Transferred::new())
+    }
+
     /// Merge writes, in one transaction: a `merged` outbox row for the
     /// survivor carrying the duplicate's pid in `merged_from`, plus a
     /// `deleted` outbox row for the duplicate.
@@ -2065,8 +2100,11 @@ mod tests {
         let survivor = repo.create(&Event::new("Survivor", start)).await.unwrap();
         let duplicate = repo.create(&Event::new("Duplicate", start)).await.unwrap();
 
-        let merged = repo.merge(&survivor, &duplicate.id).await.unwrap();
-        assert_eq!(merged.id, survivor.id);
+        let merged = repo
+            .merge(&survivor.id, &duplicate.id, &rename)
+            .await
+            .unwrap();
+        assert_eq!(merged.survivor.id, survivor.id);
 
         // Survivor: exactly one `merged` row, carrying the duplicate pid.
         let merged_rows = outbox::rows_for(&db, survivor.id, "merged").await.unwrap();
@@ -2113,11 +2151,9 @@ mod tests {
             .await
             .unwrap();
 
-        let mut renamed = survivor.clone();
-        renamed.name = "Race Survivor, merged".into();
         let merger = PgEventRepository::new(db.clone());
-        let dup_id = duplicate.id;
-        let merge = tokio::spawn(async move { merger.merge(&renamed, &dup_id).await });
+        let (main_id, dup_id) = (survivor.id, duplicate.id);
+        let merge = tokio::spawn(async move { merger.merge(&main_id, &dup_id, &rename).await });
 
         // Wait, up to ten seconds, until Postgres reports a backend waiting
         // on a lock held by `other`.

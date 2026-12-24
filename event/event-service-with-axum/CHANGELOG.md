@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — a merge could overwrite a concurrent edit
+
+- A merge reads both events after it has locked them, so an edit committed while
+  it waited is kept. The response shows the survivor as
+  stored.
+- A `DELETE` on `/api/events` or `/fhir/Appointment`, or over gRPC, that waited on another
+  delete, or a merge, of the same event is a `404` and leaves the first deletion time.
+
 ### Fixed — an update racing a delete restored the record
 
 - A `PUT` on `/api/events` or `/fhir/Appointment` that ran while the event was being

@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — a merge could overwrite a concurrent edit
+
+- A merge reads both things after it has locked them, so an edit committed while
+  it waited is kept. Its history row commits with it. The response shows the survivor as
+  stored.
+- A `DELETE` on `/api/things` or `/fhir/Device` that waited on another
+  delete, or a merge, of the same thing is a `404` and leaves the first deletion time.
+
 ### Fixed — an update racing a delete restored the record
 
 - A `PUT` on `/api/things` or `/fhir/Device` that ran while the thing was being

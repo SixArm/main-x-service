@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE things SET is_deleted = true, deleted_at = $2, updated_at = $2\n         WHERE id = $1 AND is_deleted = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb857234243b3f2d877d4b11b9300408360b3da51174c7008c94bc605c108b97"
+}

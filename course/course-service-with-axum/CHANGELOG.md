@@ -9,6 +9,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — a merge left instances, syllabus sections and links behind
+
+- A merge now moves the duplicate's instances that are not deleted, its
+  syllabus sections and its links to the survivor. The merge record lists what
+  moved (`instances_moved`, `syllabus_sections_moved`, `links_added`).
+- An instance cannot be created under a course being deleted or merged away,
+  and a write through an instance's old course is a `404`.
+- `course_merged_total` counts automatic merges too.
+
+### Fixed — a merge could overwrite a concurrent edit
+
+- A merge reads both courses after it has locked them. Its history row commits
+  with it.
+- A `DELETE` that waited on another delete, or a merge, of the same course or
+  instance is a `404` and leaves the first deletion time.
+
 ### Fixed — an update racing a delete restored the record
 
 - A `PUT` on a course (`/api/courses` or `/fhir/Basic`) or on an instance

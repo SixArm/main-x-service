@@ -1008,7 +1008,8 @@ fn transfer_place_data(main: &Place, duplicate: &Place) -> Place {
 /// Merge a duplicate place into a surviving main place.
 #[utoipa::path(post, path = "/api/places/merge", tag = "matching",
     request_body = MergeRequest,
-    responses((status = 200, body = MergeResponse), (status = 404, description = "Not found")))]
+    responses((status = 200, body = MergeResponse), (status = 404, description = "Not found"),
+        (status = 409, description = "Either place was merged or deleted meanwhile")))]
 pub async fn merge_places(
     State(state): State<AppState>,
     Json(req): Json<MergeRequest>,
@@ -1024,44 +1025,49 @@ pub async fn merge_places(
         )
         .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let main = match state.place_repository.get_by_id(&req.main_place_id).await {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new("not_found", "main place not found")
-                .respond(StatusCode::NOT_FOUND);
+    for (id, missing) in [
+        (req.main_place_id, "main place not found"),
+        (req.duplicate_place_id, "duplicate place not found"),
+    ] {
+        match state.place_repository.get_by_id(&id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return ApiProblem::new("not_found", missing).respond(StatusCode::NOT_FOUND);
+            }
+            Err(e) => {
+                return fail(&e);
+            }
         }
-        Err(e) => {
-            return fail(&e);
-        }
+    }
+
+    // The repository reads both places under its row locks, folds them here,
+    // and commits the survivor, the duplicate's soft delete, the history row
+    // and (under the outbox transport) the `Merged` and `Deleted` outbox
+    // rows in one transaction.
+    let fold = |main: &Place, duplicate: &Place| {
+        let record = MergeRecord {
+            id: Uuid::new_v4(),
+            main_place_id: main.id,
+            duplicate_place_id: duplicate.id,
+            merge_reason: req.merge_reason.clone(),
+            transferred_data: serde_json::to_value(duplicate).ok(),
+            merged_at: chrono::Utc::now(),
+        };
+        (transfer_place_data(main, duplicate), record)
     };
-    let dup = match state
+    let (main, record) = match state
         .place_repository
-        .get_by_id(&req.duplicate_place_id)
+        .merge(&req.main_place_id, &req.duplicate_place_id, &fold)
         .await
     {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new("not_found", "duplicate place not found")
-                .respond(StatusCode::NOT_FOUND);
-        }
+        Ok(merged) => merged,
         Err(e) => {
             return fail(&e);
         }
     };
-
-    let transferred = serde_json::to_value(&dup).ok();
-    let main = transfer_place_data(&main, &dup);
-    // Soft-delete the duplicate and, under the outbox transport, atomically
-    // enqueue the `Merged` (survivor, carrying the duplicate's pid) and
-    // `Deleted` (duplicate) outbox rows in one transaction.
-    let stored = match state.place_repository.merge(&main, &dup.id).await {
-        Ok(stored) => stored,
-        Err(e) => {
-            return fail(&e);
-        }
-    };
+    let duplicate_id = record.duplicate_place_id;
     if let Err(error) =
-        crate::search::delete_off_runtime(&state.search_engine, &dup.id.to_string()).await
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate_id.to_string()).await
     {
         crate::metrics::METRICS
             .place_search_index_failures_total
@@ -1069,33 +1075,19 @@ pub async fn merge_places(
         tracing::warn!(%error, "search index delete_place failed");
     }
     // The survivor gained the duplicate's names, identifiers and keywords.
-    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &stored).await {
+    if let Err(error) = crate::search::index_off_runtime(&state.search_engine, &main).await {
         crate::metrics::METRICS
             .place_search_index_failures_total
             .inc();
         tracing::warn!(%error, "search index of merge survivor failed");
     }
 
-    let record = MergeRecord {
-        id: Uuid::new_v4(),
-        main_place_id: main.id,
-        duplicate_place_id: dup.id,
-        merge_reason: req.merge_reason.clone(),
-        transferred_data: transferred,
-        merged_at: chrono::Utc::now(),
-    };
-    let record = match state.place_repository.record_merge(&record).await {
-        Ok(r) => r,
-        Err(e) => {
-            return fail(&e);
-        }
-    };
     let _ = state
         .event_publisher
         .publish(PlaceEvent::new(
             EventKind::PlaceMerged,
             main.id,
-            serde_json::json!({ "duplicate": dup.id }),
+            serde_json::json!({ "duplicate": duplicate_id }),
         ))
         .await;
 

@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use super::state::AppState;
 use crate::db::audit::{AuditContext, AuditEntry};
+use crate::db::{MergeOutcome, MovedChildren};
 use crate::models::{
     BatchDeduplicationRequest, BatchDeduplicationResponse, Course, CourseInstance, DecideOutcome,
     MergeRecord, MergeRequest, MergeResponse, MergeStatus, NewReviewItem, ReviewDecisionRequest,
@@ -896,106 +897,125 @@ pub async fn merge_courses(
         }]);
     }
 
-    let main = match state.course_repository.get_by_id(&req.main_course_id).await {
-        Ok(Some(c)) => c,
-        Ok(None) => return not_found_response("main course not found"),
-        Err(e) => return error_response(&e),
+    for (id, missing) in [
+        (req.main_course_id, "main course not found"),
+        (req.duplicate_course_id, "duplicate course not found"),
+    ] {
+        match state.course_repository.get_by_id(&id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return not_found_response(missing),
+            Err(e) => return error_response(&e),
+        }
+    }
+
+    match merge_and_publish(
+        &state,
+        req.main_course_id,
+        req.duplicate_course_id,
+        req.merged_by.as_deref(),
+        req.merge_reason.as_deref(),
+        None,
+    )
+    .await
+    {
+        Ok(done) => Json(MergeResponse {
+            merge_record: done.record,
+            main_course: done.survivor,
+        })
+        .into_response(),
+        Err(e) => error_response(&e),
+    }
+}
+
+/// Merge `duplicate_id` into `main_id`, then do what follows a merge: the
+/// search index, the audit rows and events for both courses and the merge
+/// itself, and `course_merged_total`. The one path for an operator's merge
+/// and the batch scan's automatic one.
+///
+/// `score` is the score that motivated the merge; without one the two
+/// courses are scored as the repository read them under its lock.
+///
+/// # Errors
+///
+/// [`crate::Error::Conflict`], having written nothing, when either course is
+/// not active.
+async fn merge_and_publish(
+    state: &AppState,
+    main_id: Uuid,
+    duplicate_id: Uuid,
+    merged_by: Option<&str>,
+    merge_reason: Option<&str>,
+    score: Option<f64>,
+) -> crate::Result<MergeOutcome> {
+    let fold = |main: &Course, duplicate: &Course, moved: &MovedChildren| {
+        let (merged, transferred) = fold_duplicate_into_main(main, duplicate, moved);
+        let score = score.unwrap_or_else(|| state.matcher.match_courses(main, duplicate).score);
+        let record = MergeRecord {
+            id: Uuid::new_v4(),
+            main_course_id: main.id,
+            duplicate_course_id: duplicate.id,
+            status: MergeStatus::Completed,
+            merged_by: merged_by.map(str::to_string),
+            merge_reason: merge_reason.map(str::to_string),
+            match_score: Some(score),
+            transferred_data: Some(transferred),
+            merged_at: Utc::now(),
+        };
+        (merged, record)
     };
-    let duplicate = match state
+    let done = state
         .course_repository
-        .get_by_id(&req.duplicate_course_id)
-        .await
-    {
-        Ok(Some(c)) => c,
-        Ok(None) => return not_found_response("duplicate course not found"),
-        Err(e) => return error_response(&e),
-    };
+        .merge(&main_id, &duplicate_id, &fold)
+        .await?;
+    crate::metrics::Metrics::global().course_merged_total.inc();
 
-    let match_result = state.matcher.match_courses(&main, &duplicate);
-
-    let (merged, transferred) = fold_duplicate_into_main(&main, &duplicate);
-
-    // Atomic merge (durable event bus Phase 2): the survivor update and the
-    // duplicate soft-delete — plus, under the outbox transport, the `Merged`
-    // (+`merged_from`) and `Deleted` outbox rows — commit in one transaction.
-    let updated = match state.course_repository.merge(&merged, &duplicate.id).await {
-        Ok(c) => c,
-        Err(crate::Error::NotFound) => return not_found_response("main course not found"),
-        Err(e) => return error_response(&e),
+    let index_failed = |what: &str, e: &crate::Error| {
+        crate::metrics::Metrics::global()
+            .course_search_index_failures_total
+            .inc();
+        tracing::warn!("{what} during merge failed: {e}");
     };
     if let Err(e) =
-        crate::search::delete_off_runtime(&state.search_engine, &main.id.to_string()).await
+        crate::search::delete_off_runtime(&state.search_engine, &main_id.to_string()).await
     {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("removing main course segment during merge failed: {e}");
+        index_failed("removing main course segment", &e);
     }
-    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("re-indexing main course during merge failed: {e}");
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &done.survivor).await {
+        index_failed("re-indexing main course", &e);
     }
-
     if let Err(e) =
-        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate_id.to_string()).await
     {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("removing duplicate course segment during merge failed: {e}");
+        index_failed("removing duplicate course segment", &e);
     }
-
-    let merge_record = MergeRecord {
-        id: Uuid::new_v4(),
-        main_course_id: updated.id,
-        duplicate_course_id: duplicate.id,
-        status: MergeStatus::Completed,
-        merged_by: req.merged_by.clone(),
-        merge_reason: req.merge_reason.clone(),
-        match_score: Some(match_result.score),
-        transferred_data: Some(transferred),
-        merged_at: Utc::now(),
-    };
-    let merge_record = match state.course_repository.record_merge(&merge_record).await {
-        Ok(r) => r,
-        Err(e) => return error_response(&e),
-    };
 
     // FR-17 / FR-18 — audit + event for both sides + the merge itself.
     record_update(
-        &state,
+        state,
         "Course",
-        updated.id,
-        Some(&main),
-        &updated,
+        main_id,
+        Some(&done.main_before),
+        &done.survivor,
         EventKind::CourseUpdated,
     )
     .await;
     record_delete(
-        &state,
+        state,
         "Course",
-        duplicate.id,
-        Some(&duplicate),
+        duplicate_id,
+        Some(&done.duplicate),
         EventKind::CourseDeleted,
     )
     .await;
     record_create(
-        &state,
+        state,
         "CourseMerge",
-        merge_record.id,
-        &merge_record,
+        done.record.id,
+        &done.record,
         EventKind::CourseMerged,
     )
     .await;
-    crate::metrics::Metrics::global().course_merged_total.inc();
-
-    Json(MergeResponse {
-        merge_record,
-        main_course: updated,
-    })
-    .into_response()
+    Ok(done)
 }
 
 /// Fold `duplicate` into a copy of `main`, returning the merged
@@ -1004,9 +1024,15 @@ pub async fn merge_courses(
 ///
 /// Strategy: union-by-value-equality for free-text Vec<String>
 /// collections; dedupe identifiers by `(scheme, value)`; preserve the
-/// duplicate's primary name as a `[former]` alternate on main; do not
-/// touch the parent's status / version / lifecycle scalars.
-fn fold_duplicate_into_main(main: &Course, duplicate: &Course) -> (Course, serde_json::Value) {
+/// duplicate's primary name as a `[former]` alternate on main; carry its
+/// links; do not touch the parent's status / version / lifecycle scalars.
+/// `moved` lists the rows the repository has already moved, for the
+/// snapshot.
+fn fold_duplicate_into_main(
+    main: &Course,
+    duplicate: &Course,
+    moved: &MovedChildren,
+) -> (Course, serde_json::Value) {
     let mut merged = main.clone();
 
     // Alternate names — record the duplicate's primary name explicitly
@@ -1057,6 +1083,20 @@ fn fold_duplicate_into_main(main: &Course, duplicate: &Course) -> (Course, serde
         }
     }
 
+    // Links — the survivor's own row stands where both hold the same
+    // `(other_course_id, link_type)`, and no link may point at the survivor.
+    let mut links_added = 0;
+    for link in &duplicate.links {
+        let held = merged
+            .links
+            .iter()
+            .any(|l| l.other_course_id == link.other_course_id && l.link_type == link.link_type);
+        if link.other_course_id != main.id && !held {
+            merged.links.push(link.clone());
+            links_added += 1;
+        }
+    }
+
     // Add a Replaces link from main → duplicate so the audit chain
     // stays navigable. Avoid duplicating an existing link.
     let already_links = merged.links.iter().any(|l| {
@@ -1078,6 +1118,9 @@ fn fold_duplicate_into_main(main: &Course, duplicate: &Course) -> (Course, serde
         "keywords_added": duplicate.keywords.len(),
         "teaches_added": duplicate.teaches.len(),
         "same_as_added": duplicate.same_as.len(),
+        "links_added": links_added,
+        "instances_moved": moved.instances,
+        "syllabus_sections_moved": moved.syllabus_sections,
     });
 
     (merged, transferred)
@@ -1367,99 +1410,35 @@ fn dedup_disposition(
 }
 
 /// Auto-merge the course `duplicate_id` into `main_id` inside the batch
-/// scan. Mirrors the side effects of `merge_courses` but is awaited
-/// inline so the dedup loop can keep accurate counters.
+/// scan, awaited inline so the dedup loop can keep accurate counters.
 ///
-/// Both courses are read fresh here, never taken from the scan's page, so
-/// a survivor that already absorbed one duplicate in this scan keeps what
-/// it absorbed. Returns `false`, having written nothing, when either is no
-/// longer active.
+/// The merge reads both courses itself, under its lock, so a survivor that
+/// already absorbed one duplicate in this scan keeps what it absorbed.
+/// Returns `false`, having written nothing, when either is no longer
+/// active.
 async fn auto_merge(
     state: &AppState,
     main_id: Uuid,
     duplicate_id: Uuid,
     score: f64,
 ) -> crate::Result<bool> {
-    let Some(main) = state.course_repository.get_by_id(&main_id).await? else {
-        return Ok(false);
-    };
-    let Some(duplicate) = state.course_repository.get_by_id(&duplicate_id).await? else {
-        return Ok(false);
-    };
-    let (merged, transferred) = fold_duplicate_into_main(&main, &duplicate);
-    // The same one-transaction merge as `merge_courses`, with its row locks
-    // and its `Merged` and `Deleted` outbox rows.
-    let updated = match state.course_repository.merge(&merged, &duplicate.id).await {
-        Ok(updated) => updated,
-        // Deleted or merged by someone else since the reads above.
+    match merge_and_publish(
+        state,
+        main_id,
+        duplicate_id,
+        Some("system:batch-dedup"),
+        Some("auto-merge above auto_merge_threshold"),
+        Some(score),
+    )
+    .await
+    {
+        Ok(_) => Ok(true),
         Err(crate::Error::Conflict(why)) => {
             tracing::warn!("auto_merge skipped: {why}");
-            return Ok(false);
+            Ok(false)
         }
-        Err(e) => return Err(e),
-    };
-    if let Err(e) =
-        crate::search::delete_off_runtime(&state.search_engine, &main.id.to_string()).await
-    {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("auto_merge: removing main segment failed: {e}");
+        Err(e) => Err(e),
     }
-    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("auto_merge: reindex main failed: {e}");
-    }
-    if let Err(e) =
-        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
-    {
-        crate::metrics::Metrics::global()
-            .course_search_index_failures_total
-            .inc();
-        tracing::warn!("auto_merge: removing duplicate segment failed: {e}");
-    }
-
-    let merge_record = MergeRecord {
-        id: Uuid::new_v4(),
-        main_course_id: updated.id,
-        duplicate_course_id: duplicate.id,
-        status: MergeStatus::Completed,
-        merged_by: Some("system:batch-dedup".into()),
-        merge_reason: Some("auto-merge above auto_merge_threshold".into()),
-        match_score: Some(score),
-        transferred_data: Some(transferred),
-        merged_at: Utc::now(),
-    };
-    let merge_record = state.course_repository.record_merge(&merge_record).await?;
-
-    record_update(
-        state,
-        "Course",
-        updated.id,
-        Some(&main),
-        &updated,
-        EventKind::CourseUpdated,
-    )
-    .await;
-    record_delete(
-        state,
-        "Course",
-        duplicate.id,
-        Some(&duplicate),
-        EventKind::CourseDeleted,
-    )
-    .await;
-    record_create(
-        state,
-        "CourseMerge",
-        merge_record.id,
-        &merge_record,
-        EventKind::CourseMerged,
-    )
-    .await;
-    Ok(true)
 }
 
 // ────────────────── Persisted review queue (T-27) ──────────────────
@@ -1998,7 +1977,8 @@ mod tests {
             ident(IdentifierType::Wikidata, "Q12345"), // new
         ];
 
-        let (merged, transferred) = fold_duplicate_into_main(&main, &dup);
+        let (merged, transferred) =
+            fold_duplicate_into_main(&main, &dup, &MovedChildren::default());
 
         // alternate_names captures the former primary name.
         assert!(
@@ -2031,7 +2011,7 @@ mod tests {
         let dup = Course::new("B");
         let snapshot_main = serde_json::to_value(&main).unwrap();
         let snapshot_dup = serde_json::to_value(&dup).unwrap();
-        let _ = fold_duplicate_into_main(&main, &dup);
+        let _ = fold_duplicate_into_main(&main, &dup, &MovedChildren::default());
         assert_eq!(serde_json::to_value(&main).unwrap(), snapshot_main);
         assert_eq!(serde_json::to_value(&dup).unwrap(), snapshot_dup);
     }

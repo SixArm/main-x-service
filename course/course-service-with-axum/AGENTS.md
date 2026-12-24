@@ -102,9 +102,10 @@ The rules that keep it reviewable:
   outbox row and the child rows commit in the caller's transaction.
 - Course and instance updates write every column, `created_at`
   included. Keep it that way unless
-  the spec changes. An update matches only a live row, and is
-  `NotFound` when there is none; a soft delete that matches no row is
-  an error.
+  the spec changes. An update or soft delete matches only a live row,
+  and is `NotFound` when there is none.
+- A merge folds only what the repository read under its row locks: pass
+  `merge` a fold, never a course read earlier.
 - Builds read `.sqlx/` with `SQLX_OFFLINE=true`. After changing a query
   or a migration, migrate a database and run `SQLX_OFFLINE=false cargo
   sqlx prepare -- --all-targets`, then commit `.sqlx/`. CI's `test-db`

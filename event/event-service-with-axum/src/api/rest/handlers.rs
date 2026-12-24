@@ -1053,15 +1053,15 @@ impl MergeRefused {
 /// same self-merge refusal, the same audit and outbox rows and the same
 /// search-index updates.
 ///
-/// Both events are read fresh here, never taken from a caller's copy, so
-/// a survivor that already absorbed one duplicate in this scan keeps
-/// what it absorbed. Returns the merged survivor, the duplicate as it
-/// was, and the snapshot of transferred data.
+/// The repository reads both events itself, under the merge's row locks, so
+/// a survivor that already absorbed one duplicate in this scan keeps what it
+/// absorbed and an edit committed meanwhile is not overwritten (UPD-3). The
+/// reads here only name the missing event in a `404`.
 pub(crate) async fn merge_by_id(
     state: &AppState,
     main_id: Uuid,
     duplicate_id: Uuid,
-) -> Result<(Event, Event, serde_json::Map<String, serde_json::Value>), MergeRefused> {
+) -> Result<crate::db::MergeOutcome, MergeRefused> {
     // SEC-B5: a record cannot be merged into itself. With `main ==
     // duplicate` the merge applies the survivor and then soft-deletes the
     // same id, so the record is gone. Refused before any read, as person,
@@ -1069,58 +1069,60 @@ pub(crate) async fn merge_by_id(
     if main_id == duplicate_id {
         return Err(MergeRefused::SameRecord);
     }
-    let main = match state.event_repository.get_by_id(&main_id).await {
-        Ok(Some(p)) => p,
+    match state.event_repository.get_by_id(&main_id).await {
+        Ok(Some(_)) => {}
         Ok(None) => return Err(MergeRefused::MainMissing(main_id)),
         Err(e) => {
             return Err(MergeRefused::Database(format!(
                 "Failed to fetch main event: {e}"
             )));
         }
-    };
-    let duplicate = match state.event_repository.get_by_id(&duplicate_id).await {
-        Ok(Some(p)) => p,
+    }
+    match state.event_repository.get_by_id(&duplicate_id).await {
+        Ok(Some(_)) => {}
         Ok(None) => return Err(MergeRefused::DuplicateMissing(duplicate_id)),
         Err(e) => {
             return Err(MergeRefused::Database(format!(
                 "Failed to fetch duplicate event: {e}"
             )));
         }
-    };
-
-    let (merged, transferred) = merge_event_data(&main, &duplicate);
+    }
 
     // Persist the survivor's updates and soft-delete the duplicate
     // atomically in one transaction; the repository enqueues the `Merged`
     // (+`merged_from`) and `Deleted` outbox rows and publishes the
     // in-memory `Merged`/`Deleted` stream events.
-    match state.event_repository.merge(&merged, &duplicate.id).await {
-        Ok(_) => {}
+    let done = match state
+        .event_repository
+        .merge(&main_id, &duplicate_id, &merge_event_data)
+        .await
+    {
+        Ok(done) => done,
         Err(crate::Error::Conflict(why)) => return Err(MergeRefused::Conflict(why)),
         Err(e) => {
             return Err(MergeRefused::Database(format!(
                 "Failed to merge events: {e}"
             )));
         }
-    }
+    };
 
     // Post-merge search-index updates are best-effort: the merge is
     // already committed, so failures here are logged but do not fail it.
     if let Err(e) =
-        crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate_id.to_string()).await
     {
         crate::metrics::METRICS
             .event_search_index_failures_total
             .inc();
         tracing::warn!("Failed to remove duplicate from search index: {}", e);
     }
-    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &merged).await {
+    if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &done.survivor).await {
         crate::metrics::METRICS
             .event_search_index_failures_total
             .inc();
         tracing::warn!("Failed to update search index for merged event: {}", e);
     }
-    Ok((merged, duplicate, transferred))
+    Ok(done)
 }
 
 #[utoipa::path(
@@ -1130,7 +1132,8 @@ pub(crate) async fn merge_by_id(
     request_body = crate::models::MergeRequest,
     responses(
         (status = 200, description = "Merge completed", body = crate::models::MergeResponse),
-        (status = 404, description = "Event not found")
+        (status = 404, description = "Event not found"),
+        (status = 409, description = "Either event was merged or deleted meanwhile")
     )
 )]
 /// `POST /events/merge` — merge a duplicate event into a surviving one.
@@ -1155,6 +1158,8 @@ pub(crate) async fn merge_by_id(
 ///
 /// - `404 Not Found` — either the `main` or the `duplicate` id has no
 ///   active event.
+/// - `409 Conflict` — either event was merged or deleted meanwhile; nothing
+///   was written.
 /// - `500 Internal Server Error` — a repository fetch or the atomic
 ///   `merge` (survivor update + duplicate soft-delete) failed.
 ///
@@ -1173,27 +1178,26 @@ pub async fn merge_events(
     State(state): State<AppState>,
     Json(req): Json<crate::models::MergeRequest>,
 ) -> impl IntoResponse {
-    let (merged, duplicate, transferred) =
-        match merge_by_id(&state, req.main_event_id, req.duplicate_event_id).await {
-            Ok(done) => done,
-            Err(refused) => return refused.respond(),
-        };
+    let done = match merge_by_id(&state, req.main_event_id, req.duplicate_event_id).await {
+        Ok(done) => done,
+        Err(refused) => return refused.respond(),
+    };
 
     let merge_record = crate::models::MergeRecord {
         id: Uuid::new_v4(),
-        main_event_id: merged.id,
-        duplicate_event_id: duplicate.id,
+        main_event_id: done.survivor.id,
+        duplicate_event_id: done.duplicate.id,
         status: crate::models::MergeStatus::Completed,
         merged_by: req.merged_by,
         merge_reason: req.merge_reason,
         match_score: None,
-        transferred_data: Some(serde_json::Value::Object(transferred)),
+        transferred_data: Some(serde_json::Value::Object(done.transferred)),
         merged_at: chrono::Utc::now(),
     };
 
     let response = crate::models::MergeResponse {
         merge_record,
-        main_event: merged,
+        main_event: done.survivor,
     };
     ok(StatusCode::OK, response)
 }

@@ -80,9 +80,9 @@ response.
 load candidates → `CourseMatcher::find_matches` → renormalised
 weighted score → response.
 
-**Merge:** HTTP POST → fetch both → fold identifiers / instances /
-syllabus / links into main → update main → soft-delete duplicate →
-update index → audit log + `CourseMerged` event → response.
+**Merge:** HTTP POST → in one transaction: lock both → read both → move
+instances / syllabus → fold identifiers / links into main → update main →
+soft-delete duplicate → record the merge → after commit: update index → audit log + `CourseMerged` event → response.
 
 **Search catch-up (`tasks.md` AUD-G9):** `search_sync::spawn` reads, every
 `SEARCH_SYNC_INTERVAL_MS` (default `1000`; `0` turns it off), up to

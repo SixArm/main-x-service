@@ -5,7 +5,7 @@
 | Skeleton (compiles, binary runs end-to-end) | ✅ |
 | axa conversion (axa boot, native controllers, environment configuration, Postgres queue) | ✅ family reference; migrations run by `sqlx::migrate!` since T-31 |
 | Persistence | ✅ `PgCourseRepository`: sqlx `query!` CRUD with transactions, soft delete; 7 row structs (`src/db/models.rs`); plain-SQL `sqlx::migrate!` migrations; all SQL in `src/db/` (§10, T-31) |
-| Repository CRUD | ✅ courses + identifiers + links + instances + merge records; syllabus_sections still UI-only |
+| Repository CRUD | ✅ courses + identifiers + links + instances + merge records; syllabus_sections still UI-only, except that a merge moves them |
 | Search engine | ✅ index / fuzzy / exact / blocking-query / delete |
 | Validation | ✅ FR-21..FR-28 |
 | Matching adapter | ✅ drives `course_matcher::MatchingEngine` (with T-6 Soundex bonus) |

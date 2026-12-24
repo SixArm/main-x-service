@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE course_instances SET deleted_at = $3, updated_at = $3\n             WHERE id = $1 AND course_id = $2 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a212b754eaec8e27d09013135120c7210c7dfad52f49259d5c16909ea121042"
+}

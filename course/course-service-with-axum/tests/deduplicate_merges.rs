@@ -80,8 +80,29 @@ async fn a_survivor_of_two_merges_keeps_both_and_each_emits_merged() {
     for keyword in ["one", "two", "three"] {
         ids.push(common::seed_full_course(&state, &course(&name, &doi, keyword)).await);
     }
+    for id in &ids {
+        state
+            .course_repository
+            .create_instance(
+                &serde_json::from_value(json!({
+                    "id": Uuid::new_v4(), "course_id": id, "status": "scheduled",
+                }))
+                .expect("an instance"),
+            )
+            .await
+            .expect("seed an instance");
+    }
+    let merged_total = &course_service::metrics::Metrics::global().course_merged_total;
+    let before = merged_total.get();
 
-    deduplicate(app).await;
+    let answer = deduplicate(app).await;
+    // The scan covers the whole database, so other pairs may merge too.
+    let auto_merged = answer["auto_merged"].as_f64().expect("a count");
+    assert!(auto_merged >= 2.0, "{answer}");
+    assert!(
+        merged_total.get() - before >= auto_merged,
+        "each automatic merge is counted in course_merged_total"
+    );
 
     let mut alive = Vec::new();
     for id in &ids {
@@ -92,6 +113,12 @@ async fn a_survivor_of_two_merges_keeps_both_and_each_emits_merged() {
     let mut keywords = survivor.keywords.clone();
     keywords.sort();
     assert_eq!(keywords, ["one", "three", "two"]);
+    let instances = state
+        .course_repository
+        .list_instances(&survivor.id)
+        .await
+        .expect("instances");
+    assert_eq!(instances.len(), 3, "the merged courses' instances moved");
 
     let merged = course_service::db::outbox::rows_for(&state.db, survivor.id, "merged")
         .await

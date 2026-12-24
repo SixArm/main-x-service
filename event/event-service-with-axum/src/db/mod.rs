@@ -26,8 +26,8 @@ pub mod review_queue;
 
 pub use audit::AuditLogRepository;
 pub use repositories::{
-    AuditContext, EventRepository, NameRecord, PgEventRepository, read_for_verification,
-    rows_for_verification,
+    AuditContext, EventRepository, MergeFold, MergeOutcome, NameRecord, PgEventRepository,
+    Transferred, read_for_verification, rows_for_verification,
 };
 
 /// The schema migrations: the plain SQL files under `migrations/`, one

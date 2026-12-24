@@ -3,8 +3,9 @@
 //! When two events are confirmed duplicates, one survives (the *main*
 //! record) and the other is soft-deleted. A [`MergeRequest`] drives the
 //! operation, a [`MergeResponse`] reports the result, and a
-//! [`MergeRecord`] is persisted as an audit-able history entry holding a
-//! snapshot of the transferred data. See `agents/share/merge.md` for
+//! [`MergeRecord`] in it holds a snapshot of the transferred data. This
+//! service has no merge-history table: the record is returned, not stored,
+//! and what stays is the two audit rows and the outbox events. See `agents/share/merge.md` for
 //! the workflow.
 
 use chrono::{DateTime, Utc};

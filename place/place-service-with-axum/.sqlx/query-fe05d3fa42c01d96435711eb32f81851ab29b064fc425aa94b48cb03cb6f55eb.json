@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO place_merge_records\n             (id, main_place_id, duplicate_place_id, merge_reason, transferred_data, merged_at)\n         VALUES ($1, $2, $3, $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fe05d3fa42c01d96435711eb32f81851ab29b064fc425aa94b48cb03cb6f55eb"
+}

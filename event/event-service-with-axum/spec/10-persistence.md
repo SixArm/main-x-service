@@ -24,11 +24,17 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-07). The rules, from the
   create's or update's child rows and its `event_outbox` row commit in
   the same transaction as the `events` row; a merge's survivor update,
   child replacement, duplicate soft delete and both outbox rows commit
-  together. A soft delete that matches no `events` row is an error.
-- **An update writes only a live row.** Its `UPDATE` has `deleted_at IS NULL` in the
-  `WHERE` clause, because the caller's own check runs before the
-  transaction. An event deleted or merged away since then is `404`, on
-  `/api/events` and `/fhir/Appointment`, and stays deleted.
+  together. There is no merge-history table: the `MergeRecord` in the
+  response is not stored.
+- **An update or soft delete writes only a live row.** Both have
+  `deleted_at IS NULL` in the `WHERE` clause, because the caller's own check runs
+  before the transaction. An event deleted or merged away since then is
+  `404`, on `/api/events` and `/fhir/Appointment`, stays deleted, and keeps its
+  first `deleted_at`.
+- **A merge reads under its locks.** It locks both rows `FOR UPDATE`, in id
+  order, requires both to be active (else `409`, nothing written), and only
+  then reads the two records it folds, so an edit committed before the locks
+  were taken is kept.
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model. axa enables sqlx's `chrono`, and enabling `time` as
   well makes sqlx 0.9.0's macros warn on every timestamp column. The

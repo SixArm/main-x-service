@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE places SET is_deleted = true, deleted_at = $2, updated_at = $2\n         WHERE id = $1 AND is_deleted = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b596f1da8ef0bd4f1462d81a3c9ed482dd68472de55e463eab9a63dc64c504cc"
+}

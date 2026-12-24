@@ -9,8 +9,8 @@
 | FR-5 | `GET /api/courses/search` MUST page by signed cursor (`limit` default 20, at most 500, `cursor`, `Link: rel="next"`; anything else is a `422`) and support `q`, `fuzzy`, `phonetic`, `educational_level`, `language`, `provider_id`, `mask_sensitive`. |
 | FR-6 | `POST /api/courses/match` MUST score the request against blocked candidates and return ranked `MatchResult[]`. |
 | FR-7 | `POST /api/courses/check-duplicates` MUST run the same blocker + scorer as FR-1 but never write. |
-| FR-8 | `POST /api/courses/merge` MUST fold the duplicate into the main course (transfer identifiers, instances, syllabus, links), then soft-delete the duplicate, record a `MergeRecord`. When either course was deleted or merged meanwhile it MUST write nothing and return `409`. |
-| FR-9 | `POST /api/courses/deduplicate` MUST scan the index in batch, queue uncertain matches, and auto-merge a pair only when its score is at or above `auto_merge_threshold` **and** its evidence is `proven` (§6.1); a `consistent` or `contradicted` pair MUST be queued as `Pending` whatever its score. An auto-merge MUST read both courses afresh, so a survivor keeps what earlier merges in the scan gave it, MUST use FR-8's one-transaction merge, and MUST skip a pair either side of which is no longer active. |
+| FR-8 | `POST /api/courses/merge` MUST fold the duplicate into the main course (transfer identifiers, instances, syllabus, links; "What a merge moves" below), then soft-delete the duplicate, record a `MergeRecord`, all in one transaction, from both courses as read under its row locks. When either course was deleted or merged meanwhile it MUST write nothing and return `409`. |
+| FR-9 | `POST /api/courses/deduplicate` MUST scan the index in batch, queue uncertain matches, and auto-merge a pair only when its score is at or above `auto_merge_threshold` **and** its evidence is `proven` (§6.1); a `consistent` or `contradicted` pair MUST be queued as `Pending` whatever its score. An auto-merge MUST read both courses afresh, under the merge's locks, so a survivor keeps what earlier merges in the scan gave it, MUST use FR-8's one-transaction merge, MUST count in `course_merged_total`, and MUST skip a pair either side of which is no longer active. |
 | FR-10 | `GET /api/courses/{id}/instances` MUST list all instances ordered by `schedule.start_date DESC NULLS LAST`. |
 | FR-11 | `POST /api/courses/{id}/instances` MUST create a new instance, validate FR-26..FR-28. |
 | FR-12 | `PUT /api/courses/{id}/instances/{instance_id}` MUST replace the instance. |
@@ -70,6 +70,27 @@ Per [`match-evidence.md`](../../../agents/share/match-evidence.md)
 Every course not deleted that shares one of the probe's deterministic
 identifiers (FR-20), or has its provider and course code (ignoring case and
 spaces), MUST be scored whatever its title (up to 1,000).
+
+### What a merge moves (`tasks.md` UPD-5)
+
+- **Instances.** Every instance of the duplicate that is not deleted moves
+  to the survivor, with its id and content. A deleted one stays with the
+  duplicate.
+- **Syllabus sections.** All of them move, with their parent links and
+  `position` as they are, beside the survivor's own.
+- **Collisions.** Neither table has a unique key beyond the row's id, so
+  nothing collides and both courses' rows stay, even two that look alike.
+- **Links.** The duplicate's links are added to the survivor. Where both hold
+  the same `(other_course_id, link_type)` the survivor's row stands and the
+  duplicate's stays with the deleted duplicate, as does a link that would
+  point the survivor at itself. The survivor also gains a `replaces` link to
+  the duplicate. Links other courses hold to the duplicate are not changed.
+- **Record.** `transferred_data` lists the ids moved, `instances_moved` and
+  `syllabus_sections_moved`, and counts `links_added`.
+
+An instance cannot be created under a course that a merge or delete has just
+retired, and a `PUT` or `DELETE` of an instance through its old course after
+the move is a `404`.
 
 ### Batch deduplication coverage (`tasks.md` AUD-M19)
 

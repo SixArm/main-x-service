@@ -60,6 +60,33 @@ pub async fn create_connection(config: &DatabaseConfig) -> Result<PgPool> {
         .map_err(|e| crate::Error::Pool(e.to_string()))
 }
 
+/// The sub-resource rows a merge moved to the survivor, by id, sorted.
+#[derive(Debug, Clone, Default)]
+pub struct MovedChildren {
+    /// Course instances that were not deleted.
+    pub instances: Vec<Uuid>,
+    /// Syllabus sections, with their parent links and positions unchanged.
+    pub syllabus_sections: Vec<Uuid>,
+}
+
+/// How a merge folds the duplicate (second) into the survivor (first): the
+/// survivor to store, and the history row that says what moved.
+pub type MergeFold<'a> =
+    dyn Fn(&Course, &Course, &MovedChildren) -> (Course, MergeRecord) + Send + Sync + 'a;
+
+/// What [`CourseRepository::merge`] committed.
+#[derive(Debug, Clone)]
+pub struct MergeOutcome {
+    /// The survivor as it was read under the lock.
+    pub main_before: Course,
+    /// The duplicate as it was read under the lock, before its deletion.
+    pub duplicate: Course,
+    /// The survivor as stored.
+    pub survivor: Course,
+    /// The stored history row.
+    pub record: MergeRecord,
+}
+
 /// Repository for Course CRUD.
 ///
 /// `dyn`-compatibility provided by `async_trait` (object-safety
@@ -72,7 +99,8 @@ pub trait CourseRepository: Send + Sync {
     async fn get_by_id(&self, id: &Uuid) -> Result<Option<Course>>;
     /// Update an existing course, replacing its child rows.
     async fn update(&self, course: &Course) -> Result<Course>;
-    /// Soft-delete a course (sets `deleted_at`, clears `active`).
+    /// Soft-delete a course (sets `deleted_at`, clears `active`), or
+    /// [`crate::Error::NotFound`] when it is not there to delete.
     async fn soft_delete(&self, id: &Uuid) -> Result<()>;
     /// Ids of courses not deleted sharing a deterministic identifier with
     /// `probe`, or offered by its provider under its course code; `limit` at
@@ -103,29 +131,30 @@ pub trait CourseRepository: Send + Sync {
         course_id: &Uuid,
         instance_id: &Uuid,
     ) -> Result<Option<CourseInstance>>;
-    /// Insert a new instance under its parent course.
+    /// Insert a new instance under its parent course, or
+    /// [`crate::Error::NotFound`] when that course is deleted.
     async fn create_instance(&self, instance: &CourseInstance) -> Result<CourseInstance>;
     /// Update an existing instance.
     async fn update_instance(&self, instance: &CourseInstance) -> Result<CourseInstance>;
     /// Soft-delete one instance scoped to its parent course.
     async fn soft_delete_instance(&self, course_id: &Uuid, instance_id: &Uuid) -> Result<()>;
 
-    /// Merge bookkeeping (T-7b / FR-8). Inserts a row into
-    /// `course_merge_records` describing the fold of `duplicate` into
-    /// `main`. The handler is responsible for the actual data
-    /// transfer + soft-delete of the duplicate.
-    async fn record_merge(&self, rec: &MergeRecord) -> Result<MergeRecord>;
-
-    /// Apply the merged `survivor`'s parent + child row updates and
-    /// soft-delete the `duplicate_id` record **in one transaction**, so
-    /// the whole merge commits (or rolls back) atomically. Under the
-    /// outbox transport this enqueues a `Merged` outbox row for the
-    /// survivor (carrying the duplicate's pid via `merged_from`) and a
-    /// `Deleted` outbox row for the duplicate on the same transaction.
-    /// Returns the reloaded survivor, or [`crate::Error::Conflict`],
-    /// having written nothing, when either course was deleted since the
-    /// caller read it.
-    async fn merge(&self, survivor: &Course, duplicate_id: &Uuid) -> Result<Course>;
+    /// Merge `duplicate_id` into `main_id` **in one transaction** (FR-8).
+    ///
+    /// Locks both rows, reads both courses under the lock, moves the
+    /// duplicate's live instances and its syllabus sections to the survivor,
+    /// stores the survivor `fold` returns, soft-deletes the duplicate and
+    /// inserts the `course_merge_records` row. Under the outbox transport it
+    /// also enqueues a `Merged` outbox row for the survivor (carrying the
+    /// duplicate's pid via `merged_from`) and a `Deleted` one for the
+    /// duplicate. Returns [`crate::Error::Conflict`], having written
+    /// nothing, when either course is not active.
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<MergeOutcome>;
 
     // Persisted review queue (T-27, `course_match_scores`).
     /// Insert-or-refresh review-queue candidate pairs and return the
@@ -584,6 +613,18 @@ impl CourseRepository for PgCourseRepository {
 
     async fn create_instance(&self, instance: &CourseInstance) -> Result<CourseInstance> {
         let mut txn = self.db.begin().await?;
+        // Hold the parent live while the row goes in: a merge moves the
+        // instances it can see, so one inserted under a course being merged
+        // away or deleted would be lost with it.
+        let parent = sqlx::query_scalar!(
+            "SELECT id FROM courses WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+            instance.course_id,
+        )
+        .fetch_optional(&mut *txn)
+        .await?;
+        if parent.is_none() {
+            return Err(crate::Error::NotFound);
+        }
         insert_instance_row(&mut txn, &instance_row(instance, false)?).await?;
         insert_instance_collections(&mut txn, instance).await?;
         txn.commit().await?;
@@ -621,64 +662,57 @@ impl CourseRepository for PgCourseRepository {
             return Err(crate::Error::NotFound);
         }
         let done = sqlx::query!(
-            "UPDATE course_instances SET deleted_at = $2, updated_at = $3 WHERE id = $1",
+            "UPDATE course_instances SET deleted_at = $3, updated_at = $3
+             WHERE id = $1 AND course_id = $2 AND deleted_at IS NULL",
             row.id,
-            Utc::now(),
+            row.course_id,
             Utc::now(),
         )
         .execute(&self.db)
         .await?;
-        // As under the ORM, an update that touches no row is an error.
+        // Deleted, or moved to a survivor by a merge, since the check above.
         if done.rows_affected() == 0 {
-            return Err(crate::Error::Database(
-                "course instance not deleted: no such row".into(),
-            ));
+            return Err(crate::Error::NotFound);
         }
         Ok(())
     }
 
-    async fn record_merge(&self, rec: &MergeRecord) -> Result<MergeRecord> {
-        sqlx::query!(
-            "INSERT INTO course_merge_records
-                 (id, main_course_id, duplicate_course_id, status, merged_by, merge_reason,
-                  match_score, transferred_data, merged_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            rec.id,
-            rec.main_course_id,
-            rec.duplicate_course_id,
-            enum_to_string(&rec.status)?,
-            rec.merged_by,
-            rec.merge_reason,
-            rec.match_score,
-            rec.transferred_data,
-            rec.merged_at,
-        )
-        .execute(&self.db)
-        .await?;
-        Ok(rec.clone())
-    }
-
-    async fn merge(&self, survivor: &Course, duplicate_id: &Uuid) -> Result<Course> {
-        // Reload the duplicate's pre-image so its `Deleted` outbox envelope
-        // carries the record's name (needed for the operator projection).
-        let old_duplicate = self.get_by_id(duplicate_id).await?;
-
-        // The whole merge — survivor row updates + duplicate soft-delete +
-        // both outbox rows — commits (or rolls back) under one transaction.
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<MergeOutcome> {
+        // The whole merge — the moved children, the survivor's rows, the
+        // duplicate's soft delete, the history row and both outbox rows —
+        // commits (or rolls back) under one transaction.
         let mut txn = self.db.begin().await?;
 
-        // SEC-B5: the merge was computed from unlocked reads, so lock both
-        // rows before writing and check under the lock that both are still
+        // SEC-B5: lock both rows and check under the lock that both are
         // active. Otherwise two concurrent merges of one duplicate both
         // apply, and "B into A" racing "A into B" deletes both. The loser
         // gets `Conflict` (409) and writes nothing.
-        lock_merge_participants(&mut txn, survivor.id, *duplicate_id).await?;
+        lock_merge_participants(&mut txn, *main_id, *duplicate_id).await?;
+
+        // Read both only now, so the fold cannot overwrite an edit
+        // committed before the locks were taken (UPD-3).
+        let main_before = read_course(&mut txn, *main_id)
+            .await?
+            .ok_or(crate::Error::NotFound)?;
+        let duplicate = read_course(&mut txn, *duplicate_id)
+            .await?
+            .ok_or(crate::Error::NotFound)?;
+
+        let moved = move_children(&mut txn, *duplicate_id, *main_id).await?;
+        let (survivor, record) = fold(&main_before, &duplicate, &moved);
 
         // Apply the survivor's parent + child rows (shared with `update`).
-        apply_course_update(&mut txn, survivor).await?;
+        apply_course_update(&mut txn, &survivor).await?;
 
         // Soft-delete the duplicate (shared shape with `soft_delete`).
         mark_course_deleted(&mut txn, *duplicate_id).await?;
+
+        insert_merge_record(&mut txn, &record).await?;
 
         // Durable event bus (Phase 2): a `Merged` outbox row for the
         // survivor (carrying the duplicate's pid via `merged_from`, so a
@@ -686,21 +720,25 @@ impl CourseRepository for PgCourseRepository {
         // `Deleted` outbox row for the duplicate — both inside this
         // transaction. A no-op under the memory transport.
         if self.transport.is_outbox() {
-            OutboxInsert::for_merge(survivor, duplicate_id)?
+            OutboxInsert::for_merge(&survivor, duplicate_id)?
                 .insert_on(&mut txn)
                 .await?;
-            if let Some(dup) = old_duplicate.as_ref() {
-                OutboxInsert::for_event(dup, EventKind::Deleted)?
-                    .insert_on(&mut txn)
-                    .await?;
-            }
+            OutboxInsert::for_event(&duplicate, EventKind::Deleted)?
+                .insert_on(&mut txn)
+                .await?;
         }
 
+        let survivor = read_course(&mut txn, *main_id)
+            .await?
+            .ok_or(crate::Error::NotFound)?;
         txn.commit().await?;
 
-        self.get_by_id(&survivor.id)
-            .await?
-            .ok_or(crate::Error::NotFound)
+        Ok(MergeOutcome {
+            main_before,
+            duplicate,
+            survivor,
+            record,
+        })
     }
 
     async fn upsert_review_items(&self, items: &[NewReviewItem]) -> Result<Vec<ReviewQueueItem>> {
@@ -926,6 +964,66 @@ async fn lock_merge_participants(
     }
 }
 
+/// Move the duplicate's sub-resource rows to the survivor on `conn` (FR-8,
+/// UPD-5): its live instances, and its syllabus sections with their parent
+/// links and positions as they are.
+///
+/// Neither table has a unique key beyond its own id, so a moved row cannot
+/// collide with one the survivor holds: both stay. A deleted instance stays
+/// with the deleted duplicate.
+async fn move_children(
+    conn: &mut PgConnection,
+    duplicate_id: Uuid,
+    main_id: Uuid,
+) -> Result<MovedChildren> {
+    let mut instances = sqlx::query_scalar!(
+        "UPDATE course_instances SET course_id = $2, updated_at = $3
+         WHERE course_id = $1 AND deleted_at IS NULL
+         RETURNING id",
+        duplicate_id,
+        main_id,
+        Utc::now(),
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    instances.sort();
+    let mut syllabus_sections = sqlx::query_scalar!(
+        "UPDATE syllabus_sections SET course_id = $2 WHERE course_id = $1 RETURNING id",
+        duplicate_id,
+        main_id,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    syllabus_sections.sort();
+    Ok(MovedChildren {
+        instances,
+        syllabus_sections,
+    })
+}
+
+/// Insert a merge's `course_merge_records` row on `conn`, the merge's own
+/// transaction, so a merge never commits without its history (UPD-3).
+async fn insert_merge_record(conn: &mut PgConnection, rec: &MergeRecord) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO course_merge_records
+             (id, main_course_id, duplicate_course_id, status, merged_by, merge_reason,
+              match_score, transferred_data, merged_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        rec.id,
+        rec.main_course_id,
+        rec.duplicate_course_id,
+        enum_to_string(&rec.status)?,
+        rec.merged_by,
+        rec.merge_reason,
+        rec.match_score,
+        rec.transferred_data,
+        rec.merged_at,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Apply the merged `course`'s parent-row update + wholesale child-row
 /// replacement on `conn`. Shared by [`CourseRepository::update`] and
 /// [`CourseRepository::merge`]: rewrites every column of the `courses`
@@ -964,17 +1062,17 @@ async fn apply_course_update(conn: &mut PgConnection, course: &Course) -> Result
 async fn mark_course_deleted(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let now = Utc::now();
     let done = sqlx::query!(
-        "UPDATE courses SET active = false, deleted_at = $2, updated_at = $2 WHERE id = $1",
+        "UPDATE courses SET active = false, deleted_at = $2, updated_at = $2
+         WHERE id = $1 AND deleted_at IS NULL",
         id,
         now,
     )
     .execute(&mut *conn)
     .await?;
-    // As under the ORM, an update that touches no row is an error.
+    // Deleted or merged away since the caller's check: the first deletion
+    // time stands (UPD-3).
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "course not deleted: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     stamp_digests(conn, id).await
 }
@@ -1425,18 +1523,18 @@ async fn insert_instance_row(conn: &mut PgConnection, row: &CourseInstanceRow) -
     Ok(())
 }
 
-/// `UPDATE` every column of one `course_instances` row except `id`,
-/// `created_at` and `course_id` included, exactly as the ORM's full-row
-/// update did.
+/// `UPDATE` every column of one live `course_instances` row except `id`
+/// and `course_id`, `created_at` included. A row a merge has moved to
+/// another course no longer matches, so it is not taken back.
 async fn update_instance_row(conn: &mut PgConnection, row: &CourseInstanceRow) -> Result<()> {
     let done = sqlx::query!(
         "UPDATE course_instances SET
-             course_id = $2, name = $3, course_mode = $4, status = $5, location = $6,
+             name = $3, course_mode = $4, status = $5, location = $6,
              location_id = $7, maximum_attendee_capacity = $8, enrolled_count = $9,
              enrollment_opens = $10, enrollment_closes = $11, schedule_start_date = $12,
              schedule_end_date = $13, schedule_time_zone = $14, schedule_recurrence = $15,
              created_at = $16, updated_at = $17, deleted_at = $18
-         WHERE id = $1 AND deleted_at IS NULL",
+         WHERE id = $1 AND course_id = $2 AND deleted_at IS NULL",
         row.id,
         row.course_id,
         row.name,
@@ -1988,9 +2086,9 @@ pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
 /// under a bare `cargo test --lib`.
 #[cfg(test)]
 mod outbox_atomicity_tests {
-    use super::{CourseRepository, PgCourseRepository};
+    use super::{CourseRepository, MovedChildren, PgCourseRepository};
     use crate::db::outbox;
-    use crate::models::Course;
+    use crate::models::{Course, MergeRecord, MergeStatus};
     use crate::streaming::EventTransport;
 
     async fn connect() -> sqlx::PgPool {
@@ -1998,6 +2096,24 @@ mod outbox_atomicity_tests {
         sqlx::PgPool::connect(&url)
             .await
             .expect("connect to DB_URL")
+    }
+
+    /// A fold that renames the survivor, to show whether it was written.
+    fn rename(main: &Course, duplicate: &Course, _: &MovedChildren) -> (Course, MergeRecord) {
+        let mut merged = main.clone();
+        merged.name = format!("{}, merged", main.name);
+        let record = MergeRecord {
+            id: uuid::Uuid::new_v4(),
+            main_course_id: main.id,
+            duplicate_course_id: duplicate.id,
+            status: MergeStatus::Completed,
+            merged_by: None,
+            merge_reason: None,
+            match_score: None,
+            transferred_data: None,
+            merged_at: chrono::Utc::now(),
+        };
+        (merged, record)
     }
 
     /// Create writes a `created` outbox row in the same transaction as the
@@ -2026,8 +2142,11 @@ mod outbox_atomicity_tests {
         let survivor = repo.create(&Course::new("Survivor")).await.unwrap();
         let duplicate = repo.create(&Course::new("Duplicate")).await.unwrap();
 
-        let merged = repo.merge(&survivor, &duplicate.id).await.unwrap();
-        assert_eq!(merged.id, survivor.id);
+        let merged = repo
+            .merge(&survivor.id, &duplicate.id, &rename)
+            .await
+            .unwrap();
+        assert_eq!(merged.survivor.id, survivor.id);
 
         // Survivor: exactly one `merged` row, carrying the duplicate pid.
         let merged_rows = outbox::rows_for(&db, survivor.id, "merged").await.unwrap();
@@ -2066,11 +2185,9 @@ mod outbox_atomicity_tests {
             .await
             .unwrap();
 
-        let mut renamed = survivor.clone();
-        renamed.name = "Race Survivor, merged".into();
         let merger = PgCourseRepository::new(db.clone());
-        let dup_id = duplicate.id;
-        let merge = tokio::spawn(async move { merger.merge(&renamed, &dup_id).await });
+        let (main_id, dup_id) = (survivor.id, duplicate.id);
+        let merge = tokio::spawn(async move { merger.merge(&main_id, &dup_id, &rename).await });
 
         // Wait, up to ten seconds, until Postgres reports a backend waiting
         // on a lock held by `other`.

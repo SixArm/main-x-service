@@ -57,7 +57,8 @@ course_merged_total 3
 
 Counters: `course_created_total`, `course_updated_total`,
 `course_deleted_total`, `course_merged_total` (incremented one-per-success
-in the create / update / delete / merge handlers) plus a labelled
+in the create / update / delete handlers and by every merge, automatic
+ones included) plus a labelled
 `http_requests_total{path,status}`, observed on every request by a
 `route_layer` middleware (T-18) labelled by the matched route template
 (emits no sample line until the first request is served).

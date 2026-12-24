@@ -33,19 +33,21 @@ The rules, from the family's `spec/tech-stack/index.md` §5.2:
   `&mut PgConnection`, so it runs inside the caller's transaction. A
   course write's child rows and its `course_outbox` row commit in the
   same transaction as the `courses` row; an instance write's child rows
-  commit with the instance row; a merge's survivor update, child
-  replacement, duplicate soft delete and both outbox rows commit
-  together.
+  commit with the instance row; a merge's moved instances and syllabus
+  sections, survivor update, child replacement, duplicate soft delete,
+  `course_merge_records` row and both outbox rows commit together.
 - **Full-row updates stay full-row.** A course or instance update
   writes every column, `created_at` included; a soft delete writes only its tombstone
-  columns. A soft delete that matches no row is still an error
-  (`Error::Database`, `500`).
-- **An update writes only a live row.** The course and instance `UPDATE`s
-  have `deleted_at IS NULL` in the `WHERE` clause, because the caller's
-  own check runs before the transaction. A record deleted or merged away
-  since then is `404` (`Error::NotFound`) and stays deleted.
+  columns. An instance update leaves `course_id` alone.
+- **An update or soft delete writes only a live row.** The course and
+  instance `UPDATE`s have `deleted_at IS NULL` in the `WHERE` clause, and an
+  instance's also its `course_id`, because the caller's own check runs
+  before the transaction. A record deleted or merged away
+  since then is `404` (`Error::NotFound`), stays deleted, and keeps its first
+  `deleted_at`. An instance insert holds its course's live row `FOR SHARE`.
 - **A merge locks both rows** `FOR UPDATE`, in id order, and requires both
-  to be active under the lock. Otherwise it writes nothing and is
+  to be active under the lock. It reads the two courses it folds only then,
+  so an edit committed before the locks were taken is kept. Otherwise it writes nothing and is
   `Error::Conflict` (`409`).
 - **Timestamps** are `chrono::DateTime<Utc>` in the row structs, as in
   the domain model, so the persistence boundary no longer converts to

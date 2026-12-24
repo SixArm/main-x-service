@@ -60,8 +60,9 @@ name + start-date) → Repository INSERT → Search Index → Event Publish
 **Match:** HTTP POST → Search engine (date-window candidates) →
 Repository GET → `Matcher::find_matches` → score + classify → Response.
 
-**Merge:** HTTP POST → fetch both → transfer data → update survivor →
-soft-delete duplicate → update index → publish `Merged` → Response.
+**Merge:** HTTP POST → in one transaction: lock both → read both → transfer
+data → update survivor → soft-delete duplicate → after commit: publish
+`Merged` → update index → Response.
 
 **Search catch-up (`tasks.md` AUD-G9):** `search_sync::spawn` reads, every
 `SEARCH_SYNC_INTERVAL_MS` (default `1000`; `0` turns it off), up to

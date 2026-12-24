@@ -333,7 +333,13 @@ impl proto::event_service_server::EventService for EventGrpcService {
             .event_repository
             .delete(&id)
             .await
-            .map_err(|e| Status::internal(format!("failed to delete event: {e}")))?;
+            .map_err(|e| match e {
+                // Deleted or merged away since the read above.
+                crate::Error::EventNotFound(_) => {
+                    Status::not_found(format!("event '{id}' not found"))
+                }
+                e => Status::internal(format!("failed to delete event: {e}")),
+            })?;
         if let Err(e) =
             crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
         {

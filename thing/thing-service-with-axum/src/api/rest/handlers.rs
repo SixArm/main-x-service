@@ -736,7 +736,8 @@ fn transfer_thing_data(main: &Thing, duplicate: &Thing) -> Thing {
 /// Merge a duplicate thing into a surviving main thing.
 #[utoipa::path(post, path = "/api/things/merge", tag = "matching",
     request_body = MergeRequest,
-    responses((status = 200, body = MergeResponse), (status = 404, description = "Not found")))]
+    responses((status = 200, body = MergeResponse), (status = 404, description = "Not found"),
+        (status = 409, description = "Either thing was merged or deleted meanwhile")))]
 pub async fn merge_things(
     State(state): State<AppState>,
     Json(req): Json<MergeRequest>,
@@ -752,45 +753,49 @@ pub async fn merge_things(
         )
         .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let main = match state.thing_repository.get_by_id(&req.main_thing_id).await {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            return ApiProblem::new("not_found", "main thing not found")
-                .respond(StatusCode::NOT_FOUND);
+    for (id, missing) in [
+        (req.main_thing_id, "main thing not found"),
+        (req.duplicate_thing_id, "duplicate thing not found"),
+    ] {
+        match state.thing_repository.get_by_id(&id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return ApiProblem::new("not_found", missing).respond(StatusCode::NOT_FOUND);
+            }
+            Err(e) => {
+                return fail(&e);
+            }
         }
-        Err(e) => {
-            return fail(&e);
-        }
+    }
+
+    // The repository reads both things under its row locks, folds them here,
+    // and commits the survivor, the duplicate's soft delete, the history row
+    // and (under the outbox transport) the `Merged` and `Deleted` outbox
+    // rows in one transaction.
+    let fold = |main: &Thing, duplicate: &Thing| {
+        let record = MergeRecord {
+            id: Uuid::new_v4(),
+            main_thing_id: main.id,
+            duplicate_thing_id: duplicate.id,
+            merge_reason: req.merge_reason.clone(),
+            transferred_data: serde_json::to_value(duplicate).ok(),
+            merged_at: chrono::Utc::now(),
+        };
+        (transfer_thing_data(main, duplicate), record)
     };
-    let dup = match state
+    let (main, record) = match state
         .thing_repository
-        .get_by_id(&req.duplicate_thing_id)
+        .merge(&req.main_thing_id, &req.duplicate_thing_id, &fold)
         .await
     {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            return ApiProblem::new("not_found", "duplicate thing not found")
-                .respond(StatusCode::NOT_FOUND);
-        }
+        Ok(merged) => merged,
         Err(e) => {
             return fail(&e);
         }
     };
-
-    let transferred = serde_json::to_value(&dup).ok();
-    let main = transfer_thing_data(&main, &dup);
-    // Atomic merge: the survivor's row + the duplicate's soft-delete (and,
-    // under the outbox transport, the `Merged`+`Deleted` outbox rows)
-    // commit in one transaction. Merge-history, search sync, and the
-    // in-memory event stay here in the handler.
-    let main = match state.thing_repository.merge(&main, &dup.id).await {
-        Ok(t) => t,
-        Err(e) => {
-            return fail(&e);
-        }
-    };
+    let duplicate_id = record.duplicate_thing_id;
     if let Err(error) =
-        crate::search::delete_off_runtime(&state.search_engine, &dup.id.to_string()).await
+        crate::search::delete_off_runtime(&state.search_engine, &duplicate_id.to_string()).await
     {
         crate::metrics::METRICS
             .thing_search_index_failures_total
@@ -805,26 +810,12 @@ pub async fn merge_things(
         tracing::warn!(%error, "search index of merge survivor failed");
     }
 
-    let record = MergeRecord {
-        id: Uuid::new_v4(),
-        main_thing_id: main.id,
-        duplicate_thing_id: dup.id,
-        merge_reason: req.merge_reason.clone(),
-        transferred_data: transferred,
-        merged_at: chrono::Utc::now(),
-    };
-    let record = match state.thing_repository.record_merge(&record).await {
-        Ok(r) => r,
-        Err(e) => {
-            return fail(&e);
-        }
-    };
     let _ = state
         .event_publisher
         .publish(ThingEvent::new(
             EventKind::ThingMerged,
             main.id,
-            serde_json::json!({ "duplicate": dup.id }),
+            serde_json::json!({ "duplicate": duplicate_id }),
         ))
         .await;
 

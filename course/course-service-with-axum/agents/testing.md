@@ -92,6 +92,13 @@ Postgres + a process-shared Tantivy `TempDir` (concurrent tests
 share an index; unique timestamped names avoid collisions inside
 the shared DB).
 
+### Merge and write-race tests
+
+`tests/write_races.rs`, `tests/merge_children.rs` and
+`tests/deduplicate_merges.rs`, `#[ignore]`-tagged, need a database. The
+races hold a row lock from a second connection, wait until Postgres
+reports the request blocked, then commit.
+
 ### Auth-activation test
 
 `tests/enforcement.rs` — 1 test, `#[ignore]`-tagged, its **own binary**

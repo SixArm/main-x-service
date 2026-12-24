@@ -50,6 +50,10 @@ pub async fn create_connection(config: &DatabaseConfig) -> Result<PgPool> {
         .map_err(|e| crate::Error::Pool(e.to_string()))
 }
 
+/// How a merge folds the duplicate (second) into the survivor (first): the
+/// survivor to store, and the merge-history row.
+pub type MergeFold<'a> = dyn Fn(&Thing, &Thing) -> (Thing, MergeRecord) + Send + Sync + 'a;
+
 /// Storage-agnostic CRUD interface for `Thing` records.
 #[async_trait::async_trait]
 pub trait ThingRepository: Send + Sync {
@@ -71,17 +75,23 @@ pub trait ThingRepository: Send + Sync {
 
     /// Whether the row `id` exists, soft-deleted or not.
     async fn row_exists(&self, id: &Uuid) -> Result<bool>;
-    /// Record a merge of `duplicate` into `main`.
-    async fn record_merge(&self, rec: &MergeRecord) -> Result<MergeRecord>;
-    /// Apply the `survivor`'s row + child updates and soft-delete the
-    /// `duplicate_id` record **in one transaction**, so the whole merge
-    /// commits (or rolls back) atomically. Under the outbox transport this
-    /// enqueues a `Merged` outbox row for the survivor (carrying the
-    /// duplicate's pid via `merged_from`) and a `Deleted` outbox row for
-    /// the duplicate on the same transaction. Returns the reloaded
-    /// survivor. Merge-history recording, search sync, and the in-memory
-    /// event stay in the handler.
-    async fn merge(&self, survivor: &Thing, duplicate_id: &Uuid) -> Result<Thing>;
+    /// Merge `duplicate_id` into `main_id` **in one transaction**: lock both
+    /// rows, read both things under the lock, store the survivor `fold`
+    /// returns, soft-delete the duplicate and insert the merge-history row.
+    /// Under the outbox transport this also enqueues a `Merged` outbox row
+    /// for the survivor (carrying the duplicate's pid via `merged_from`) and
+    /// a `Deleted` one for the duplicate. Returns the survivor as stored and
+    /// the history row.
+    ///
+    /// # Errors
+    /// Returns [`crate::Error::Conflict`], having written nothing, when
+    /// either thing is not active, or a database error.
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<(Thing, MergeRecord)>;
 }
 
 /// sqlx-backed [`ThingRepository`] over a `PostgreSQL` connection pool.
@@ -479,63 +489,45 @@ impl ThingRepository for PgThingRepository {
         .await?)
     }
 
-    /// Persist a merge-history row (a snapshot of the transferred data),
-    /// giving every merge a durable audit record. Returns the input clone
-    /// unchanged since the row is fully caller-supplied.
+    /// Merge one thing into another in one transaction, both read under its
+    /// row locks (see [`ThingRepository::merge`]).
     ///
     /// # Errors
     ///
-    /// Returns [`crate::Error::Database`] on any DB failure.
-    async fn record_merge(&self, rec: &MergeRecord) -> Result<MergeRecord> {
-        sqlx::query!(
-            "INSERT INTO thing_merge_records
-                 (id, main_thing_id, duplicate_thing_id, merge_reason, transferred_data, merged_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
-            rec.id,
-            rec.main_thing_id,
-            rec.duplicate_thing_id,
-            rec.merge_reason,
-            rec.transferred_data,
-            rec.merged_at,
-        )
-        .execute(&self.db)
-        .await?;
-        Ok(rec.clone())
-    }
-
-    /// Apply the survivor's row + child updates and soft-delete the
-    /// duplicate **in one transaction**, so the whole merge commits (or
-    /// rolls back) atomically. Under the outbox transport it enqueues a
-    /// `Merged` outbox row for the survivor (carrying the duplicate's pid
-    /// via `merged_from`, so a merge-repointing consumer can move edges off
-    /// the duplicate) and a `Deleted` outbox row for the duplicate — both
-    /// inside this transaction. A no-op under the memory transport.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::Database`] on any DB failure, or
-    /// [`crate::Error::NotFound`] if the survivor cannot be re-read after
-    /// the merge.
-    async fn merge(&self, survivor: &Thing, duplicate_id: &Uuid) -> Result<Thing> {
-        // Load the duplicate before the transaction so its `Deleted`
-        // envelope carries the record's name (needed under outbox).
-        let duplicate = self.get_by_id(duplicate_id).await?;
-
+    /// Returns [`crate::Error::Conflict`] when either thing is not active,
+    /// or [`crate::Error::Database`] on any DB failure.
+    async fn merge(
+        &self,
+        main_id: &Uuid,
+        duplicate_id: &Uuid,
+        fold: &MergeFold<'_>,
+    ) -> Result<(Thing, MergeRecord)> {
+        // The whole merge — the survivor, the duplicate's soft delete, the
+        // history row and both outbox rows — commits (or rolls back) under
+        // one transaction.
         let mut txn = self.db.begin().await?;
-        // SEC-B5: the merge was computed from unlocked reads, so lock both
-        // rows before writing and check under the lock that both are still
+        // SEC-B5: lock both rows and check under the lock that both are
         // active. Otherwise two concurrent merges of one duplicate both
         // apply, and "B into A" racing "A into B" deletes both. The loser
         // gets `Conflict` (409) and writes nothing.
-        lock_merge_participants(&mut txn, survivor.id, *duplicate_id).await?;
+        lock_merge_participants(&mut txn, *main_id, *duplicate_id).await?;
+        // Read both only now, so the fold cannot overwrite an edit
+        // committed before the locks were taken (UPD-3).
+        let main = Self::read_thing(&mut txn, *main_id, false)
+            .await?
+            .ok_or(crate::Error::NotFound)?;
+        let duplicate = Self::read_thing(&mut txn, *duplicate_id, false)
+            .await?
+            .ok_or(crate::Error::NotFound)?;
+        let (survivor, record) = fold(&main, &duplicate);
 
         // Apply the survivor's parent row + wholesale child replacement.
         // Every column is written from the survivor, `created_at` and
         // `updated_at` included, exactly as the merge always has.
-        let row = thing_row(survivor);
+        let row = thing_row(&survivor);
         update_thing_row(&mut txn, &row, Some(row.created_at)).await?;
         delete_collections(&mut txn, survivor.id).await?;
-        insert_collections(&mut txn, survivor).await?;
+        insert_collections(&mut txn, &survivor).await?;
         // The survivor's digests over the survivor as stored (INT-V1).
         Self::stamp_digests(&mut txn, survivor.id).await?;
 
@@ -544,25 +536,25 @@ impl ThingRepository for PgThingRepository {
         mark_deleted(&mut txn, *duplicate_id).await?;
         Self::stamp_digests(&mut txn, *duplicate_id).await?;
 
+        insert_merge_record(&mut txn, &record).await?;
+
         // Durable event bus (Phase 2): a `Merged` outbox row for the
         // survivor and a `Deleted` outbox row for the duplicate — both
         // inside this transaction. A no-op under the memory transport.
         if self.transport.is_outbox() {
-            OutboxInsert::for_merge(survivor, duplicate_id)?
+            OutboxInsert::for_merge(&survivor, duplicate_id)?
                 .insert_on(&mut txn)
                 .await?;
-            if let Some(dup) = duplicate.as_ref() {
-                OutboxInsert::for_event(dup, EventKind::Deleted)?
-                    .insert_on(&mut txn)
-                    .await?;
-            }
+            OutboxInsert::for_event(&duplicate, EventKind::Deleted)?
+                .insert_on(&mut txn)
+                .await?;
         }
 
-        txn.commit().await?;
-
-        self.get_by_id(&survivor.id)
+        let survivor = Self::read_thing(&mut txn, *main_id, false)
             .await?
-            .ok_or(crate::Error::NotFound)
+            .ok_or(crate::Error::NotFound)?;
+        txn.commit().await?;
+        Ok((survivor, record))
     }
 }
 
@@ -755,6 +747,25 @@ async fn lock_merge_participants(
     }
 }
 
+/// Insert a merge's `thing_merge_records` row on `conn`, the merge's own
+/// transaction, so a merge never commits without its history (UPD-3).
+async fn insert_merge_record(conn: &mut PgConnection, rec: &MergeRecord) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO thing_merge_records
+             (id, main_thing_id, duplicate_thing_id, merge_reason, transferred_data, merged_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+        rec.id,
+        rec.main_thing_id,
+        rec.duplicate_thing_id,
+        rec.merge_reason,
+        rec.transferred_data,
+        rec.merged_at,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Soft-delete one thing: set the tombstone and its timestamp, leaving
 /// every other column (the stored digests included) and the child rows in
 /// place. Takes the caller's connection so [`ThingRepository::merge`] can
@@ -762,17 +773,17 @@ async fn lock_merge_participants(
 async fn mark_deleted(conn: &mut PgConnection, id: Uuid) -> Result<()> {
     let now = Utc::now();
     let done = sqlx::query!(
-        "UPDATE things SET is_deleted = true, deleted_at = $2, updated_at = $2 WHERE id = $1",
+        "UPDATE things SET is_deleted = true, deleted_at = $2, updated_at = $2
+         WHERE id = $1 AND is_deleted = false",
         id,
         now,
     )
     .execute(conn)
     .await?;
-    // As under the ORM, an update that touches no row is an error.
+    // Deleted or merged away since the caller's check: the first deletion
+    // time stands (UPD-3).
     if done.rows_affected() == 0 {
-        return Err(crate::Error::Database(
-            "thing not deleted: no such row".into(),
-        ));
+        return Err(crate::Error::NotFound);
     }
     Ok(())
 }
@@ -1123,6 +1134,7 @@ pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
 mod outbox_tests {
     use super::{PgThingRepository, ThingRepository};
     use crate::db::outbox;
+    use crate::models::merge::MergeRecord;
     use crate::models::thing::Thing;
     use crate::streaming::EventTransport;
 
@@ -1131,6 +1143,21 @@ mod outbox_tests {
         sqlx::PgPool::connect(&url)
             .await
             .expect("connect to DB_URL")
+    }
+
+    /// A fold that renames the survivor, to show whether it was written.
+    fn rename(main: &Thing, duplicate: &Thing) -> (Thing, MergeRecord) {
+        let mut merged = main.clone();
+        merged.name = format!("{}, merged", main.name);
+        let record = MergeRecord {
+            id: uuid::Uuid::new_v4(),
+            main_thing_id: main.id,
+            duplicate_thing_id: duplicate.id,
+            merge_reason: None,
+            transferred_data: None,
+            merged_at: chrono::Utc::now(),
+        };
+        (merged, record)
     }
 
     /// Create, under the outbox transport, writes one `created` outbox row
@@ -1160,7 +1187,10 @@ mod outbox_tests {
         let survivor = repo.create(&Thing::new("Survivor")).await.unwrap();
         let duplicate = repo.create(&Thing::new("Duplicate")).await.unwrap();
 
-        let merged = repo.merge(&survivor, &duplicate.id).await.unwrap();
+        let (merged, _) = repo
+            .merge(&survivor.id, &duplicate.id, &rename)
+            .await
+            .unwrap();
         assert_eq!(merged.id, survivor.id);
 
         // Survivor: exactly one `merged` row, carrying the duplicate pid.
@@ -1198,11 +1228,9 @@ mod outbox_tests {
         let mut other = db.begin().await.unwrap();
         super::mark_deleted(&mut other, duplicate.id).await.unwrap();
 
-        let mut renamed = survivor.clone();
-        renamed.name = "Race Survivor, merged".into();
         let merger = PgThingRepository::new(db.clone());
-        let dup_id = duplicate.id;
-        let merge = tokio::spawn(async move { merger.merge(&renamed, &dup_id).await });
+        let (main_id, dup_id) = (survivor.id, duplicate.id);
+        let merge = tokio::spawn(async move { merger.merge(&main_id, &dup_id, &rename).await });
 
         // Wait, up to ten seconds, until Postgres reports a backend waiting
         // on a lock held by `other`.
