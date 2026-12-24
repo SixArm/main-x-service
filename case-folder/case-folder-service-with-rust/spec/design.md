@@ -24,7 +24,9 @@ schema-stable wire output.
 When a controller creates a folder or records a move, it calls
 `label_path` (Place) and `find_by_id` (Worker/Thing) once and writes the
 returned labels into the Thing `keywords`/`identifiers` and the Event
-`keywords`. Snapshots are never refreshed afterwards.
+`keywords`. Snapshots are never refreshed afterwards, so a label or name
+that cannot be read refuses the write instead of being replaced by a
+fallback (AC-AR2b, AC-AR2c).
 
 ## LD-4 — Vestigial Postgres (AR-9)
 

@@ -20,12 +20,15 @@ pub struct StubClient {
     listing_fails: std::sync::atomic::AtomicBool,
     /// When set, `update_cabinet` fails the same way.
     cabinet_update_fails: std::sync::atomic::AtomicBool,
-    /// When set, `update_volume_cabinet` fails the same way.
+    /// When set, `rename_volume` and `update_volume_cabinet` fail the same
+    /// way.
     volume_update_fails: std::sync::atomic::AtomicBool,
-    /// When set, `create` and `find_volume_by_id` fail the same way.
+    /// When set, `create` and `create_volume` fail the same way.
     create_fails: std::sync::atomic::AtomicBool,
-    /// See `create_fails`.
+    /// When set, `find_volume_by_id` fails the same way.
     volume_lookup_fails: std::sync::atomic::AtomicBool,
+    /// When set, `set_folder_volume` fails the same way.
+    membership_update_fails: std::sync::atomic::AtomicBool,
 }
 
 impl StubClient {
@@ -69,9 +72,11 @@ impl StubClient {
         self.set_volume_update_fails(false);
         self.set_create_fails(false);
         self.set_volume_lookup_fails(false);
+        self.set_membership_update_fails(false);
     }
 
-    /// Make `create` fail with [`Error::Transport`] until reset.
+    /// Make `create` and `create_volume` fail with [`Error::Transport`]
+    /// until reset.
     pub fn set_create_fails(&self, fails: bool) {
         self.create_fails
             .store(fails, std::sync::atomic::Ordering::SeqCst);
@@ -89,7 +94,14 @@ impl StubClient {
             .store(fails, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Make `update_volume_cabinet` fail the same way until reset.
+    /// Make `set_folder_volume` fail the same way until reset.
+    pub fn set_membership_update_fails(&self, fails: bool) {
+        self.membership_update_fails
+            .store(fails, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Make `rename_volume` and `update_volume_cabinet` fail the same way
+    /// until reset.
     pub fn set_volume_update_fails(&self, fails: bool) {
         self.volume_update_fails
             .store(fails, std::sync::atomic::Ordering::SeqCst);
@@ -251,6 +263,9 @@ impl Client for StubClient {
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     async fn create_volume(&self, input: NewVolume) -> Result<Volume, Error> {
+        if self.create_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Transport("stub: create set to fail".into()));
+        }
         let mut guard = self.volumes.lock().unwrap();
         if guard
             .iter()
@@ -305,6 +320,12 @@ impl Client for StubClient {
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     async fn rename_volume(&self, id: Uuid, title: String) -> Result<Volume, Error> {
+        if self
+            .volume_update_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Transport("stub: volume update fails".into()));
+        }
         let mut guard = self.volumes.lock().unwrap();
         let volume = guard
             .iter_mut()
@@ -356,6 +377,12 @@ impl Client for StubClient {
         volume_id: Option<Uuid>,
         volume_title_snapshot: Option<String>,
     ) -> Result<Folder, Error> {
+        if self
+            .membership_update_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Transport("stub: membership update fails".into()));
+        }
         let mut guard = self.folders.lock().unwrap();
         let folder = guard
             .iter_mut()

@@ -5,12 +5,10 @@
 //! new move:
 //!
 //! 1. Posts a `MoveEvent` to the Main Event Service (audit log).
-//! 2. PATCHes the Main Thing Service to update the folder's
-//!    `cabinet_id` + `cabinet_path_snapshot`.
+//! 2. Updates the folder's `cabinet_id` + `cabinet_path_snapshot` on the
+//!    Main Thing Service.
 //!
-//! Step 2 is best-effort — a failure there is logged as a warning but
-//! the move is still recorded in the audit trail, and the next sync
-//! reconciles.
+//! Either failing is a `503` (D-8); see [`crate::controllers::moves::create`].
 
 use axa::extract::{Json, Path, Query};
 use axa::prelude::*;
@@ -120,20 +118,20 @@ pub struct CreateMoveInput {
 /// `503` names the event and asks the caller to repeat the request. The
 /// repeat records a second event and updates the folder.
 ///
-/// Mover attribution: a valid `worker_id` resolves the worker's name +
-/// role from the Main Worker Service and takes precedence; otherwise the
-/// free-text `moved_by` is used, falling back to `"Unknown porter"`.
+/// Mover attribution: a `worker_id` resolves the worker's name + role from
+/// the Main Worker Service and takes precedence; without one the free-text
+/// `moved_by` is used, falling back to `"Unknown porter"`.
 /// A `null`/omitted `to_cabinet_id` marks the folder "in transit".
 ///
 /// Request: JSON `CreateMoveInput`.
 /// Response: `201 Created` with the move-event view and a `Location:
 /// /api/moves/{id}` header.
-/// Errors: `422 Unprocessable Entity` for an invalid folder or cabinet
-/// UUID, or a cabinet the Main Place Service does not know; `404 Not
+/// Errors: `422 Unprocessable Entity` for an invalid folder, cabinet or
+/// worker UUID, or a cabinet or worker its service does not know; `404 Not
 /// Found` if the folder does not exist; `503 Service Unavailable` if the
-/// Main Thing or Main Place Service is unreachable (before anything is
-/// written), the Main Event Service write fails, or the folder update
-/// fails.
+/// Main Thing, Main Place or Main Worker Service is unreachable (before
+/// anything is written), the Main Event Service write fails, or the folder
+/// update fails.
 #[debug_handler]
 pub async fn create(
     Extension(workers): Extension<Arc<dyn MainWorkerServiceClient>>,
@@ -162,11 +160,6 @@ pub async fn create(
             }
         }
     };
-    let worker_id = input
-        .worker_id
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
 
     let folder = match things.find_by_id(folder_id).await {
         Ok(Some(f)) => f,
@@ -182,16 +175,15 @@ pub async fn create(
             Err(response) => return response,
         };
 
-    // Mover attribution: a resolvable `worker_id` wins (name + role
-    // snapshotted from the Worker Service); otherwise fall back to the
-    // typed `moved_by` name with no worker id/role.
-    let typed_name = input.moved_by.as_deref().unwrap_or("").trim().to_string();
-    let (final_worker_id, final_name, worker_role) = match worker_id {
-        Some(id) => match workers.find_by_id(id).await {
-            Ok(Some(w)) => (Some(w.id), w.name, w.role),
-            Ok(None) | Err(_) => (None, fallback_name(&typed_name), None),
-        },
-        None => (None, fallback_name(&typed_name), None),
+    let (final_worker_id, final_name, worker_role) = match resolve_mover(
+        workers.as_ref(),
+        input.worker_id.as_deref(),
+        input.moved_by.as_deref(),
+    )
+    .await
+    {
+        Ok(mover) => mover,
+        Err(response) => return response,
     };
 
     // Step 1: record the audit-log event. A failure here aborts the move.
@@ -272,15 +264,50 @@ pub async fn show(
     }
 }
 
-/// Resolve the mover's display name from free text.
+/// Who made a move, as `(worker_id, name, role)`: the worker `worker_id`
+/// names, or with no `worker_id` the typed `moved_by`, or `"Unknown porter"`.
 ///
-/// Returns the trimmed `typed` name, or the `"Unknown porter"` sentinel
-/// when it is empty.
-fn fallback_name(typed: &str) -> String {
-    if typed.is_empty() {
-        "Unknown porter".into()
-    } else {
-        typed.to_string()
+/// The name is recorded for good, so a `worker_id` that cannot be resolved
+/// is refused and never replaced by the typed name (D-8). Call this before
+/// any upstream write.
+///
+/// # Errors
+///
+/// The response to answer with: `503` when the Main Worker Service fails,
+/// `422` on `worker_id` when it is malformed or names no worker.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn resolve_mover(
+    workers: &dyn MainWorkerServiceClient,
+    worker_id: Option<&str>,
+    moved_by: Option<&str>,
+) -> std::result::Result<(Option<Uuid>, String, Option<String>), Response> {
+    let Some(worker_id) = worker_id.filter(|s| !s.is_empty()) else {
+        let typed = moved_by.unwrap_or("").trim();
+        let name = if typed.is_empty() {
+            "Unknown porter"
+        } else {
+            typed
+        };
+        return Ok((None, name.to_string(), None));
+    };
+    let refuse = |message: &str| {
+        responses::unprocessable(HashMap::from([(
+            "worker_id".to_string(),
+            message.to_string(),
+        )]))
+    };
+    let Ok(id) = Uuid::parse_str(worker_id) else {
+        return Err(refuse("Provide a valid worker UUID."));
+    };
+    match workers.find_by_id(id).await {
+        Ok(Some(w)) => Ok((Some(w.id), w.name, w.role)),
+        Ok(None) => Err(refuse("No worker with that id.")),
+        Err(e) => {
+            tracing::warn!(?e, "Main Worker Service unreachable");
+            Err(responses::service_unavailable(format!(
+                "Main Worker Service unreachable: {e}"
+            )))
+        }
     }
 }
 

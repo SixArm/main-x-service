@@ -143,6 +143,25 @@ async fn create_with_missing_name_returns_422() {
     .await;
 }
 
+/// Pins (AC-AR3d): a place the Main Place Service cannot create is a `503`,
+/// not a `422` blaming the name.
+#[tokio::test]
+#[serial]
+async fn create_reports_a_place_service_failure_as_503() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        super::main_place_service().set_create_fails(true);
+        let down = request
+            .post("/api/places")
+            .json(&serde_json::json!({ "name": "New Hospital", "kind": "building" }))
+            .await;
+        super::main_place_service().set_create_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+        assert!(super::main_place_service().snapshot().is_empty());
+    })
+    .await;
+}
+
 /// Pins the presence-interval logic of `GET /api/places/{id}/history`:
 /// a folder shows an open interval (`left_at == null`) while resident,
 /// the source cabinet's interval closes after a move, the destination

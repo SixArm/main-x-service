@@ -402,3 +402,52 @@ async fn move_is_refused_when_its_cabinet_cannot_be_resolved() {
     })
     .await;
 }
+
+/// Pins (AC-AR2c): a move naming a worker who cannot be looked up is a
+/// `503`, and one who does not exist a `422`, with nothing written. Both used
+/// to answer `201` and record the typed name instead.
+#[tokio::test]
+#[serial]
+async fn move_is_refused_when_its_worker_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let from = super::seed_location_chain("Cabinet MW-from");
+        let to = super::seed_location_chain("Cabinet MW-to");
+        let bob = super::seed_patient_in_main_patient_service("987 654 3210", "Bob Smith");
+        let folder = super::seed_folder(&bob, "Cardiology", Some(&from));
+        let nurse = super::seed_worker_in_main_worker_service("Alice Johnson", Some("nurse"));
+        let body = |worker: &str| {
+            serde_json::json!({
+                "folder_id": folder.id.to_string(),
+                "to_cabinet_id": to.id.to_string(),
+                "worker_id": worker,
+                "moved_by": "Joe Porter",
+            })
+        };
+        let known = nurse.id.to_string();
+
+        super::main_worker_service().set_lookup_fails(true);
+        let down = request.post("/api/moves").json(&body(&known)).await;
+        super::main_worker_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        for bad in [uuid::Uuid::new_v4().to_string(), "nurse 7".to_string()] {
+            let r = request.post("/api/moves").json(&body(&bad)).await;
+            assert_eq!(r.status_code(), 422, "{bad}: {}", r.text());
+            assert!(r.json::<serde_json::Value>()["errors"]["worker_id"].is_string());
+        }
+
+        assert!(super::main_event_service().snapshot().is_empty());
+        let stored = super::main_thing_service().snapshot();
+        let f = stored.iter().find(|f| f.id == folder.id).unwrap();
+        assert_eq!(f.cabinet_id, Some(from.id), "folder not moved");
+
+        let moved = request.post("/api/moves").json(&body(&known)).await;
+        assert_eq!(moved.status_code(), 201, "{}", moved.text());
+        assert_eq!(
+            moved.json::<serde_json::Value>()["moved_by"],
+            "Alice Johnson"
+        );
+    })
+    .await;
+}

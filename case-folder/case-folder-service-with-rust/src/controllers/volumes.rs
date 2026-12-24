@@ -19,11 +19,11 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
-    controllers::{places::cabinet_label, stats::latest_move_per_folder},
+    controllers::{moves::resolve_mover, places::cabinet_label, stats::latest_move_per_folder},
     main_event_service::{Client as MainEventServiceClient, RecordMove},
     main_patient_service::Client as MainPatientServiceClient,
     main_place_service::Client as MainPlaceServiceClient,
-    main_thing_service::{Client as MainThingServiceClient, NewVolume, Volume},
+    main_thing_service::{self, Client as MainThingServiceClient, NewVolume, Volume},
     main_worker_service::Client as MainWorkerServiceClient,
     nhs::{format_nhs_number, normalise_nhs_number},
     responses::{self, List},
@@ -202,9 +202,10 @@ pub struct CreateVolumeInput {
 /// Request: JSON `CreateVolumeInput`.
 /// Response: `201 Created` with the volume view and a `Location:
 /// /api/volumes/{id}` header.
-/// Errors: `422 Unprocessable Entity` for a missing title, an unknown
-/// patient or cabinet, or a Thing Service write error; `503 Service
-/// Unavailable` if the Main Patient or Main Place Service is unreachable.
+/// Errors: `422 Unprocessable Entity` for a missing or already taken title,
+/// or an unknown patient or cabinet; `503 Service Unavailable` if the Main
+/// Patient or Main Place Service is unreachable, or the Main Thing Service
+/// cannot create the volume.
 #[debug_handler]
 pub async fn create(
     Extension(patients): Extension<Arc<dyn MainPatientServiceClient>>,
@@ -265,9 +266,12 @@ pub async fn create(
         .await
     {
         Ok(v) => v,
-        Err(e) => {
+        Err(e @ main_thing_service::Error::DuplicateTitle) => {
             errors.insert("title".into(), e.to_string());
             return responses::unprocessable(errors);
+        }
+        Err(e) => {
+            return responses::service_unavailable(format!("Main Thing Service error: {e}"));
         }
     };
 
@@ -294,7 +298,8 @@ pub struct RenameInput {
 /// Request: path param `id` (volume UUID) + JSON `RenameInput`.
 /// Response: `200 OK` with the refreshed `VolumeShow`.
 /// Errors: `422 Unprocessable Entity` for an empty title; `404 Not
-/// Found` if the volume does not exist.
+/// Found` if the volume does not exist; `503 Service Unavailable` if the
+/// Main Thing Service is unreachable or the write fails.
 #[debug_handler]
 pub async fn rename(
     Extension(things): Extension<Arc<dyn MainThingServiceClient>>,
@@ -307,11 +312,23 @@ pub async fn rename(
         errors.insert("title".into(), "Volume title is required.".into());
         return responses::unprocessable(errors);
     }
-    let Ok(volume) = things
+    // `rename_volume` reports an unknown id and an outage as the same
+    // error, so ask first whether the volume exists.
+    match things.find_volume_by_id(id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return responses::not_found("Volume not found"),
+        Err(e) => {
+            return responses::service_unavailable(format!("Main Thing Service unreachable: {e}"));
+        }
+    }
+    let volume = match things
         .rename_volume(id, input.title.trim().to_string())
         .await
-    else {
-        return responses::not_found("Volume not found");
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return responses::service_unavailable(format!("Main Thing Service write failed: {e}"));
+        }
     };
     Json(volume_show(things.as_ref(), events.as_ref(), &volume).await).into_response()
 }
@@ -389,7 +406,8 @@ pub async fn add_folder(
 /// Request: path params `id` (volume UUID), `folder_id` (folder UUID).
 /// Response: `200 OK` with the refreshed `VolumeShow`.
 /// Errors: `404 Not Found` if the volume or folder is missing; `503
-/// Service Unavailable` if the Main Thing Service is unreachable.
+/// Service Unavailable` if the Main Thing Service is unreachable or the
+/// write fails.
 #[debug_handler]
 pub async fn remove_folder(
     Extension(things): Extension<Arc<dyn MainThingServiceClient>>,
@@ -404,9 +422,13 @@ pub async fn remove_folder(
         }
     };
     match things.find_by_id(folder_id).await {
-        // In this volume: detach it (best-effort).
+        // In this volume: detach it.
         Ok(Some(f)) if f.volume_id == Some(id) => {
-            things.set_folder_volume(folder_id, None, None).await.ok();
+            if let Err(e) = things.set_folder_volume(folder_id, None, None).await {
+                return responses::service_unavailable(format!(
+                    "Main Thing Service write failed: {e}"
+                ));
+            }
         }
         Ok(Some(_)) => {} // not in this volume — no-op
         Ok(None) => return responses::not_found("Folder not found"),
@@ -436,17 +458,17 @@ pub struct MoveVolumeInput {
 /// Fans out to the per-folder move machinery: for every member folder it
 /// records a move event (Main Event Service) and updates that folder's
 /// cabinet (Main Thing Service), then updates the volume's own cabinet
-/// pointer. Mover attribution mirrors the single-folder move: a
-/// resolvable `worker_id` wins, else `moved_by`, else `"Unknown porter"`.
+/// pointer. Mover attribution is the single-folder move's: the `worker_id`
+/// if given, else `moved_by`, else `"Unknown porter"`.
 /// A `null`/omitted destination marks everything in transit.
 ///
 /// Request: path param `id` (volume UUID) + JSON `MoveVolumeInput`.
 /// Response: `200 OK` with the refreshed `VolumeShow`.
 /// Errors: `404 Not Found` if the volume is missing; `422 Unprocessable
-/// Entity` for an invalid or unknown cabinet UUID; `503 Service
-/// Unavailable` if the Main Place Service cannot look the cabinet up or the
-/// Main Thing Service cannot list the volume's folders, before anything is
-/// written, or if a folder's move event cannot be recorded, or a folder's
+/// Entity` for an invalid or unknown cabinet or worker UUID; `503 Service
+/// Unavailable` if the Main Place Service cannot look the cabinet up, the
+/// Main Worker Service the worker, or the Main Thing Service cannot list the
+/// volume's folders, before anything is written, or if a folder's move event cannot be recorded, or a folder's
 /// or the volume's own cabinet cannot be updated.
 ///
 /// Each folder follows the single-folder move's rule (`POST /api/moves`):
@@ -495,7 +517,16 @@ pub async fn move_volume(
             Err(response) => return response,
         };
 
-    let (final_worker_id, final_name, worker_role) = resolve_mover(workers.as_ref(), &input).await;
+    let (final_worker_id, final_name, worker_role) = match resolve_mover(
+        workers.as_ref(),
+        input.worker_id.as_deref(),
+        input.moved_by.as_deref(),
+    )
+    .await
+    {
+        Ok(mover) => mover,
+        Err(response) => return response,
+    };
 
     // Without the member list, moving the volume would move none of its
     // folders and still repoint the volume, so refuse before any write.
@@ -590,40 +621,6 @@ fn member_move(
         moved_by: mover.1.to_string(),
         worker_role_snapshot: mover.2.map(str::to_string),
         reason: Some(reason),
-    }
-}
-
-/// Who moved the volume, as `(worker_id, name, role)`: a `worker_id` the
-/// Main Worker Service resolves wins, else the typed `moved_by`, else
-/// `"Unknown porter"`, mirroring the single-folder move.
-async fn resolve_mover(
-    workers: &dyn MainWorkerServiceClient,
-    input: &MoveVolumeInput,
-) -> (Option<Uuid>, String, Option<String>) {
-    let typed = input.moved_by.as_deref().unwrap_or("").trim().to_string();
-    let worker_id = input
-        .worker_id
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(s).ok());
-    match worker_id {
-        Some(wid) => match workers.find_by_id(wid).await {
-            Ok(Some(w)) => (Some(w.id), w.name, w.role),
-            _ => (None, fallback_name(&typed), None),
-        },
-        None => (None, fallback_name(&typed), None),
-    }
-}
-
-/// Resolve the mover's display name from free text.
-///
-/// Returns the `typed` name, or the `"Unknown porter"` sentinel when it
-/// is empty.
-fn fallback_name(typed: &str) -> String {
-    if typed.is_empty() {
-        "Unknown porter".into()
-    } else {
-        typed.to_string()
     }
 }
 

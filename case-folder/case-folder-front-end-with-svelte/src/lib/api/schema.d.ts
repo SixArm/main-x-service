@@ -527,6 +527,7 @@ export interface paths {
                     };
                 };
                 422: components['responses']['Validation'];
+                503: components['responses']['Upstream'];
             };
         };
         delete?: never;
@@ -894,6 +895,7 @@ export interface paths {
                     };
                 };
                 404: components['responses']['NotFound'];
+                503: components['responses']['Upstream'];
             };
         };
         put?: never;
@@ -930,6 +932,7 @@ export interface paths {
                 };
                 404: components['responses']['NotFound'];
                 422: components['responses']['Validation'];
+                503: components['responses']['Upstream'];
             };
         };
         trace?: never;
@@ -973,6 +976,7 @@ export interface paths {
                 };
                 404: components['responses']['NotFound'];
                 422: components['responses']['Validation'];
+                503: components['responses']['Upstream'];
             };
         };
         delete?: never;
@@ -1014,6 +1018,7 @@ export interface paths {
                     };
                 };
                 404: components['responses']['NotFound'];
+                503: components['responses']['Upstream'];
             };
         };
         options?: never;

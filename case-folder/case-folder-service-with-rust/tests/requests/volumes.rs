@@ -573,3 +573,124 @@ async fn create_volume_is_refused_when_its_cabinet_cannot_be_resolved() {
     })
     .await;
 }
+
+/// Pins (AC-AR3d): a volume the Main Thing Service cannot create is a `503`,
+/// not a `422` blaming the title; a title already taken is still a `422`.
+#[tokio::test]
+#[serial]
+async fn create_volume_reports_a_thing_service_failure_as_503() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        super::seed_patient_in_main_patient_service("943 476 5919", "Alice Johnson");
+        let body = serde_json::json!({ "nhs_number": "943 476 5919", "title": "Vol 1" });
+
+        super::main_thing_service().set_create_fails(true);
+        let down = request.post("/api/volumes").json(&body).await;
+        super::main_thing_service().set_create_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        let created = request.post("/api/volumes").json(&body).await;
+        assert_eq!(created.status_code(), 201, "{}", created.text());
+        let taken = request.post("/api/volumes").json(&body).await;
+        assert_eq!(taken.status_code(), 422, "{}", taken.text());
+        assert!(taken.json::<serde_json::Value>()["errors"]["title"].is_string());
+    })
+    .await;
+}
+
+/// Pins (AC-AR3d): renaming a volume that does not exist is a `404`; a
+/// lookup or a write the Main Thing Service fails is a `503`. Every one of
+/// them used to be a `404`.
+#[tokio::test]
+#[serial]
+async fn rename_tells_an_outage_from_a_missing_volume() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, _folders, _from, _to) = two_folder_volume(&request, "RN").await;
+        let uri = format!("/api/volumes/{id}");
+        let body = serde_json::json!({ "title": "Renamed Vol" });
+
+        super::main_thing_service().set_volume_lookup_fails(true);
+        let lookup = request.patch(&uri).json(&body).await;
+        super::main_thing_service().set_volume_lookup_fails(false);
+        assert_eq!(lookup.status_code(), 503, "{}", lookup.text());
+
+        super::main_thing_service().set_volume_update_fails(true);
+        let write = request.patch(&uri).json(&body).await;
+        super::main_thing_service().set_volume_update_fails(false);
+        assert_eq!(write.status_code(), 503, "{}", write.text());
+
+        let missing = request
+            .patch(&format!("/api/volumes/{}", uuid::Uuid::new_v4()))
+            .json(&body)
+            .await;
+        assert_eq!(missing.status_code(), 404, "{}", missing.text());
+    })
+    .await;
+}
+
+/// Pins (AC-AR3d): a folder that could not be taken out of its volume is a
+/// `503`, not a `200`, and repeating the request takes it out.
+#[tokio::test]
+#[serial]
+async fn remove_folder_is_not_reported_done_when_the_write_fails() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, folders, _from, _to) = two_folder_volume(&request, "RF").await;
+        let uri = format!("/api/volumes/{id}/folders/{}", folders[0]);
+
+        super::main_thing_service().set_membership_update_fails(true);
+        let failed = request.delete(&uri).await;
+        super::main_thing_service().set_membership_update_fails(false);
+        assert_eq!(failed.status_code(), 503, "{}", failed.text());
+
+        let removed = request.delete(&uri).await;
+        assert_eq!(removed.status_code(), 200, "{}", removed.text());
+        let body: serde_json::Value = removed.json();
+        assert_eq!(body["folder_count"], 1);
+    })
+    .await;
+}
+
+/// Pins (AC-AR2c): a volume move naming a worker who cannot be looked up is
+/// a `503`, and one who does not exist a `422`, with nothing written.
+#[tokio::test]
+#[serial]
+async fn move_volume_is_refused_when_its_worker_cannot_be_resolved() {
+    request::<App, _, _>(|request, ctx| async move {
+        super::clean_db(&ctx).await;
+        let (id, folders, from, to) = two_folder_volume(&request, "VW").await;
+        let nurse = super::seed_worker_in_main_worker_service("Alice Johnson", Some("nurse"));
+        let uri = format!("/api/volumes/{id}/move");
+        let body = |worker: &str| {
+            serde_json::json!({
+                "to_cabinet_id": to.id, "worker_id": worker, "moved_by": "Joe Porter",
+            })
+        };
+        let known = nurse.id.to_string();
+
+        super::main_worker_service().set_lookup_fails(true);
+        let down = request.post(&uri).json(&body(&known)).await;
+        super::main_worker_service().set_lookup_fails(false);
+        assert_eq!(down.status_code(), 503, "{}", down.text());
+
+        for bad in [uuid::Uuid::new_v4().to_string(), "nurse 7".to_string()] {
+            let r = request.post(&uri).json(&body(&bad)).await;
+            assert_eq!(r.status_code(), 422, "{bad}: {}", r.text());
+            assert!(r.json::<serde_json::Value>()["errors"]["worker_id"].is_string());
+        }
+
+        assert!(super::main_event_service().snapshot().is_empty());
+        assert_eq!(volume_cabinet(&id).await, Some(from.id));
+
+        let moved = request.post(&uri).json(&body(&known)).await;
+        assert_eq!(moved.status_code(), 200, "{}", moved.text());
+        let events = super::main_event_service().snapshot();
+        assert_eq!(events.len(), folders.len());
+        for event in events {
+            assert_eq!(event.worker_id, Some(nurse.id));
+            assert_eq!(event.moved_by, "Alice Johnson");
+        }
+    })
+    .await;
+}

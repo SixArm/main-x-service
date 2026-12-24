@@ -116,6 +116,13 @@
   --check` / `cargo clippy --all-targets -- -D warnings` clean
   (doc-only change, but rechecked per the three-part discipline).
 
+- [x] **LT-20** *(2026-12-24, root UPD-8.)* Upstream failures on five
+  writes were reported as something else: a failed volume create as a title
+  `422`, a failed rename as a `404`, a failed folder removal as a `200`, a
+  failed place create as a name `422`, and a failed worker lookup recorded
+  the typed name on the move. Each is now a `503` with nothing recorded,
+  and an unknown or malformed `worker_id` is a `422` (AC-AR2c, AC-AR3d).
+
 ## Production gates
 
 - [ ] **LT-G1** Auth (CIS2 / OIDC) + ABAC via the family's PASETO guard (`authentication-verifier`) (P0)

@@ -232,3 +232,6 @@ free-text `moved_by` field:
 - If not set we snapshot the typed `moved_by` with `worker_id = NULL`
   and `worker_role_snapshot = NULL`.
 - If `moved_by` is also blank, the snapshot reads `"Unknown porter"`.
+- If `worker_id` is set but cannot be resolved, nothing is recorded:
+  `503` when the lookup fails, `422` when the id is malformed or names no
+  worker (AC-AR2c). `POST /api/volumes/{id}/move` follows the same rules.

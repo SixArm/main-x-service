@@ -10,6 +10,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — upstream failures reported as something else (UPD-8)
+
+- `POST /api/moves` and `POST /api/volumes/{id}/move` with a `worker_id`
+  now answer `503` when the Main Worker Service cannot be read and `422`
+  when the id is malformed or names no worker, before writing anything.
+  Before, the move was saved under the typed `moved_by` instead. A move
+  with no `worker_id` still records `moved_by`.
+- `POST /api/volumes` answers `503`, not a `422` blaming the title, when the
+  Main Thing Service cannot create the volume. A taken title is still a
+  `422`.
+- `PATCH /api/volumes/{id}` answers `503`, not `404`, when the lookup or the
+  write fails.
+- `DELETE /api/volumes/{id}/folders/{fid}` answers `503`, not `200`, when
+  the folder could not be taken out of the volume.
+- `POST /api/places` answers `503`, not a `422` blaming the name, when the
+  Main Place Service cannot create the place.
+
 ### Fixed — a cabinet that could not be looked up was recorded as "In transit"
 
 - `POST /api/moves`, `POST /api/volumes/{id}/move`, `POST /api/folders` and

@@ -145,7 +145,9 @@ projections — no new stored data.
   naming the new folder, when its "Folder created" event cannot be recorded;
   record it with `POST /api/moves` rather than creating the folder again.
   Every write that names a cabinet answers `503` when the Main Place Service
-  cannot look it up and `422` when it does not exist, before any write.
+  cannot look it up and `422` when it does not exist, before any write. A
+  move or volume move that names a `worker_id` does the same with the Main
+  Worker Service.
   Folder rows now also
   carry `volume_id` and `volume_title` (null when unfiled).
 

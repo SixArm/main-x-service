@@ -231,6 +231,7 @@ paths:
           headers: { Location: { schema: { type: string } } }
           content: { application/json: { schema: { $ref: '#/components/schemas/Place' } } }
         '422': { $ref: '#/components/responses/Validation' }
+        '503': { $ref: '#/components/responses/Upstream' }
 
   /api/places/{id}:
     get:
@@ -354,6 +355,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/VolumeShow' } } }
           description: OK
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Upstream' }
     patch:
       tags: [volumes]
       summary: Rename a volume.
@@ -372,6 +374,7 @@ paths:
           description: OK
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
+        '503': { $ref: '#/components/responses/Upstream' }
 
   /api/volumes/{id}/folders:
     post:
@@ -392,6 +395,7 @@ paths:
           description: OK
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
+        '503': { $ref: '#/components/responses/Upstream' }
 
   /api/volumes/{id}/folders/{folder_id}:
     delete:
@@ -405,6 +409,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/VolumeShow' } } }
           description: OK
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Upstream' }
 
   /api/volumes/{id}/move:
     post:

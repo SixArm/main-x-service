@@ -102,6 +102,12 @@ with a `Set-Cookie` that clears `cts_session` (`Max-Age=0`).
 | `moves.rs`    | `move_is_refused_when_its_cabinet_cannot_be_resolved`                    | Place service down → 503, unknown cabinet → 422, nothing written      |
 | `volumes.rs`  | `move_volume_is_refused_when_its_cabinet_cannot_be_resolved`             | the same, for a volume move                                           |
 | `volumes.rs`  | `create_volume_is_refused_when_its_cabinet_cannot_be_resolved`           | the same, for a new volume                                            |
+| `moves.rs`    | `move_is_refused_when_its_worker_cannot_be_resolved`                     | Worker service down → 503, bad/unknown worker → 422, nothing written  |
+| `volumes.rs`  | `move_volume_is_refused_when_its_worker_cannot_be_resolved`              | the same, for a volume move                                           |
+| `volumes.rs`  | `create_volume_reports_a_thing_service_failure_as_503`                  | failed create → 503, title taken → 422                                |
+| `volumes.rs`  | `rename_tells_an_outage_from_a_missing_volume`                          | failed lookup or write → 503, unknown volume → 404                    |
+| `volumes.rs`  | `remove_folder_is_not_reported_done_when_the_write_fails`               | failed write → 503, repeat → 200                                      |
+| `places.rs`   | `create_reports_a_place_service_failure_as_503`                         | failed create → 503                                                   |
 | `patients.rs` | `list_returns_patients_from_folder_snapshots`                            | `GET /api/patients` derives the list from Main Thing Service folders  |
 | `patients.rs` | `show_lists_folders_for_main_patient_service_patient`                    | `GET /api/patients/{nhs}` → `patient_service_match: true` + folders   |
 | `patients.rs` | `show_falls_back_to_snapshot_when_main_patient_service_has_no_record`    | unknown patient → `patient_service_match: false` + snapshot folders   |

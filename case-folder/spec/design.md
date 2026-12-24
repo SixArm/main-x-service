@@ -69,6 +69,10 @@ response says so and asks the caller to repeat the request, which records
 another event and updates the cabinet. A volume move stops at the first
 failed write and says how many folders moved.
 
+A move that names a worker resolves that worker before any write: a failed
+lookup is `503`, an unknown worker `422`. An unverified name is never
+recorded as the worker's.
+
 A cabinet label is a snapshot nothing corrects later. So a write that names
 a cabinet (a move, a volume move, creating a folder or volume) MUST resolve
 it before writing anything: `503` when the Place Service cannot be read,

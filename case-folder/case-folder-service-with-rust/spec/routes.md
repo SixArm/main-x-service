@@ -52,7 +52,7 @@ Main Worker Service. The tracker just proxies its search endpoint.
 | GET    | `/api/patients`             | `patients::index`  | —    | `200 List<Patient>`           | `503` Patient service                                  |
 | GET    | `/api/patients/{nhs}`       | `patients::show`   | —    | `200 PatientShow`             | (always 200 — falls back to snapshots)                 |
 | GET    | `/api/places`               | `places::index`    | —    | `200 PlacesIndex`             | `503` Place service                                    |
-| POST   | `/api/places`               | `places::create`   | JSON | `201` + `Location` + `Place`  | `422` validation                                       |
+| POST   | `/api/places`               | `places::create`   | JSON | `201` + `Location` + `Place`  | `422` validation, `503` Place service                  |
 | GET    | `/api/places/{id}`          | `places::show`     | —    | `200 PlaceShow`               | `404`, `503` Place service                             |
 | GET    | `/api/workers`              | `workers::index`   | —    | `200 List<Worker>`            | `503` Worker service                                   |
 | GET    | `/api/workers/{id}`         | `workers::show`    | —    | `200 WorkerShow`              | `404`, `503` Worker/Event/Thing service                |
@@ -62,10 +62,10 @@ Main Worker Service. The tracker just proxies its search endpoint.
 | GET    | `/api/volumes`              | `volumes::index`   | —    | `200 List<Volume>`            | `503` Thing service                                    |
 | POST   | `/api/volumes`              | `volumes::create`  | JSON | `201` + `Location` + `Volume` | `422` (unknown patient / bad title), `503` upstream    |
 | GET    | `/api/volumes/{id}`         | `volumes::show`    | —    | `200 VolumeShow`              | `404`, `503` upstream                                  |
-| PATCH  | `/api/volumes/{id}`         | `volumes::rename`  | JSON | `200 Volume`                  | `404`, `422` empty title                               |
-| POST   | `/api/volumes/{id}/folders` | `volumes::add_folder` | JSON | `200 VolumeShow`           | `404`, `422` different patient                         |
-| DELETE | `/api/volumes/{id}/folders/{fid}` | `volumes::remove_folder` | — | `200 VolumeShow`        | `404`                                                  |
-| POST   | `/api/volumes/{id}/move`    | `volumes::move_volume` | JSON | `200 VolumeShow`          | `404`, `422` bad cabinet, `503` upstream               |
+| PATCH  | `/api/volumes/{id}`         | `volumes::rename`  | JSON | `200 Volume`                  | `404`, `422` empty title, `503` Thing service          |
+| POST   | `/api/volumes/{id}/folders` | `volumes::add_folder` | JSON | `200 VolumeShow`           | `404`, `422` different patient, `503` Thing service    |
+| DELETE | `/api/volumes/{id}/folders/{fid}` | `volumes::remove_folder` | — | `200 VolumeShow`        | `404`, `503` Thing service                             |
+| POST   | `/api/volumes/{id}/move`    | `volumes::move_volume` | JSON | `200 VolumeShow`          | `404`, `422` bad cabinet or worker, `503` upstream     |
 | POST   | `/api/moves`                | `moves::create`    | JSON | `201` + `Location` + `Move`   | `404` unknown folder, `422` validation, `503` upstream |
 | GET    | `/api/alerts`               | `alerts::index`    | —    | `200 List<Alert>`             | `503` Place/Event service                              |
 

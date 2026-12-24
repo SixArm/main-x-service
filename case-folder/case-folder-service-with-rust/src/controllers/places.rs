@@ -300,8 +300,9 @@ pub struct CreatePlaceInput {
 /// Request: JSON `CreatePlaceInput`.
 /// Response: `201 Created` with the place view and a `Location:
 /// /api/places/{id}` header.
-/// Errors: `422 Unprocessable Entity` for a missing name, an
-/// unrecognised kind, or a Place Service write error.
+/// Errors: `422 Unprocessable Entity` for a missing name or an
+/// unrecognised kind; `503 Service Unavailable` if the Main Place Service
+/// cannot create the place.
 #[debug_handler]
 pub async fn create(
     Extension(mps): Extension<Arc<dyn MainPlaceServiceClient>>,
@@ -355,10 +356,7 @@ pub async fn create(
             )
                 .into_response()
         }
-        Err(e) => {
-            errors.insert("name".into(), format!("Main Place Service error: {e}"));
-            responses::unprocessable(errors)
-        }
+        Err(e) => responses::service_unavailable(format!("Main Place Service error: {e}")),
     }
 }
 

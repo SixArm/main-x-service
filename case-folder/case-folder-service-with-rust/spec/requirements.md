@@ -34,6 +34,11 @@
   `to_cabinet_id`, `POST /api/moves` and `POST /api/volumes/{id}/move`
   return `503`; when it knows no such cabinet, `422` on `to_cabinet_id`.
   Neither writes anything (root design D-8).
+- **AC-AR2c:** when the Main Worker Service cannot look up `worker_id`,
+  the same two endpoints return `503`; when `worker_id` is malformed or
+  names no worker, `422` on `worker_id`. Neither writes anything, and the
+  typed `moved_by` is never recorded in the worker's place. To record a
+  free-text mover, leave `worker_id` out.
 - **AC-AR3:** `POST /api/folders` for a new NHS Number creates the
   patient upstream and returns `201`; for an existing patient,
   `patient_name`/`date_of_birth` may be omitted.
@@ -50,6 +55,11 @@
   `POST /api/folders` and `POST /api/volumes` return `503`; a malformed or
   unknown `cabinet_id` is a `422`. Neither registers a patient or creates
   anything.
+- **AC-AR3d:** a volume or place write the upstream service fails is a
+  `503`: `POST /api/volumes`, `PATCH /api/volumes/{id}`, `DELETE
+  /api/volumes/{id}/folders/{fid}` and `POST /api/places`. A volume title
+  already taken stays a `422` on `title`, and a volume that does not exist
+  a `404`.
 - **AC-AR5:** an invalid NHS Number returns
   `422 { "errors": { "nhs_number": "…" } }`.
 - **AC-AR6:** with the Main Patient Service down, `GET /api/patients/{nhs}`

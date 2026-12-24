@@ -14,6 +14,8 @@ pub struct StubClient {
     places: Mutex<Vec<Place>>,
     /// When set, `find_by_id` fails as an unreachable service would.
     lookup_fails: std::sync::atomic::AtomicBool,
+    /// When set, `create` fails the same way.
+    create_fails: std::sync::atomic::AtomicBool,
 }
 
 impl StubClient {
@@ -51,13 +53,20 @@ impl StubClient {
             .store(fails, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Removes all stored places and turns off `set_lookup_fails`.
+    /// Makes `create` fail (or work again).
+    pub fn set_create_fails(&self, fails: bool) {
+        self.create_fails
+            .store(fails, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Removes all stored places and turns off the failure switches.
     ///
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     pub fn clear(&self) {
         self.places.lock().unwrap().clear();
         self.set_lookup_fails(false);
+        self.set_create_fails(false);
     }
 }
 
@@ -98,10 +107,13 @@ impl Client for StubClient {
     /// Stores a new place with a fresh UUID and returns it.
     ///
     /// # Errors
-    /// Infallible; returns `Result` for trait parity.
+    /// [`Error::Transport`] while [`StubClient::set_create_fails`] is on.
     /// # Panics
     /// Panics if the internal mutex is poisoned.
     async fn create(&self, input: CreatePlace) -> Result<Place, Error> {
+        if self.create_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Transport("stub: place create fails".into()));
+        }
         let place = Place {
             id: Uuid::new_v4(),
             name: input.name,
