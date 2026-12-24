@@ -75,7 +75,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use crate::models::{bed_requests, stays, wards};
-use authentication_verifier::{Action, Claims, Policy, ReloadablePolicy};
+use authentication_verifier::{Action, Claims, MaskPlan, Policy, ReloadablePolicy};
 #[cfg(feature = "paseto")]
 use authentication_verifier::{ReloadableVerifier, Verifier};
 use axum::extract::FromRequestParts;
@@ -663,11 +663,19 @@ fn merge_ward_attrs(attrs: &mut BTreeMap<String, Vec<String>>, ward: &wards::Mod
     }
 }
 
+/// Whether a decision's obligations ask for masking. This service has one
+/// masked view and no field groups, so any mask token gives the full mask:
+/// `mask`, `mask:<group>` for any group, and a malformed `mask:`.
+#[must_use]
+pub fn must_mask(obligations: &[String]) -> bool {
+    !MaskPlan::from_obligations(obligations).is_empty()
+}
+
 /// Enforce that a record-level `Action::Write` decision does not carry a
 /// `mask` obligation (a masked caller may read redacted views, never
 /// mutate protected records).
 fn refuse_masked_write(obligations: &[String]) -> Result<(), (StatusCode, String)> {
-    if obligations.iter().any(|o| o == "mask") {
+    if must_mask(obligations) {
         return Err((
             StatusCode::FORBIDDEN,
             "masked caller may not write".to_string(),
@@ -709,6 +717,36 @@ pub fn mask_stay(mut stay: stays::Model) -> stays::Model {
     stay.alerts = serde_json::json!([]);
     stay.home_location_note = None;
     stay
+}
+
+/// Audit-snapshot fields a masked caller does not read: the ones the
+/// masked stay and whiteboard views hide, and free text a clinician typed.
+const MASKED_SNAPSHOT_KEYS: [&str; 6] = [
+    "display_name",
+    "alerts",
+    "home_location_note",
+    "organism",
+    "note",
+    "override_reason",
+];
+
+/// Apply the `mask` obligation to an audit snapshot: null every
+/// `MASKED_SNAPSHOT_KEYS` field, at any depth. What happened, when, by
+/// whom and where stays visible.
+pub fn mask_snapshot(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, field) in map.iter_mut() {
+                if MASKED_SNAPSHOT_KEYS.contains(&key.as_str()) {
+                    *field = serde_json::Value::Null;
+                } else {
+                    mask_snapshot(field);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(mask_snapshot),
+        _ => {}
+    }
 }
 
 /// Environment attributes for the current request, for the `env.*`
@@ -1784,6 +1822,46 @@ mod tests {
         assert!(masked.home_location_note.is_none());
         assert_eq!(masked.ward_pid, Some(ward));
         assert!(masked.person_ref.starts_with("person:"));
+    }
+
+    /// Every spelling of a mask obligation is the full mask, on a read and
+    /// on a write; other obligations are not.
+    #[test]
+    fn any_mask_obligation_is_the_full_mask() {
+        for token in [
+            "mask",
+            "mask:identity",
+            "mask:unknown_group",
+            "mask:",
+            "MASK",
+        ] {
+            let obligations = vec!["audit".to_string(), token.to_string()];
+            assert!(must_mask(&obligations), "{token}");
+            assert!(refuse_masked_write(&obligations).is_err(), "{token}");
+        }
+        assert!(!must_mask(&["audit".to_string()]));
+        assert!(!must_mask(&[]));
+        assert!(refuse_masked_write(&["audit".to_string()]).is_ok());
+    }
+
+    /// `mask_snapshot` nulls the hidden fields wherever they are nested
+    /// and leaves the rest of the snapshot alone.
+    #[test]
+    fn mask_snapshot_redacts_at_any_depth() {
+        let mut snapshot = serde_json::json!({
+            "ward_pid": "w", "precaution": "contact", "organism": "mrsa",
+            "before": { "name": "Ward A", "note": "free text" },
+            "moves": [{ "reason": "clinical", "override_reason": "free text" }],
+        });
+        mask_snapshot(&mut snapshot);
+        assert_eq!(
+            snapshot,
+            serde_json::json!({
+                "ward_pid": "w", "precaution": "contact", "organism": null,
+                "before": { "name": "Ward A", "note": null },
+                "moves": [{ "reason": "clinical", "override_reason": null }],
+            })
+        );
     }
 
     fn a_ward(pid: uuid::Uuid, code: &str, specialty: Option<&str>) -> wards::Model {

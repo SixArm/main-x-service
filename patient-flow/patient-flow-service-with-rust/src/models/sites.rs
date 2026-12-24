@@ -80,6 +80,30 @@ impl Model {
         .ok_or(ModelError::EntityNotFound)
     }
 
+    /// The active site with this `pid`, locked `FOR UPDATE`: held by its
+    /// deletion, and by the creation of a ward in it, so neither misses
+    /// the other. Pass the transaction.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_active(db: impl Into<Db<'_>>, pid: Uuid) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, place_ref, organization_ref,
+                      deleted_at AS "deleted_at: _"
+               FROM sites
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
     /// The site with this `pid`, soft-deleted or not (the locate read
     /// names the site of a ward even after the site is deleted).
     ///

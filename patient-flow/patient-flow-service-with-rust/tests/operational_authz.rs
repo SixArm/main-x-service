@@ -76,6 +76,21 @@ fn test_policy() -> String {
           "when": { "dept": ["corridor"], "resource.specialty": ["mental_health"] },
           "obligations": ["mask"] },
         { "effect": "allow",
+          "actions": ["read", "write"],
+          "when": { "dept": ["corridor_group"], "resource.specialty": ["mental_health"] },
+          "obligations": ["mask:identity"] },
+        { "effect": "allow",
+          "actions": ["read", "write"],
+          "when": { "dept": ["corridor_blank"], "resource.specialty": ["mental_health"] },
+          "obligations": ["mask:"] },
+        { "effect": "allow",
+          "actions": ["read", "destructive"],
+          "when": { "dept": ["auditor"] },
+          "obligations": ["mask:identity"] },
+        { "effect": "allow",
+          "actions": ["delete"],
+          "when": { "access": ["topology"] } },
+        { "effect": "allow",
           "actions": ["write"],
           "when": { "access": ["write"] } }
     ] })
@@ -435,6 +450,109 @@ async fn assert_corridor_masking_and_write_refusal(
         403,
         "masked caller must be refused operational write"
     );
+
+    let place: Value = server
+        .get(&format!("/api/locate/{}", mh.person))
+        .add_header("authorization", corridor_header)
+        .await
+        .json();
+    assert_eq!(place["display_name"], "\u{2022}\u{2022}\u{2022}");
+
+    // The audit trail hides what the masked views hide, and no more.
+    for path in [
+        format!("/api/audits/{}", mh.flag),
+        format!("/api/audits?ward={}&since=2020-01-01T00:00:00Z", mh.ward),
+    ] {
+        let trail = server
+            .get(&path)
+            .add_header("authorization", corridor_header)
+            .await;
+        assert_eq!(trail.status_code(), 200, "{path}");
+        let rows: Vec<Value> = trail.json();
+        let flagged = rows
+            .iter()
+            .find(|r| r["action"] == "infection_flagged")
+            .expect("the flag's audit row");
+        assert_eq!(flagged["snapshot"]["precaution"], "contact", "{path}");
+        assert!(flagged["snapshot"]["organism"].is_null(), "{path}");
+    }
+}
+
+/// The estate-wide feeds need the `destructive` allow, and honour its mask.
+async fn assert_estate_feeds_are_gated_and_masked(
+    server: &TestServer,
+    svc_header: &str,
+    outsider_header: &str,
+    auditor_header: &str,
+) {
+    for (path, sensitive) in [
+        ("/api/audits/recent", "mrsa"),
+        ("/api/events/recent", "Patient MH1"),
+    ] {
+        let refused = server
+            .get(path)
+            .add_header("authorization", outsider_header)
+            .await;
+        assert_eq!(refused.status_code(), 403, "{path}");
+        let full = server
+            .get(path)
+            .add_header("authorization", svc_header)
+            .await;
+        assert_eq!(full.status_code(), 200, "{path}");
+        assert!(full.text().contains(sensitive), "{path}");
+        let masked = server
+            .get(path)
+            .add_header("authorization", auditor_header)
+            .await;
+        assert_eq!(masked.status_code(), 200, "{path}");
+        assert!(!masked.text().contains(sensitive), "{path}");
+        assert!(masked.text().contains("infection_flagged"), "{path}");
+    }
+}
+
+/// A caller the coarse guard lets delete still needs the record-level
+/// write decision on the ward the bed, bay or ward belongs to.
+async fn assert_topology_deletes_are_ward_scoped(
+    server: &TestServer,
+    kid: &str,
+    mh: &SeededWard,
+    ortho: &SeededWard,
+) {
+    let header = |dept: &str| {
+        let attrs: &[(&str, &[&str])] = &[("dept", &[dept]), ("access", &["write", "topology"])];
+        format!("Bearer {}", sign_with_attrs(kid, attrs))
+    };
+    let bed: Value = server
+        .get(&format!("/api/beds/{}", mh.bed_2))
+        .add_header("authorization", header("outsider"))
+        .await
+        .json();
+    let bay = bed["bay_pid"].as_str().unwrap();
+    for dept in ["outsider", "corridor", "corridor_group", "corridor_blank"] {
+        for path in [
+            format!("/api/beds/{}", mh.bed_2),
+            format!("/api/bays/{bay}"),
+            format!("/api/wards/{}", mh.ward),
+        ] {
+            assert_eq!(
+                server
+                    .delete(&path)
+                    .add_header("authorization", header(dept))
+                    .await
+                    .status_code(),
+                403,
+                "{dept} DELETE {path}"
+            );
+        }
+    }
+    assert_eq!(
+        server
+            .delete(&format!("/api/beds/{}", ortho.bed_2))
+            .add_header("authorization", header("outsider"))
+            .await
+            .status_code(),
+        200
+    );
 }
 
 /// A wall display's own identity is always masked, on a ward no rule masks
@@ -484,9 +602,17 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         "Bearer {}",
         sign_with_attrs(&kid, &[("dept", &["outsider"]), ("access", &["write"])])
     );
-    let corridor_header = format!(
+    // One caller per spelling of the obligation: `mask`, `mask:identity`
+    // and the malformed `mask:` all give the full mask.
+    let corridor_headers = ["corridor", "corridor_group", "corridor_blank"].map(|dept| {
+        format!(
+            "Bearer {}",
+            sign_with_attrs(&kid, &[("dept", &[dept]), ("access", &["write"])])
+        )
+    });
+    let auditor_header = format!(
         "Bearer {}",
-        sign_with_attrs(&kid, &[("dept", &["corridor"]), ("access", &["write"])])
+        sign_with_attrs(&kid, &[("dept", &["auditor"])])
     );
     let kiosk_header = format!(
         "Bearer {}",
@@ -509,7 +635,17 @@ async fn operational_layer_enforces_ward_specialty_and_masks_sensitive_detail() 
         assert_outsider_denied_on_mental_health(&server, &outsider_header, &mh, &ortho).await;
         assert_outsider_allowed_on_ortho_and_concealed_list(&server, &outsider_header, &mh, &ortho)
             .await;
-        assert_corridor_masking_and_write_refusal(&server, &corridor_header, &mh).await;
+        assert_estate_feeds_are_gated_and_masked(
+            &server,
+            &svc_header,
+            &outsider_header,
+            &auditor_header,
+        )
+        .await;
+        for corridor_header in &corridor_headers {
+            assert_corridor_masking_and_write_refusal(&server, corridor_header, &mh).await;
+        }
+        assert_topology_deletes_are_ward_scoped(&server, &kid, &mh, &ortho).await;
         assert_kiosk_is_masked_without_asking(&server, &kiosk_header, &svc_header, &ortho).await;
     })
     .await;

@@ -194,8 +194,40 @@ async fn enforcement_on_gates_and_masks_the_real_stack() {
         );
         assert_eq!(board["cards"][0]["alerts"].as_array().map(Vec::len), Some(0));
 
-        // Writer may not delete; the machine peer may.
-        let bed_pid = bed["pid"].as_str().unwrap();
+        // The estate-wide feeds cross every ward: an ordinary read allow
+        // does not cover them.
+        for uri in ["/api/audits/recent", "/api/events/recent"] {
+            for (token, status) in [(&reader, 403), (&writer, 403), (&machine, 200)] {
+                assert_eq!(
+                    request
+                        .get(uri)
+                        .add_header("authorization", bearer(token))
+                        .await
+                        .status_code(),
+                    status,
+                    "{uri}"
+                );
+            }
+        }
+
+        // The occupied bed stays, whoever asks.
+        assert_eq!(
+            request
+                .delete(&format!("/api/beds/{}", bed["pid"].as_str().unwrap()))
+                .add_header("authorization", bearer(&machine))
+                .await
+                .status_code(),
+            422,
+            "an occupied bed is not deleted"
+        );
+
+        // Writer may not delete an empty bed; the machine peer may.
+        let empty = post(
+            "/api/beds",
+            json!({ "bay_pid": bay["pid"], "number": "MW-2" }),
+        )
+        .await;
+        let bed_pid = empty["pid"].as_str().unwrap();
         assert_eq!(
             request
                 .delete(&format!("/api/beds/{bed_pid}"))

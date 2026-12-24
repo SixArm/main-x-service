@@ -18,6 +18,8 @@ the system mirrors the physical hospital.*
 - Ward kinds `inpatient` / `assessment` / `virtual`; bay sex
   designation; bed attributes (side room via bay, isolation, oxygen,
   bariatric).
+- An occupied or reserved bed, and a site, ward or bay that still has
+  children, is not deleted (`422`).
 
 ## PF-R2 — Bed state machine
 
@@ -51,6 +53,8 @@ rule-checked beds.*
   resolved best-effort) with source; bed must be available/reserved;
   creates stay, occupies bed, writes placement transfer, fulfils
   request, audits, emits.
+- One active stay per person: a second admission is `422`, readmission
+  after discharge works.
 
 ## PF-R5 — Transfer
 

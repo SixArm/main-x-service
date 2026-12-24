@@ -5,6 +5,8 @@
 //! entry, and (under the `outbox` transport) its event share a commit
 //! boundary (PF-D9).
 
+use std::collections::BTreeMap;
+
 use axa::extract::{Json, Path};
 use axa::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -17,7 +19,7 @@ use crate::flow::tokens;
 use crate::metrics::Metrics;
 use crate::models::audit_logs::Model as Audit;
 use crate::models::records;
-use crate::models::{bays, bed_requests, beds, sites, wards};
+use crate::models::{bays, bed_requests, beds, sites, stays, wards};
 use crate::streaming;
 use crate::validation::Problems;
 
@@ -150,6 +152,23 @@ fn validate_bed(p: &BedPayload) -> Vec<String> {
     problems.into_vec()
 }
 
+/// Generate the `lock_*` helper: the active row with this `pid`, locked
+/// on `txn`, else [`Error::NotFound`]. A deletion and the creation of a
+/// child both take it, so a child cannot be added to a deleted parent.
+macro_rules! lock_parent {
+    ($fn_name:ident, $module:ident) => {
+        async fn $fn_name(txn: &mut sqlx::PgConnection, pid: Uuid) -> Result<$module::Model> {
+            $module::Model::lock_active(txn, pid)
+                .await?
+                .ok_or(Error::NotFound)
+        }
+    };
+}
+
+lock_parent!(lock_site, sites);
+lock_parent!(lock_ward, wards);
+lock_parent!(lock_bay, bays);
+
 /// `POST /api/sites`.
 #[debug_handler]
 async fn create_site(
@@ -201,8 +220,8 @@ async fn create_ward(
     Json(payload): Json<WardPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_ward(&payload))?;
-    records::find_site(&ctx.db, payload.site_pid).await?;
     let mut txn = ctx.db.begin().await?;
+    lock_site(&mut txn, payload.site_pid).await?;
     let row = wards::Model::insert(
         &mut *txn,
         &wards::NewWard {
@@ -322,8 +341,8 @@ async fn create_bay(
     Json(payload): Json<BayPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_bay(&payload))?;
-    records::find_ward(&ctx.db, payload.ward_pid).await?;
     let mut txn = ctx.db.begin().await?;
+    lock_ward(&mut txn, payload.ward_pid).await?;
     let row = bays::Model::insert(
         &mut *txn,
         &bays::NewBay {
@@ -416,15 +435,15 @@ async fn create_bed(
     Json(payload): Json<BedPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_bed(&payload))?;
-    let bay = records::find_bay(&ctx.db, payload.bay_pid).await?;
+    let mut txn = ctx.db.begin().await?;
+    let bay = lock_bay(&mut txn, payload.bay_pid).await?;
     // A virtual slot must live on a virtual ward; a physical bed must not.
-    let ward = records::find_ward(&ctx.db, bay.ward_pid).await?;
+    let ward = records::find_ward(&mut *txn, bay.ward_pid).await?;
     if payload.r#virtual != (ward.kind == "virtual") {
         return Err(unprocessable(
             "virtual slots live on virtual wards; physical beds on physical wards",
         ));
     }
-    let mut txn = ctx.db.begin().await?;
     let row = beds::Model::insert(
         &mut *txn,
         &beds::NewBed {
@@ -613,40 +632,128 @@ pub(crate) async fn persist_outcome(
     Ok(row)
 }
 
-/// Soft-delete helper shared by the topology DELETE handlers.
-macro_rules! soft_delete_handler {
-    ($fn_name:ident, $module:ident, $finder:ident, $entity:literal) => {
-        #[debug_handler]
-        async fn $fn_name(
-            State(ctx): State<AppContext>,
-            caller: MaybeAuthUser,
-            Path(pid): Path<String>,
-        ) -> Result<Response> {
-            let row = records::$finder(&ctx.db, records::parse_pid(&pid)?).await?;
-            let mut txn = ctx.db.begin().await?;
-            let pid = row.pid;
-            $module::Model::soft_delete(&mut *txn, row.id, chrono::Utc::now().into()).await?;
-            Audit::record(&mut *txn, $entity, pid, "deleted", caller.actor(), None).await?;
-            streaming::emit_on(
-                &mut *txn,
-                $entity,
-                "deleted",
-                &pid.to_string(),
-                "",
-                caller.actor(),
-                None,
-            )
-            .await?;
-            txn.commit().await?;
-            format::empty_json()
-        }
-    };
+/// Take the record-level write decision against a ward, on `txn`.
+async fn authorize_ward_write(
+    txn: &mut sqlx::PgConnection,
+    caller: &MaybeAuthUser,
+    ward_pid: Uuid,
+) -> Result<()> {
+    if auth::require_auth() {
+        let ward = records::find_ward(&mut *txn, ward_pid).await?;
+        auth::authorize_record_write(caller, &auth::ward_resource_attrs(&ward))
+            .map_err(record_rejection)?;
+    }
+    Ok(())
 }
 
-soft_delete_handler!(delete_site, sites, find_site, "site");
-soft_delete_handler!(delete_ward, wards, find_ward, "ward");
-soft_delete_handler!(delete_bay, bays, find_bay, "bay");
-soft_delete_handler!(delete_bed, beds, find_bed, "bed");
+/// Audit and emit one topology deletion on `txn`.
+async fn record_deleted(
+    txn: &mut sqlx::PgConnection,
+    entity: &str,
+    pid: Uuid,
+    actor: Option<&str>,
+) -> Result<()> {
+    Audit::record(&mut *txn, entity, pid, "deleted", actor, None).await?;
+    streaming::emit_on(txn, entity, "deleted", &pid.to_string(), "", actor, None).await?;
+    Ok(())
+}
+
+/// `DELETE /api/sites/{pid}` — refused while the site has a ward. A site
+/// is above every ward, so the decision has no ward attributes.
+#[debug_handler]
+async fn delete_site(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
+    let mut txn = ctx.db.begin().await?;
+    let site = lock_site(&mut txn, records::parse_pid(&pid)?).await?;
+    auth::authorize_record_write(&caller, &BTreeMap::new()).map_err(record_rejection)?;
+    if wards::Model::any_active_in_site(&mut *txn, site.pid).await? {
+        return Err(unprocessable("site still has wards; delete them first"));
+    }
+    sites::Model::soft_delete(&mut *txn, site.id, chrono::Utc::now().into()).await?;
+    record_deleted(&mut txn, "site", site.pid, caller.actor()).await?;
+    txn.commit().await?;
+    format::empty_json()
+}
+
+/// `DELETE /api/wards/{pid}` — refused while the ward has a bay.
+#[debug_handler]
+async fn delete_ward(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
+    let mut txn = ctx.db.begin().await?;
+    let ward = lock_ward(&mut txn, records::parse_pid(&pid)?).await?;
+    authorize_ward_write(&mut txn, &caller, ward.pid).await?;
+    if !bays::Model::active_in_ward(&mut *txn, ward.pid)
+        .await?
+        .is_empty()
+    {
+        return Err(unprocessable("ward still has bays; delete them first"));
+    }
+    wards::Model::soft_delete(&mut *txn, ward.id, chrono::Utc::now().into()).await?;
+    record_deleted(&mut txn, "ward", ward.pid, caller.actor()).await?;
+    txn.commit().await?;
+    format::empty_json()
+}
+
+/// `DELETE /api/bays/{pid}` — refused while the bay has a bed.
+#[debug_handler]
+async fn delete_bay(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
+    let mut txn = ctx.db.begin().await?;
+    let bay = lock_bay(&mut txn, records::parse_pid(&pid)?).await?;
+    authorize_ward_write(&mut txn, &caller, bay.ward_pid).await?;
+    if !beds::Model::active_in_bays(&mut *txn, &[bay.pid])
+        .await?
+        .is_empty()
+    {
+        return Err(unprocessable("bay still has beds; delete them first"));
+    }
+    bays::Model::soft_delete(&mut *txn, bay.id, chrono::Utc::now().into()).await?;
+    record_deleted(&mut txn, "bay", bay.pid, caller.actor()).await?;
+    txn.commit().await?;
+    format::empty_json()
+}
+
+/// `DELETE /api/beds/{pid}` — refused while a patient is in the bed or it
+/// is reserved for one: with the bed gone, neither a discharge nor a
+/// transfer could find it.
+#[debug_handler]
+async fn delete_bed(
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+    Path(pid): Path<String>,
+) -> Result<Response> {
+    let mut txn = ctx.db.begin().await?;
+    // The bed lock admissions, transfers and allocations take.
+    let bed = beds::Model::lock_active(&mut *txn, records::parse_pid(&pid)?)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if auth::require_auth() {
+        let bay = records::find_bay(&mut *txn, bed.bay_pid).await?;
+        authorize_ward_write(&mut txn, &caller, bay.ward_pid).await?;
+    }
+    if bed.state == BedState::Occupied.token()
+        || bed.state == BedState::Reserved.token()
+        || stays::Model::bed_is_occupied(&mut *txn, bed.pid).await?
+    {
+        return Err(unprocessable(&format!(
+            "bed is {}; a bed with a patient in it or coming to it cannot be deleted",
+            bed.state
+        )));
+    }
+    beds::Model::soft_delete(&mut *txn, bed.id, chrono::Utc::now().into()).await?;
+    record_deleted(&mut txn, "bed", bed.pid, caller.actor()).await?;
+    txn.commit().await?;
+    format::empty_json()
+}
 
 /// The topology routes.
 pub fn routes() -> Routes {

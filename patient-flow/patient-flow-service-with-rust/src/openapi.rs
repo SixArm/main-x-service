@@ -26,7 +26,7 @@ pub fn spec() -> Value {
                 "post": { "tags": ["topology"], "summary": "Create a site", "responses": created },
                 "get": { "tags": ["topology"], "summary": "List active sites", "responses": ok("Sites") }
             },
-            "/api/sites/{pid}": { "delete": { "tags": ["topology"], "summary": "Soft-delete a site", "responses": ok("Deleted") } },
+            "/api/sites/{pid}": { "delete": { "tags": ["topology"], "summary": "Soft-delete a site (422 while it has wards)", "responses": ok("Deleted") } },
             "/api/wards": {
                 "post": { "tags": ["topology"], "summary": "Create a ward (kind: inpatient|assessment|virtual)", "responses": created },
                 "get": { "tags": ["topology"], "summary": "List active wards", "responses": ok("Wards") }
@@ -34,17 +34,17 @@ pub fn spec() -> Value {
             "/api/wards/{pid}": {
                 "get": { "tags": ["topology"], "summary": "Fetch a ward", "responses": ok("Ward") },
                 "put": { "tags": ["topology"], "summary": "Update ward (open/escalation/closed_to_admissions/…)", "responses": ok("Updated ward") },
-                "delete": { "tags": ["topology"], "summary": "Soft-delete a ward", "responses": ok("Deleted") }
+                "delete": { "tags": ["topology"], "summary": "Soft-delete a ward (422 while it has bays)", "responses": ok("Deleted") }
             },
             "/api/bays": { "post": { "tags": ["topology"], "summary": "Create a bay (sex_designation, side_room)", "responses": created } },
             "/api/bays/{pid}": {
                 "put": { "tags": ["topology"], "summary": "Update bay (designation / closed_to_admissions)", "responses": ok("Updated bay") },
-                "delete": { "tags": ["topology"], "summary": "Soft-delete a bay", "responses": ok("Deleted") }
+                "delete": { "tags": ["topology"], "summary": "Soft-delete a bay (422 while it has beds)", "responses": ok("Deleted") }
             },
             "/api/beds": { "post": { "tags": ["topology"], "summary": "Create a bed (starts available)", "responses": created } },
             "/api/beds/{pid}": {
                 "get": { "tags": ["topology"], "summary": "Fetch a bed", "responses": ok("Bed") },
-                "delete": { "tags": ["topology"], "summary": "Soft-delete a bed", "responses": ok("Deleted") }
+                "delete": { "tags": ["topology"], "summary": "Soft-delete a bed (422 while occupied or reserved)", "responses": ok("Deleted") }
             },
             "/api/beds/{pid}/state": { "post": {
                 "tags": ["beds"],
@@ -54,7 +54,7 @@ pub fn spec() -> Value {
             "/api/stays": { "post": {
                 "tags": ["stays"],
                 "summary": "Admit a patient (person_ref URN) into an available/reserved bed",
-                "responses": { "200": { "description": "{pid, ward_pid, edd_missing}" }, "422": { "description": "Validation / occupancy failure" } }
+                "responses": { "200": { "description": "{pid, ward_pid, edd_missing}" }, "422": { "description": "Validation / occupancy failure, or the person already has an active stay" } }
             } },
             "/api/stays/{pid}": {
                 "get": { "tags": ["stays"], "summary": "Stay detail (journey, Red2Green run, flags; audited sensitive read; honours mask)", "responses": ok("StayDetail") },
@@ -78,10 +78,10 @@ pub fn spec() -> Value {
             "/api/at-a-glance": { "get": { "tags": ["boards"], "summary": "Hospital at a glance: per-ward rows + site tiles", "responses": ok("AtAGlance") } },
             "/api/capacity/metrics": { "get": { "tags": ["boards"], "summary": "Capacity snapshot (flat; refreshes Prometheus gauges)", "responses": ok("Capacity") } },
             "/api/locate/{person_ref}": { "get": { "tags": ["boards"], "summary": "Where is patient X right now? (audited sensitive read)", "responses": ok("Location") } },
-            "/api/audits/recent": { "get": { "tags": ["audit"], "summary": "Recent audit entries", "responses": ok("Audit entries") } },
+            "/api/audits/recent": { "get": { "tags": ["audit"], "summary": "Recent audit entries, every ward (needs destructive; honours mask)", "responses": ok("Audit entries") } },
             "/api/audits": { "get": { "tags": ["audit"], "summary": "Ward-scoped handover trail (?ward=&since=)", "responses": ok("Audit entries") } },
             "/api/audits/{entity_pid}": { "get": { "tags": ["audit"], "summary": "One record's audit trail", "responses": ok("Audit entries") } },
-            "/api/events/recent": { "get": { "tags": ["events"], "summary": "Recent events (memory ring or outbox)", "responses": ok("Events") } },
+            "/api/events/recent": { "get": { "tags": ["events"], "summary": "Recent events, every ward (memory ring or outbox; needs destructive; honours mask)", "responses": ok("Events") } },
             "/metrics.prom": { "get": { "tags": ["ops"], "summary": "Prometheus metrics (public)", "responses": ok("Exposition text") } }
         }
     })

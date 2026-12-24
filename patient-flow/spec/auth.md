@@ -43,14 +43,25 @@ the shared policy engine. Patient-flow-specific notes:
   bed-request operations (`create`, `list` concealment, `eligible`, `allocate`,
   `cancel`), `POST /api/beds/{pid}/state`, ward handover
   (`GET /api/audits?ward=`), and per-entity audits (`GET /api/audits/{pid}`)
-  take record-level ABAC decisions against the ward/stay/bed-request
+  and deleting a ward, bay or bed take record-level ABAC decisions against
+  the ward/stay/bed-request
   attributes (`stay_resource_attrs_with_ward`,
   `bed_request_resource_attrs_with_ward`, `ward_resource_attrs`). Under the
   `mask` obligation, whiteboard and stay detail redact patient display names,
-  alerts, `home_location_note`, `infection.organism`, and `red_green.note`
+  alerts, `home_location_note`, `infection.organism`, and `red_green.note`,
+  locate redacts the display name, and audit snapshots redact the same fields
+  and `override_reason`
   (bed states and infection precaution classes remain visible for domestic and
   IPC safety), and masked callers are refused operational writes
   (`authorize_record_write`).
+- **One mask**: `mask`, any `mask:<group>` and a malformed `mask:` all give
+  the full mask. This service has no field groups, so a policy that names one
+  hides more than it asked for, never less.
+- **Estate-wide feeds**: `GET /api/audits/recent` and
+  `GET /api/events/recent` cross every ward, so they need an explicit allow
+  for `destructive` with no resource attributes (`svc=true` or
+  `access=admin` under the built-in policy). A masked caller reads redacted
+  snapshots, and no event `name`.
 
 ## Kiosk devices
 

@@ -112,6 +112,47 @@ impl Model {
         .ok_or(ModelError::EntityNotFound)
     }
 
+    /// The active ward with this `pid`, locked `FOR UPDATE`: held by its
+    /// deletion, and by the creation of a bay in it, so neither misses
+    /// the other. Pass the transaction.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_active(db: impl Into<Db<'_>>, pid: Uuid) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, site_pid, name, code, kind, specialty, open,
+                      escalation, closed_to_admissions, place_ref,
+                      deleted_at AS "deleted_at: _"
+               FROM wards
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
+    /// Whether the site has an active ward.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn any_active_in_site(db: impl Into<Db<'_>>, site_pid: Uuid) -> ModelResult<bool> {
+        let mut conn = db.into().acquire().await?;
+        let ward = sqlx::query_scalar!(
+            "SELECT id FROM wards WHERE site_pid = $1 AND deleted_at IS NULL LIMIT 1",
+            site_pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(ward.is_some())
+    }
+
     /// Active wards in id order, capped at `limit`.
     ///
     /// # Errors

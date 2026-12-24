@@ -16,6 +16,11 @@ discharges, new flags, red days — replacing the paper handover sheet
 as the source of truth for *what happened* (clinical content stays in
 the EPR, out of scope).
 
+The trail follows the record: a caller who reads a ward or stay masked
+reads its audit snapshots with the same fields removed, and the
+estate-wide feeds need the `destructive` allow
+([auth.md](auth.md)).
+
 Rule-override events (sex-segregation override, outlier placement)
 carry their override reason in the audit row and are queryable — they
 are reportable governance events, not buried facts.
@@ -45,4 +50,7 @@ future SSE push is a consumer of this same stream.
 - Bed-state transitions and stay moves lock the affected bed rows
   (`SELECT … FOR UPDATE`) so two coordinators cannot double-place a
   bed — same posture as the family's merge/upsert concurrency rules.
+- Every change to a stay, its infection flags included, locks the stay row
+  first and checks its status, bed and flags under that lock
+  ([design.md](design.md) PF-D9).
 - The audit log is append-only; no update/delete surface exists.

@@ -3,10 +3,12 @@
 //! [`flows`], and the board reads (whiteboard shape, ETag conditional
 //! GET, locate audit) in [`boards`], and the persistence contracts
 //! (`updated_at`, the same-day `Red2Green` upsert, the relay poll's
-//! lock) in [`persistence`].
+//! lock) in [`persistence`]. [`concurrency`] interleaves two changes to
+//! one stay, person or bay in a fixed order.
 
 mod bed_requests;
 mod boards;
+mod concurrency;
 mod flows;
 mod infection_flags;
 mod persistence;

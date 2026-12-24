@@ -86,6 +86,31 @@ impl Model {
         .ok_or(ModelError::EntityNotFound)
     }
 
+    /// The active bay with this `pid`, locked `FOR UPDATE`: held by its
+    /// deletion, and by the creation of a bed in it, so neither misses
+    /// the other. Pass the transaction.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_active(db: impl Into<Db<'_>>, pid: Uuid) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, ward_pid, name, sex_designation, side_room,
+                      closed_to_admissions,
+                      deleted_at AS "deleted_at: _"
+               FROM bays
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
     /// The active bays of one ward, in id order (the whiteboard).
     ///
     /// # Errors

@@ -10,7 +10,9 @@
    validates the person URN, checks the bed is `reserved` for this
    request or `available`, creates the Stay (`status = admitted`),
    flips the bed to `occupied`, writes the placement Transfer,
-   fulfils the request, audits, emits `stay_admitted`.
+   fulfils the request, audits, emits `stay_admitted`. A person who
+   already has an active stay is refused (`422`), also when two
+   admissions race; after discharge they can be admitted again.
 3. SAFER "A" nudge: the create response flags a missing `edd`/`ccd`;
    the whiteboard shows an EDD-missing chip until set.
 

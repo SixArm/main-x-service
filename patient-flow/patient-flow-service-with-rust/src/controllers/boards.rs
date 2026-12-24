@@ -139,7 +139,7 @@ async fn whiteboard(
     // Monotonic corridor redaction: a caller may request masking via `?masked=1`
     // (or `true`/`yes`/`on`), and can never override an ABAC `mask` obligation
     // or a kiosk device's mandatory masking.
-    let masked = obligations.iter().any(|o| o == "mask")
+    let masked = auth::must_mask(&obligations)
         || query.is_masked()
         || caller.claims().is_some_and(auth::is_kiosk);
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
@@ -449,7 +449,7 @@ async fn locate(
         &auth::stay_resource_attrs_with_ward(&stay, ward.as_ref()),
     )
     .map_err(record_rejection)?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    let masked = auth::must_mask(&obligations);
     let (bay, bed) = match stay.bed_pid {
         Some(bed_pid) => {
             let bed = records::find_bed(&ctx.db, bed_pid).await.ok();

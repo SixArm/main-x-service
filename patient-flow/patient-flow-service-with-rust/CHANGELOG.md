@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — audit and event feeds
+
+- `GET /api/audits/recent` and `GET /api/events/recent` were open to any
+  signed-in caller. With `PATIENT_FLOW_REQUIRE_AUTH` on they now need an
+  allow for `destructive` (`svc=true` or `access=admin` by default), or
+  answer `403`.
+- A caller who must read masked now gets audit snapshots without names,
+  alerts, organisms, notes or override reasons, and events without `name`.
+
+### Security — `mask:<group>` was ignored
+
+- An obligation such as `mask:identity`, or a malformed `mask:`, returned the
+  record unmasked and allowed writes. Either is now the full mask.
+
+### Fixed — deleting a bed stranded its patient
+
+- An occupied or reserved bed is no longer deleted (`422`), nor is a site,
+  ward or bay that still has children. Before, the patient could not be
+  moved or discharged afterwards.
+- Deleting a ward, bay or bed now takes the ward's record-level write
+  decision, and creating one checks its parent under a lock.
+
+### Fixed — concurrent changes to one stay
+
+- Each change now locks the stay and checks its status, bed and infection
+  flags under the lock. Before, two at once could alter a discharged stay,
+  or miss a new infection flag and skip the deep clean.
+
+### Fixed — one person could hold two active stays
+
+- A second admission is `422`, however the person's UUID is spelled.
+  Readmission after discharge works. Existing double stays are not repaired.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections

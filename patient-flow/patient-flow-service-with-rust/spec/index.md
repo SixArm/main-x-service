@@ -65,6 +65,10 @@ tracing + OTLP, Podman.
   `bed_requests` `FOR UPDATE` **before** locking `beds` `FOR UPDATE`,
   re-checks status and placement facts inside the transaction, and
   guards `bed_requests` state updates with `WHERE id = $1 AND status …`.
+  Between the two comes the stay (`stays::Model::lock_active`), which every
+  change to a stay or its infection flags locks, or at admission a
+  per-person advisory lock (`lock_person`), which holds a person to one
+  active stay.
   `POST /api/stays` enforces both `ward.closed_to_admissions` and
   `bay.closed_to_admissions` (including direct admission without a
   request), rejects missing `bed_request_pid` with `404`, and rejects
@@ -103,6 +107,8 @@ tracing + OTLP, Podman.
   clearing `alerts` in the server payload (both initial loads and ETag
   conditional polls, with distinct ETags for masked vs unmasked views).
   A caller may request additional masking, never suppress ABAC `mask`.
+  `auth::must_mask` reads the obligations everywhere: any `mask:<group>` is
+  the full mask.
 
 ## Delivery
 

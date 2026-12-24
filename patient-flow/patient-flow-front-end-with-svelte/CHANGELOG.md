@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — the audit page for a ward-scoped caller
+
+- The service now refuses the all-ward feed to callers scoped to some wards.
+  `/audits` says so and still offers each ward's handover trail.
+
 ### Fixed — sign-out when the authentication service is down
 
 - Signing out works when the authentication service cannot be reached. It

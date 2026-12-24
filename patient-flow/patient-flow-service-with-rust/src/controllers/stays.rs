@@ -3,11 +3,14 @@
 //!
 //! Placement paths lock the affected bed rows (`FOR UPDATE`) and run
 //! stay change + bed transition + transfer row + audit + events on one
-//! transaction (PF-D9). Stay detail is a **sensitive read**: it is
-//! audited and honours the ABAC `mask` obligation.
+//! transaction (PF-D9). Every change to a stay locks its row first and
+//! checks its status, bed and infection flags on that transaction, in one
+//! lock order: bed request, stay, beds. Stay detail is a **sensitive
+//! read**: it is audited and honours the ABAC `mask` obligation.
 
 use authentication_verifier::Action;
 use axa::extract::{Json, Path};
+use axa::postgres_sqlx::Db;
 use axa::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -185,15 +188,17 @@ async fn assert_unoccupied(txn: &mut sqlx::PgConnection, bed_pid: Uuid) -> Resul
 
 /// Whether the stay carries an uncleared transmissible infection flag
 /// (contact/droplet/airborne ⇒ the vacated bed needs a deep clean).
-async fn is_infectious(db: &sqlx::PgPool, stay_pid: Uuid) -> Result<bool> {
-    let flags = infection_flags::Model::open_for_stay(db, stay_pid).await?;
+/// Every flag change holds the stay's lock, so run it on the transaction
+/// that holds that lock.
+async fn is_infectious(txn: &mut sqlx::PgConnection, stay_pid: Uuid) -> Result<bool> {
+    let flags = infection_flags::Model::open_for_stay(txn, stay_pid).await?;
     Ok(flags.iter().any(|f| f.precaution != "protective"))
 }
 
 /// Derive record-level resource attributes for a stay together with its
 /// current ward (when enforcement is on).
 async fn stay_attrs(
-    db: &sqlx::PgPool,
+    db: impl Into<Db<'_>>,
     stay: &stays::Model,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
     if !auth::require_auth() {
@@ -204,6 +209,21 @@ async fn stay_attrs(
         None => None,
     };
     auth::stay_resource_attrs_with_ward(stay, ward.as_ref())
+}
+
+/// Load + exclusively lock an active stay inside `txn`, and take the
+/// record-level write decision on the locked row.
+async fn lock_stay(
+    txn: &mut sqlx::PgConnection,
+    caller: &MaybeAuthUser,
+    pid: Uuid,
+) -> Result<stays::Model> {
+    let stay = stays::Model::lock_active(&mut *txn, pid)
+        .await?
+        .ok_or(Error::NotFound)?;
+    auth::authorize_record_write(caller, &stay_attrs(&mut *txn, &stay).await)
+        .map_err(record_rejection)?;
+    Ok(stay)
 }
 
 /// `POST /api/stays` — admit a patient into a bed.
@@ -220,16 +240,16 @@ async fn admit(
     Json(payload): Json<AdmitPayload>,
 ) -> Result<Response> {
     ensure_valid(&validate_admit(&payload))?;
+    let person: entity_ref::EntityRef = payload
+        .person_ref
+        .parse()
+        .map_err(|_| unprocessable("bad person_ref"))?;
     // Resolve the display name outside the transaction (best-effort;
     // never blocks the admission — PF-D11).
     let display_name = if let Some(name) = &payload.display_name {
         name.clone()
     } else {
-        let entity_ref: entity_ref::EntityRef = payload
-            .person_ref
-            .parse()
-            .map_err(|_| unprocessable("bad person_ref"))?;
-        crate::clients::display_name(&entity_ref)
+        crate::clients::display_name(&person)
             .await
             .unwrap_or_else(|| payload.person_ref.clone())
     };
@@ -256,6 +276,9 @@ async fn admit(
     } else {
         None
     };
+    // Then the person, so two admissions of one person cannot both find
+    // them unadmitted.
+    stays::Model::lock_person(&mut *txn, person.id).await?;
     let bed = lock_bed(&mut txn, payload.bed_pid).await?;
     // A reserved bed takes only the request it is reserved for. The bed
     // lock makes this hold against a concurrent allocation.
@@ -279,6 +302,11 @@ async fn admit(
     let (bay, ward) = bed_context(&mut txn, &bed).await?;
     auth::authorize_record_write(&caller, &auth::ward_resource_attrs(&ward))
         .map_err(record_rejection)?;
+    // After the decision above, so a refused caller does not learn that the
+    // person is an inpatient.
+    if stays::Model::person_is_admitted(&mut *txn, person.id).await? {
+        return Err(unprocessable("person already has an active stay"));
+    }
     if !ward.open {
         return Err(unprocessable("ward is closed"));
     }
@@ -393,7 +421,7 @@ async fn get_stay(
     let obligations =
         auth::authorize_record(&caller, Action::Read, &stay_attrs(&ctx.db, &stay).await)
             .map_err(record_rejection)?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    let masked = auth::must_mask(&obligations);
     let stay = if masked { auth::mask_stay(stay) } else { stay };
     let transfer_rows = transfers::Model::for_stay(&ctx.db, stay.pid).await?;
     let mut red_green = red_green_days::Model::for_stay(&ctx.db, stay.pid).await?;
@@ -554,13 +582,11 @@ async fn update_stay(
         problems.cap_list("alerts", alerts);
     }
     ensure_valid(&problems.into_vec())?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
-    let mut txn = ctx.db.begin().await?;
     let ward_pid = stay.ward_pid;
     let stay_pid = stay.pid;
     let changes = stays::StayChanges {
@@ -618,9 +644,15 @@ async fn transfer(
         problems.push("override_reason is required when overriding an allocation rule");
     }
     ensure_valid(&problems.into_vec())?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    // Canonical lock order: the patient's reservation (a bed request)
+    // first, then the stay, then beds, matching `admit` and `allocate`.
+    // The unlocked read names the patient, who never changes.
+    let stay_pid = records::parse_pid(&pid)?;
+    let person_ref = records::find_stay(&mut *txn, stay_pid).await?.person_ref;
+    let reservation =
+        bed_requests::Model::lock_reservation(&mut *txn, payload.to_bed_pid, &person_ref).await?;
+    let stay = lock_stay(&mut txn, &caller, stay_pid).await?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
@@ -630,13 +662,7 @@ async fn transfer(
     if from_bed_pid == payload.to_bed_pid {
         return Err(unprocessable("destination is the current bed"));
     }
-    let infectious = is_infectious(&ctx.db, stay.pid).await?;
-    let mut txn = ctx.db.begin().await?;
-    // Canonical lock order: the patient's reservation (a bed request)
-    // first, then beds, matching `admit` and `allocate`.
-    let reservation =
-        bed_requests::Model::lock_reservation(&mut *txn, payload.to_bed_pid, &stay.person_ref)
-            .await?;
+    let infectious = is_infectious(&mut txn, stay.pid).await?;
     // Lock both beds in pid order (deadlock avoidance), then re-load.
     let (first, second) = if from_bed_pid < payload.to_bed_pid {
         (from_bed_pid, payload.to_bed_pid)
@@ -710,7 +736,6 @@ async fn transfer(
     let out_new = super::topology::apply_transition(&to_bed, &Transition::Admit)?;
     let to_bed_row =
         super::topology::persist_outcome(&mut txn, to_bed, &out_new, caller.actor()).await?;
-    let stay_pid = stay.pid;
     let display_name = stay.display_name.clone();
     let row = stays::Model::set_location(&mut *txn, stay.id, to_ward.pid, to_bed_row.pid).await?;
     transfers::Model::insert(
@@ -781,9 +806,8 @@ async fn discharge_ready(
     let mut problems = Problems::new();
     problems.require_token("pathway", tokens::DISCHARGE_PATHWAYS, &payload.pathway);
     ensure_valid(&problems.into_vec())?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     if stay.status != "admitted" {
         return Err(unprocessable(&format!("stay is {}", stay.status)));
     }
@@ -795,7 +819,6 @@ async fn discharge_ready(
     if !stay.ccd_met {
         return Err(unprocessable("clinical criteria for discharge are not met"));
     }
-    let mut txn = ctx.db.begin().await?;
     let stay_pid = stay.pid;
     let ward_pid = stay.ward_pid;
     let display_name = stay.display_name.clone();
@@ -848,14 +871,12 @@ async fn discharge(
         &payload.destination,
     );
     ensure_valid(&problems.into_vec())?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is already discharged"));
     }
-    let infectious = is_infectious(&ctx.db, stay.pid).await?;
-    let mut txn = ctx.db.begin().await?;
+    let infectious = is_infectious(&mut txn, stay.pid).await?;
     // Vacate the bed (if any — virtual stays always have a slot too).
     if let Some(bed_pid) = stay.bed_pid {
         let bed = lock_bed(&mut txn, bed_pid).await?;
@@ -929,14 +950,12 @@ async fn red_green(
 ) -> Result<Response> {
     journey::validate_red_green(&payload.classification, &payload.delay_reasons)
         .map_err(|problems| super::ensure_valid(&problems).expect_err("non-empty problems"))?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
     let today = chrono::Utc::now().date_naive();
-    let mut txn = ctx.db.begin().await?;
     // One upsert on (stay, day), so a concurrent same-day POST updates
     // the day rather than breaking the unique index (PF-R1).
     let row = red_green_days::Model::upsert(
@@ -990,13 +1009,11 @@ async fn add_flag(
     problems.require_token("status", &["suspected", "confirmed"], &payload.status);
     problems.cap_opt("organism", payload.organism.as_deref());
     ensure_valid(&problems.into_vec())?;
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     if stay.status == "discharged" {
         return Err(unprocessable("stay is discharged"));
     }
-    let mut txn = ctx.db.begin().await?;
     let row = infection_flags::Model::insert(
         &mut *txn,
         &infection_flags::NewFlag {
@@ -1048,17 +1065,15 @@ async fn clear_flag(
     caller: MaybeAuthUser,
     Path((pid, flag_pid)): Path<(String, String)>,
 ) -> Result<Response> {
-    let stay = records::find_stay(&ctx.db, records::parse_pid(&pid)?).await?;
-    auth::authorize_record_write(&caller, &stay_attrs(&ctx.db, &stay).await)
-        .map_err(record_rejection)?;
+    let mut txn = ctx.db.begin().await?;
+    let stay = lock_stay(&mut txn, &caller, records::parse_pid(&pid)?).await?;
     let flag =
-        infection_flags::Model::find_on_stay(&ctx.db, records::parse_pid(&flag_pid)?, stay.pid)
+        infection_flags::Model::find_on_stay(&mut *txn, records::parse_pid(&flag_pid)?, stay.pid)
             .await?
             .ok_or(Error::NotFound)?;
     if flag.cleared_at.is_some() {
         return Err(unprocessable("flag is already cleared"));
     }
-    let mut txn = ctx.db.begin().await?;
     let flag_pid = flag.pid;
     infection_flags::Model::clear(&mut *txn, flag.id, chrono::Utc::now().into()).await?;
     Audit::record(

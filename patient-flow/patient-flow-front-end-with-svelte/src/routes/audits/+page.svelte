@@ -38,6 +38,13 @@
   </form>
 </div>
 
+{#if data.recentRefused}
+  <p role="status">
+    You cannot see entries for every ward. Choose a ward to see its handover
+    trail.
+  </p>
+{/if}
+
 <div class="panel">
   <table>
     <thead>

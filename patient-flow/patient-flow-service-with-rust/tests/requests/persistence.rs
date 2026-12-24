@@ -18,7 +18,7 @@ use super::seed_ward;
 /// A pool of its own on the test database, for a test that holds two
 /// transactions at once: the app's own test pool may have just one
 /// connection, so a second `begin()` on it would wait forever.
-async fn two_connection_pool(db: &sqlx::PgPool) -> sqlx::PgPool {
+pub(super) async fn two_connection_pool(db: &sqlx::PgPool) -> sqlx::PgPool {
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect_with((*db.connect_options()).clone())

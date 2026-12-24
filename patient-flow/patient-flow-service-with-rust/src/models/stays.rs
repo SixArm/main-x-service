@@ -149,6 +149,80 @@ impl Model {
         .ok_or(ModelError::EntityNotFound)
     }
 
+    /// The active stay with this `pid`, locked `FOR UPDATE`: every
+    /// read-check-write of a stay starts here, so concurrent calls on one
+    /// stay run one after the other. Pass the transaction.
+    ///
+    /// Lock order: a bed request first, then the stay, then beds.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_active(db: impl Into<Db<'_>>, pid: Uuid) -> ModelResult<Option<Self>> {
+        let mut conn = db.into().acquire().await?;
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, person_ref, display_name, status,
+                      admitted_at AS "admitted_at: _", source, ward_pid, bed_pid,
+                      home_location_note, named_nurse_ref, consultant_ref,
+                      senior_review_at AS "senior_review_at: _", edd, ccd, ccd_met,
+                      discharge_pathway, discharge_ready_at AS "discharge_ready_at: _",
+                      discharged_at AS "discharged_at: _", discharge_destination, alerts,
+                      deleted_at AS "deleted_at: _"
+               FROM stays
+               WHERE pid = $1 AND deleted_at IS NULL
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(row)
+    }
+
+    /// Take the admission lock for one person, held until the transaction
+    /// ends, so two admissions of one person run one after the other. Pass
+    /// the transaction. Two people can share a 32-bit hash, which costs
+    /// only a needless wait.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn lock_person(db: impl Into<Db<'_>>, person: Uuid) -> ModelResult<()> {
+        let mut conn = db.into().acquire().await?;
+        sqlx::query!(
+            "SELECT pg_advisory_xact_lock(hashtext('stay' || ':' || $1::text))",
+            person.simple().to_string(),
+        )
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether this person has an active, undischarged stay. Run it on the
+    /// transaction that holds [`Self::lock_person`].
+    ///
+    /// `person_ref` is stored as the caller spelled it, and a UUID may be
+    /// spelled in upper case, in braces or without hyphens, so both sides
+    /// are compared in one form.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn person_is_admitted(db: impl Into<Db<'_>>, person: Uuid) -> ModelResult<bool> {
+        let mut conn = db.into().acquire().await?;
+        let stay = sqlx::query_scalar!(
+            r#"SELECT id FROM stays
+               WHERE translate(lower(person_ref), '-{}', '') = 'person:' || $1::text
+                 AND discharged_at IS NULL AND deleted_at IS NULL
+               LIMIT 1"#,
+            person.simple().to_string(),
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        Ok(stay.is_some())
+    }
+
     /// Whether an active, undischarged stay occupies this bed — the
     /// one-occupant invariant. Run it on the transaction that holds the
     /// bed's lock.

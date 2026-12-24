@@ -252,3 +252,58 @@ async fn concurrent_admits_place_exactly_one_patient() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL via DB_URL; run with `cargo test -- --ignored`"]
+// One active stay per person: a second admission is refused in any
+// spelling of the same UUID, and readmission after discharge works.
+async fn a_person_has_one_active_stay_at_a_time() {
+    request::<App, _, _>(|request, _ctx| async move {
+        let (_, beds) = seed_ward!(&request, "inpatient", None, 2).await;
+        let id = uuid::Uuid::new_v4();
+        let admit = |person: String, bed: &str| {
+            json!({
+                "person_ref": person, "display_name": "Once Only",
+                "source": "ed", "bed_pid": bed,
+            })
+        };
+        let first = request
+            .post("/api/stays")
+            .json(&admit(format!("person:{id}"), &beds[0]))
+            .await;
+        assert_eq!(first.status_code(), 200, "{}", first.text());
+        for spelling in [
+            id.to_string(),
+            id.to_string().to_uppercase(),
+            id.simple().to_string(),
+            id.braced().to_string(),
+        ] {
+            let again = request
+                .post("/api/stays")
+                .json(&admit(format!("person:{spelling}"), &beds[1]))
+                .await;
+            assert_eq!(again.status_code(), 422, "{spelling}: {}", again.text());
+            assert!(
+                again.text().contains("already has an active stay"),
+                "{}",
+                again.text()
+            );
+        }
+        let stay = first.json::<Value>()["pid"]
+            .as_str()
+            .expect("stay pid")
+            .to_string();
+        request
+            .post(&format!("/api/stays/{stay}/discharge"))
+            .json(&json!({ "destination": "home" }))
+            .await
+            .assert_status_ok();
+        let readmitted = request
+            .post("/api/stays")
+            .json(&admit(format!("person:{id}"), &beds[1]))
+            .await;
+        assert_eq!(readmitted.status_code(), 200, "{}", readmitted.text());
+    })
+    .await;
+}

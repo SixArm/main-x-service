@@ -49,6 +49,10 @@ Invariants:
   lock makes this hold when an allocation and a placement race.
 - A bed is `occupied` **iff** exactly one active stay's `bed_pid`
   points at it. The service enforces this transactionally.
+- An `occupied` or `reserved` bed cannot be deleted (`422`): its patient
+  could then never be moved or discharged. A bay with beds, a ward with
+  bays and a site with wards cannot be deleted either (`422`), so a
+  hospital comes down from the beds up.
 - `vacate` sets `deep_clean_required = true` when the departing stay
   has an uncleared `contact`/`droplet`/`airborne` infection flag; a
   deep-clean-required bed returning from `cleaning` requires an

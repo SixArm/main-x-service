@@ -68,6 +68,11 @@ State transition + audit row + event outbox commit in one
 transaction; placement paths lock bed rows `FOR UPDATE`. Family
 security invariant 8 applied to flow. (→ PF-R2, PF-R13)
 
+Locks are taken in one order everywhere: bed request, then the person
+(admission, an advisory lock) or the stay, then beds, two beds in pid
+order. Status, bed and infection flags are checked under the stay's
+lock, never from an earlier read.
+
 ## PF-D10 — Family auth stack unchanged
 
 Offline PASETO + shared ABAC engine + `PATIENT_FLOW_REQUIRE_AUTH`
