@@ -48,7 +48,7 @@ fn decide(caller: &MaybeAuthUser, action: Action, template: &PathwayModel) -> Re
     let attrs = crate::auth::care_pathway_resource_attrs(&pathway);
     let obligations = crate::auth::authorize_record(caller, action, &attrs).map_err(rejection)?;
     Ok(Access {
-        masked: obligations.iter().any(|o| o == "mask"),
+        masked: crate::auth::is_masked(&obligations),
     })
 }
 

@@ -165,7 +165,7 @@ async fn read(
             return fhir_error(status, code, reason);
         }
     };
-    let pathway = if obligations.iter().any(|o| o == "mask") {
+    let pathway = if crate::auth::is_masked(&obligations) {
         crate::privacy::mask_pathway(&pathway)
     } else {
         pathway
@@ -284,6 +284,14 @@ async fn update(
     // Update + `Updated` event, atomic under the active transport.
     let updated = match streaming::update_and_emit(&ctx.db, model, &pathway, caller.actor()).await {
         Ok(m) => m,
+        // Deleted between the lookup and the write.
+        Err(crate::models::ModelError::EntityNotFound) => {
+            return fhir_error(
+                StatusCode::NOT_FOUND,
+                "not-found",
+                format!("PlanDefinition/{id} not found"),
+            );
+        }
         Err(e) => {
             return fhir_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -454,7 +462,7 @@ fn as_shown(
     pathway: care_pathway_matcher::CarePathway,
 ) -> Option<care_pathway_matcher::CarePathway> {
     let obligations = crate::auth::read_visibility(caller, &pathway)?;
-    Some(if obligations.iter().any(|o| o == "mask") {
+    Some(if crate::auth::is_masked(&obligations) {
         crate::privacy::mask_pathway(&pathway)
     } else {
         pathway

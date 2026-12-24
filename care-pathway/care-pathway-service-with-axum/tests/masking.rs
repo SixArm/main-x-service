@@ -117,6 +117,11 @@ async fn mask_obligation_redacts_reads_and_exports() {
             { "effect": "allow", "actions": ["read"],
               "when": { "dept": ["partner"], "resource.sensitive_setting": ["true"] },
               "obligations": ["mask"] },
+            { "effect": "allow", "actions": ["read"],
+              "when": { "dept": ["grouped"], "resource.sensitive_setting": ["true"] }, "obligations": ["mask:contacts"] },
+            { "effect": "allow", "actions": ["read"],
+              "when": { "dept": ["malformed"], "resource.sensitive_setting": ["true"] }, "obligations": ["mask:"] },
+            { "effect": "allow", "actions": ["destructive"], "when": { "access": ["admin"] } },
             { "effect": "allow", "actions": ["write"], "when": { "access": ["write"] } }
         ]
     });
@@ -176,6 +181,31 @@ async fn mask_obligation_redacts_reads_and_exports() {
         assert_eq!(masked["name"], "Community Mental Health Crisis Pathway");
         assert_eq!(masked["condition_codes"][0]["code"], "F32");
 
+        // A group this service does not have, and a malformed one, mask
+        // everything rather than nothing, on REST and on FHIR.
+        for dept in ["grouped", "malformed"] {
+            let (g_k, g_v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+            let grouped: Value = serde_json::from_str(
+                &request
+                    .get(&format!("/api/care-pathways/{pid}"))
+                    .add_header(g_k.clone(), g_v.clone())
+                    .await
+                    .text(),
+            )
+            .unwrap();
+            assert_eq!(grouped, masked, "{dept}");
+            let fhir = request
+                .get(&format!("/fhir/PlanDefinition/{pid}"))
+                .add_header(g_k, g_v)
+                .await;
+            assert_eq!(fhir.status_code(), 200, "{dept}");
+            assert!(
+                !fhir.text().contains("Riverside Mental Health Trust"),
+                "{dept}: {}",
+                fhir.text()
+            );
+        }
+
         // The export follows the same decision, and says which it is.
         let partial: Value = serde_json::from_str(
             &request
@@ -199,6 +229,104 @@ async fn mask_obligation_redacts_reads_and_exports() {
         .unwrap();
         assert_eq!(complete["masked"], false);
         assert_eq!(complete["record"]["provider_id"], "trust-9");
+
+        // The audit trail and the merge history carry whole payloads, so
+        // a caller who may read these pathways only masked gets their rows
+        // without them; an ordinary caller still gets them. A journey link
+        // is audited under the enrolment, which follows its pathway.
+        let mut ours = vec![pid.clone()];
+        for (name, code) in [
+            ("Eating Disorders Pathway", "F50"),
+            ("Alcohol Pathway", "F10"),
+        ] {
+            let (k, v) = auth_header(&mint(&kid, &[("access", &["write"])]));
+            let created = request
+                .post("/api/care-pathways")
+                .add_header(k, v)
+                .json(&json!({
+                    "name": name, "care_setting": "MentalHealth",
+                    "provider_name": "Riverside Mental Health Trust",
+                    "condition_codes": [{"system": "Icd10", "code": code}]
+                }))
+                .await;
+            assert_eq!(created.status_code(), 200, "{}", created.text());
+            let body: Value = serde_json::from_str(&created.text()).unwrap();
+            ours.push(body["pid"].as_str().expect("pid").to_string());
+        }
+        let (a_k, a_v) = auth_header(&mint(&kid, &[("access", &["admin", "write"])]));
+        let merged = request
+            .post("/api/care-pathways/merge")
+            .add_header(a_k.clone(), a_v.clone())
+            .json(&json!({ "main_pid": ours[1], "duplicate_pid": ours[2] }))
+            .await;
+        assert_eq!(merged.status_code(), 200, "{}", merged.text());
+        let enrolled = request
+            .post(&format!("/api/care-pathways/{pid}/instances"))
+            .add_header(a_k.clone(), a_v.clone())
+            .json(&json!({ "subject_ref": format!("person:{}", uuid::Uuid::new_v4()) }))
+            .await;
+        assert_eq!(enrolled.status_code(), 200, "{}", enrolled.text());
+        let instance = enrolled.json::<Value>()["pid"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let linked = request
+            .post(&format!("/api/instances/{instance}/links"))
+            .add_header(a_k, a_v)
+            .json(&json!({
+                "kind": "continues_as",
+                "to_ref": format!("case:{}", uuid::Uuid::new_v4())
+            }))
+            .await;
+        assert!(linked.status_code().is_success(), "{}", linked.text());
+        ours.push(instance.clone());
+        for (url, id, column) in [
+            (
+                format!("/api/care-pathways/{pid}/audit"),
+                "entity_pid",
+                "snapshot",
+            ),
+            (
+                "/api/care-pathways/audit/recent".to_string(),
+                "entity_pid",
+                "snapshot",
+            ),
+            (
+                "/api/care-pathways/merges/recent".to_string(),
+                "main_pid",
+                "transferred",
+            ),
+            // Merged away: the row is deleted but still decides.
+            (
+                format!("/api/care-pathways/{}/audit", ours[2]),
+                "entity_pid",
+                "snapshot",
+            ),
+            (
+                format!("/api/care-pathways/{instance}/audit"),
+                "entity_pid",
+                "snapshot",
+            ),
+        ] {
+            for dept in ["", "partner", "grouped", "malformed"] {
+                let (k, v) = auth_header(&mint(&kid, &[("dept", &[dept])]));
+                let answer = request.get(&url).add_header(k, v).await;
+                assert_eq!(answer.status_code(), 200, "{url} {dept}");
+                let rows: Vec<Value> = serde_json::from_str(&answer.text()).unwrap();
+                // The other tests here leave rows this policy does not mask.
+                let rows: Vec<&Value> = rows
+                    .iter()
+                    .filter(|r| ours.iter().any(|p| r[id] == p.as_str()))
+                    .collect();
+                assert!(!rows.is_empty(), "{url} {dept}");
+                let carrying = rows.iter().filter(|r| !r[column].is_null()).count();
+                if dept.is_empty() {
+                    assert!(carrying > 0, "{url} must still carry {column}");
+                } else {
+                    assert_eq!(carrying, 0, "{url} {dept}: {}", answer.text());
+                }
+            }
+        }
 
         // The always-masked view needs no policy to produce the same
         // redaction for an ordinary caller.

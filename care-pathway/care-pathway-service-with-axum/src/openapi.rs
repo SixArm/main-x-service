@@ -222,7 +222,7 @@ fn compliance_paths() -> Value {
                 "post": {
                     "tags": ["compliance"],
                     "summary": "Erase a care pathway under GDPR Art. 17 (irreversible)",
-                    "description": "Replaces the payload with a tombstone, retires the record, destroys the content of every audit row about it, and appends a chained 'erased' accountability row — the audit chain still verifies. This is NOT the reversible soft delete (DELETE /{pid}); it is a DESTRUCTIVE action under ABAC and requires access=admin under the default policy. Idempotent: re-erasing, or erasing an already-deleted pid, still sweeps any audit content held about it.",
+                    "description": "Replaces the payload with a tombstone, retires the record, destroys the payload snapshots of every merge that names it and the content of every audit row about it, and appends a chained 'erased' accountability row — the audit chain still verifies. This is NOT the reversible soft delete (DELETE /{pid}); it is a DESTRUCTIVE action under ABAC and requires access=admin under the default policy. Idempotent, and complete for an already-deleted or merged-away pid, whose row still holds its payload.",
                     "security": [{ "bearer": [] }],
                     "responses": {
                         "200": { "description": "Erasure outcome (pid, rows redacted, irreversible: true)" },

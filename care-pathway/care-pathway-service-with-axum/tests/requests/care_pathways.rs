@@ -565,6 +565,34 @@ async fn merge_with_equal_pids_is_422() {
     .await;
 }
 
+/// One UUID has many spellings. The guard reads them as the lookup does,
+/// so a pathway cannot be merged into itself, and retired, by spelling its
+/// id two ways.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn merge_with_one_pid_spelled_two_ways_is_422() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, _ctx| async move {
+        let created: Value = request
+            .post("/api/care-pathways")
+            .json(&stroke_pathway())
+            .await
+            .json();
+        let pid = created["pid"].as_str().expect("pid").to_string();
+        for respelled in [pid.to_uppercase(), pid.replace('-', "")] {
+            let response = request
+                .post("/api/care-pathways/merge")
+                .json(&json!({"main_pid": pid, "duplicate_pid": respelled}))
+                .await;
+            assert_eq!(response.status_code(), 422, "{respelled}");
+        }
+        let survivor = request.get(&format!("/api/care-pathways/{pid}")).await;
+        assert_eq!(survivor.status_code(), 200, "the record must survive");
+    })
+    .await;
+}
+
 /// `POST /merge` with an unknown duplicate pid is `404`.
 #[tokio::test]
 #[serial]
@@ -1114,6 +1142,84 @@ async fn merge_waits_for_a_concurrent_lock_then_fails_closed() {
             .await
             .unwrap();
         assert_eq!(survivor.data, before, "the survivor must be untouched");
+    })
+    .await;
+}
+
+/// Run `write` while another connection holds the lock on row `pid`, and
+/// retire that row before releasing it: a delete that commits after the
+/// write's handler read the row and before its `UPDATE` ran. Returns what
+/// the write answered. Deterministic: the row is retired only once
+/// Postgres reports the write blocked on the lock.
+async fn racing_a_delete<F: Future>(db: &sqlx::PgPool, pid: uuid::Uuid, write: F) -> F::Output {
+    use sqlx::Connection as _;
+
+    // Both on connections of their own: the write holds the pool's.
+    let options = db.connect_options();
+    let mut holder = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut watcher = sqlx::PgConnection::connect_with(&options).await.unwrap();
+    let mut held = holder.begin().await.unwrap();
+    sqlx::query("SELECT id FROM care_pathways WHERE pid = $1 FOR UPDATE")
+        .bind(pid)
+        .fetch_one(&mut *held)
+        .await
+        .unwrap();
+    let delete = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock' \
+                   AND query ILIKE '%care_pathways%'",
+            )
+            .fetch_one(&mut watcher)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the write never reached the row lock"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        retire(&mut held, pid).await;
+        held.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(write, delete);
+    answer
+}
+
+/// An update whose record is deleted after it was read is `404` and
+/// writes nothing, over REST and over FHIR: it must not put content back
+/// on a deleted (or erased) row.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_update_racing_a_delete_is_404_and_writes_nothing() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let (first, second) = two_pathways(&request, &ctx.db).await;
+        for (row, path) in [
+            (first, "/api/care-pathways"),
+            (second, "/fhir/PlanDefinition"),
+        ] {
+            let url = format!("{path}/{}", row.pid);
+            let mut body: Value = request.get(&url).await.json();
+            body["name"] = json!("Written after the delete");
+            let answer = racing_a_delete(&ctx.db, row.pid, async {
+                request.put(&url).json(&body).await
+            })
+            .await;
+            assert_eq!(answer.status_code(), 404, "{path}: {}", answer.text());
+            let stored: Value = sqlx::query_scalar("SELECT data FROM care_pathways WHERE pid = $1")
+                .bind(row.pid)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(stored, row.data, "{path}: a deleted pathway was written to");
+        }
     })
     .await;
 }

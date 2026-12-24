@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pid, pathway_pid FROM pathway_instances WHERE pid = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pid",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pathway_instances",
+            "name": "pid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pathway_pid",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "pathway_instances",
+            "name": "pathway_pid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f60e3e4e609f1e4df992c8f38b2e1421abe5edecfffd945f99a2d686243c73c4"
+}

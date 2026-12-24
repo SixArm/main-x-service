@@ -197,11 +197,21 @@ fn record_rejection((status, reason): (StatusCode, String)) -> Error {
 ///
 /// `POST /merge` rejects this with `422` (spec §6.8): folding a record
 /// into itself is a no-op that would still soft-delete the only copy.
-/// Pure string comparison so the guard is unit-testable without a
-/// database; the `404`-on-unknown-pid path still requires the DB.
+/// Compared as UUIDs, as the lookup reads them, because one UUID has many
+/// spellings (upper case, no hyphens) and a string comparison would let
+/// such a pair through to retire its own survivor. A value that is not a
+/// UUID is compared as written; the lookup then refuses it. Pure, so the
+/// guard is unit-testable without a database; the `404`-on-unknown-pid
+/// path still requires the DB.
 #[must_use]
 fn is_self_merge(main_pid: &str, duplicate_pid: &str) -> bool {
-    main_pid == duplicate_pid
+    match (
+        uuid::Uuid::parse_str(main_pid),
+        uuid::Uuid::parse_str(duplicate_pid),
+    ) {
+        (Ok(main), Ok(duplicate)) => main == duplicate,
+        _ => main_pid == duplicate_pid,
+    }
 }
 
 /// Lightweight reference to a stored pathway: the public id plus the
@@ -403,7 +413,7 @@ async fn get_one(
     )
     .await
     .map_err(audit_unavailable)?;
-    if obligations.iter().any(|o| o == "mask") {
+    if crate::auth::is_masked(&obligations) {
         format::json(crate::privacy::mask_pathway(&pathway))
     } else {
         format::json(pathway)
@@ -466,7 +476,7 @@ async fn get_export(
         &crate::auth::care_pathway_resource_attrs(&pathway),
     )
     .map_err(record_rejection)?;
-    let masked = obligations.iter().any(|o| o == "mask");
+    let masked = crate::auth::is_masked(&obligations);
     disclosure::record_access(
         &ctx.db,
         model.pid,
@@ -809,50 +819,156 @@ async fn merge(
     }))
 }
 
+/// The ids among `pids` whose stored payload `caller` must not be shown on
+/// an audit or merge-history read: those of pathways it may read only
+/// masked, or not at all. Empty when enforcement is off.
+///
+/// Those rows carry whole payloads, so showing one would hand out what the
+/// masked view hides (`agents/share/security.md` invariant 5). A deleted
+/// pathway is decided on the attributes its row still holds. An
+/// enrolment (a journey link is audited under one) is decided on its
+/// pathway, as `access` does. Any other id (a bulk job) is decided as a
+/// read of no particular pathway.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn withheld_payloads(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    pids: &[uuid::Uuid],
+) -> Result<std::collections::HashSet<uuid::Uuid>> {
+    if !crate::auth::require_auth() || pids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let unmasked = |decision: Option<Vec<String>>| {
+        decision.is_some_and(|obligations| !crate::auth::is_masked(&obligations))
+    };
+    let pathway_of: std::collections::HashMap<uuid::Uuid, uuid::Uuid> =
+        crate::models::pathway_instances::Model::pathways_of(db, pids)
+            .await?
+            .into_iter()
+            .collect();
+    let decided_on: Vec<uuid::Uuid> = pids
+        .iter()
+        .map(|pid| pathway_of.get(pid).copied().unwrap_or(*pid))
+        .collect();
+    let shown: std::collections::HashMap<uuid::Uuid, bool> =
+        PathwayModel::find_by_pids_with_deleted(db, &decided_on)
+            .await?
+            .iter()
+            .map(|model| {
+                let decision = model
+                    .to_pathway()
+                    .ok()
+                    .and_then(|record| crate::auth::read_visibility(caller, &record));
+                (model.pid, unmasked(decision))
+            })
+            .collect();
+    let other = unmasked(
+        crate::auth::authorize_record(
+            caller,
+            authentication_verifier::Action::Read,
+            &std::collections::BTreeMap::new(),
+        )
+        .ok(),
+    );
+    Ok(pids
+        .iter()
+        .copied()
+        .filter(|pid| {
+            !shown
+                .get(pathway_of.get(pid).unwrap_or(pid))
+                .copied()
+                .unwrap_or(other)
+        })
+        .collect())
+}
+
+/// Audit rows with `snapshot` `null` where [`withheld_payloads`] says so.
+///
+/// # Errors
+///
+/// A DB error when the lookup fails.
+async fn without_withheld_snapshots(
+    db: &sqlx::PgPool,
+    caller: &MaybeAuthUser,
+    mut rows: Vec<AuditModel>,
+) -> Result<Vec<AuditModel>> {
+    let pids: Vec<uuid::Uuid> = rows.iter().map(|r| r.entity_pid).collect();
+    let withheld = withheld_payloads(db, caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.entity_pid) {
+            row.snapshot = None;
+        }
+    }
+    Ok(rows)
+}
+
 /// Recent merge-history records, newest first.
 ///
 /// `GET /api/care-pathways/merges/recent` — capped at 100 rows.
+/// `transferred` is `null` where the caller may not read either pathway
+/// unmasked ([`withheld_payloads`]).
 ///
 /// # Errors
 ///
 /// Propagates DB query errors.
 #[debug_handler]
-async fn recent_merges(State(ctx): State<AppContext>) -> Result<Response> {
-    let rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+async fn recent_merges(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
+    let mut rows = MergeRecordModel::recent(&ctx.db, 100).await?;
+    // `transferred` is the retired record's whole payload, and the
+    // survivor now holds it too, so either being masked withholds it.
+    let pids: Vec<uuid::Uuid> = rows
+        .iter()
+        .flat_map(|r| [r.main_pid, r.duplicate_pid])
+        .collect();
+    let withheld = withheld_payloads(&ctx.db, &caller, &pids).await?;
+    for row in &mut rows {
+        if withheld.contains(&row.main_pid) || withheld.contains(&row.duplicate_pid) {
+            row.transferred = None;
+        }
+    }
     format::json(rows)
 }
 
 /// Recent audit-log entries across all care pathways.
 ///
 /// `GET /api/care-pathways/audit/recent` — system-wide trail, newest
-/// first, capped at 100 rows.
+/// first, capped at 100 rows. `snapshot` is `null` where the caller may
+/// not read the pathway unmasked ([`withheld_payloads`]).
 ///
 /// # Errors
 ///
 /// Propagates DB query errors.
 #[debug_handler]
-async fn recent_audit(State(ctx): State<AppContext>) -> Result<Response> {
+async fn recent_audit(State(ctx): State<AppContext>, caller: MaybeAuthUser) -> Result<Response> {
     let rows = AuditModel::recent(&ctx.db, 100).await?;
-    format::json(rows)
+    format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
 }
 
 /// Audit trail for a single care pathway.
 ///
 /// `GET /api/care-pathways/{pid}/audit` — every audit row for one pathway,
-/// newest first. A `pid` that is not a UUID is a `400`.
+/// newest first, `snapshot` `null` where the caller may not read the
+/// pathway unmasked. A `pid` that is not a UUID is a `400`.
 ///
 /// # Errors
 ///
 /// `400` when `pid` is not a valid UUID; otherwise DB query errors.
 #[debug_handler]
-async fn entity_audit(Path(pid): Path<String>, State(ctx): State<AppContext>) -> Result<Response> {
+async fn entity_audit(
+    Path(pid): Path<String>,
+    State(ctx): State<AppContext>,
+    caller: MaybeAuthUser,
+) -> Result<Response> {
     // Audit rows key on the UUID `entity_pid`, so a non-UUID path segment
     // can never match — reject it as a `400` rather than scanning.
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
     let rows = AuditModel::for_entity(&ctx.db, uuid).await?;
-    format::json(rows)
+    format::json(without_withheld_snapshots(&ctx.db, &caller, rows).await?)
 }
 
 /// Accounting of disclosures for one care pathway (HIPAA §164.528).
@@ -895,23 +1011,25 @@ async fn entity_disclosures(
 /// Erase a care pathway under GDPR Art. 17.
 ///
 /// `POST /api/care-pathways/{pid}/erase` — replaces the payload with a
-/// tombstone, retires the record, destroys the content of every audit row
-/// about it, and appends a chained `erased` accountability row. The audit
-/// hash chain keeps verifying, because redaction preserves each row's
-/// stored hash and linkage (see [`crate::compliance::erasure`]).
+/// tombstone, retires the record, destroys the payload snapshots of every
+/// merge that names it and the content of every audit row about it, and
+/// appends a chained `erased` accountability row. The audit hash chain
+/// keeps verifying, because redaction preserves each row's stored hash and
+/// linkage (see [`crate::compliance::erasure`]).
 ///
 /// This is **not** the soft delete. `DELETE /{pid}` retires a record and
 /// keeps its data; this destroys the data and is irreversible — which is
 /// why it is a **destructive** action under ABAC
 /// (`auth::DESTRUCTIVE_POST_SUFFIXES`) and requires `access=admin`.
 ///
-/// Idempotent: erasing an already-erased or already-deleted `pid` still
-/// sweeps any audit content held about it, because the subject's right
-/// does not lapse when the record is soft-deleted.
+/// Idempotent, and complete for a record that is already soft-deleted or
+/// merged away, whose row still holds its payload: the subject's right
+/// does not lapse when the record is retired.
 ///
 /// # Errors
 ///
-/// `400` when `pid` is not a valid UUID; otherwise DB errors.
+/// `400` when `pid` is not a valid UUID; otherwise any DB error, the
+/// lookup's included.
 #[debug_handler]
 async fn erase(
     Path(pid): Path<String>,
@@ -922,17 +1040,20 @@ async fn erase(
     let Ok(uuid) = uuid::Uuid::parse_str(&pid) else {
         return bad_request("invalid pid");
     };
-    let found = PathwayModel::find_by_pid(&ctx.db, &pid).await;
     // One transaction for every step, so a failure part-way leaves the
     // record exactly as it was rather than half erased (tombstoned, or
     // redacted with no `erased` row saying why). On an early return the
     // transaction drops and rolls back; the chained `erased` row is
     // inside it, so it commits only with the erasure it records.
     let mut txn = ctx.db.begin().await?;
-    let outcome = match found {
-        Ok(model) => erasure::erase(&mut txn, model, caller.actor(), &access).await?,
-        // No live record: still sweep the audit content held about it.
-        Err(_) => erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access).await?,
+    // Deleted rows included: a soft-deleted or merged-away record still
+    // holds its payload. A failed lookup is an error, not a missing
+    // record, or an outage would answer "erased" with the payload still
+    // there.
+    let outcome = match PathwayModel::find_for_erasure(&mut txn, uuid).await? {
+        Some(model) => erasure::erase(&mut txn, model, caller.actor(), &access).await?,
+        // Never held here: still sweep whatever names the pid.
+        None => erasure::erase_audit_only(&mut txn, uuid, caller.actor(), &access).await?,
     };
     txn.commit().await?;
     // The index holds its own copy of the name and the searchable
@@ -1074,6 +1195,12 @@ mod tests {
     fn is_self_merge_detects_equal_pids() {
         let pid = "00000000-0000-4000-8000-000000000000";
         assert!(is_self_merge(pid, pid), "equal pids are a self-merge");
+        let lower = "0c4f1e2a-9b7d-4c3e-8a5f-1d2e3f4a5b6c";
+        for respelled in [lower.to_uppercase(), lower.replace('-', "")] {
+            assert!(is_self_merge(lower, &respelled), "{respelled}");
+        }
+        assert!(is_self_merge("nope", "nope"), "equal bad ids stay a 422");
+        assert!(!is_self_merge("nope", lower));
         assert!(
             !is_self_merge(pid, "11111111-1111-4111-8111-111111111111"),
             "distinct pids are not a self-merge"

@@ -192,6 +192,22 @@ impl Model {
         Ok(row)
     }
 
+    /// `(instance, pathway)` for each of `pids` that is an instance,
+    /// soft-deleted ones included; an id that is not one is left out.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn pathways_of(db: &PgPool, pids: &[Uuid]) -> ModelResult<Vec<(Uuid, Uuid)>> {
+        let rows = sqlx::query!(
+            "SELECT pid, pathway_pid FROM pathway_instances WHERE pid = ANY($1)",
+            pids,
+        )
+        .fetch_all(db)
+        .await?;
+        Ok(rows.into_iter().map(|r| (r.pid, r.pathway_pid)).collect())
+    }
+
     /// A template's live instances, newest first.
     ///
     /// # Errors

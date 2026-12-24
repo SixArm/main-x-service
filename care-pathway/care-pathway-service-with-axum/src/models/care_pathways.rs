@@ -137,6 +137,31 @@ impl Model {
         row.ok_or(ModelError::EntityNotFound)
     }
 
+    /// Load the row with this public id for an erasure, **deleted or not**,
+    /// and lock it `FOR UPDATE` until the caller's transaction ends, so no
+    /// concurrent write can put content back. `None` when no row was ever
+    /// stored under `pid`.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails, which is not the same as there being no row.
+    pub async fn find_for_erasure(conn: &mut PgConnection, pid: Uuid) -> ModelResult<Option<Self>> {
+        let row = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM care_pathways
+               WHERE pid = $1
+               FOR UPDATE"#,
+            pid,
+        )
+        .fetch_optional(conn)
+        .await?;
+        Ok(row)
+    }
+
     /// `pid`s of rows not deleted whose name is `name`, ignoring case;
     /// `limit` at most.
     ///
@@ -194,6 +219,30 @@ impl Model {
             }
         }
         Ok(ordered)
+    }
+
+    /// The rows for a list of public ids, **deleted ones included**, in no
+    /// particular order: what a read of the audit trail or the merge
+    /// history decides visibility on, since both keep naming a record after
+    /// it is deleted.
+    ///
+    /// # Errors
+    ///
+    /// When the query fails.
+    pub async fn find_by_pids_with_deleted(db: &PgPool, pids: &[Uuid]) -> ModelResult<Vec<Self>> {
+        let rows = sqlx::query_as!(
+            Self,
+            r#"SELECT created_at AS "created_at: _", updated_at AS "updated_at: _",
+                      id, pid, name, data, active,
+                      deleted_at AS "deleted_at: _",
+                      content_hash, content_hash_sha3, content_mac
+               FROM care_pathways
+               WHERE pid = ANY($1)"#,
+            pids,
+        )
+        .fetch_all(db)
+        .await?;
+        Ok(rows)
     }
 
     /// The first active care pathway whose `data->'identifiers'` array
@@ -566,13 +615,17 @@ impl Model {
     /// Replace the payload of this care pathway, returning the updated
     /// row.
     ///
+    /// Writes only a live row: the caller read it before this ran, so a
+    /// delete or an erasure may have committed in between, and an update
+    /// must not write onto a deleted record or restore erased content.
+    ///
     /// Takes a [`Db`], so the update can run on a transaction alongside
     /// the outbox insert (see [`Model::create`]).
     ///
     /// # Errors
     ///
-    /// When serialization or the update fails, including when the row is
-    /// gone (`RowNotFound`).
+    /// [`ModelError::EntityNotFound`] when the row is gone or
+    /// soft-deleted; otherwise when serialization or the update fails.
     pub async fn update_data(
         self,
         db: impl Into<Db<'_>>,
@@ -594,7 +647,7 @@ impl Model {
             r#"UPDATE care_pathways
                SET name = $2, data = $3,
                    content_hash = $4, content_hash_sha3 = $5, content_mac = $6
-               WHERE id = $1
+               WHERE id = $1 AND deleted_at IS NULL
                RETURNING created_at AS "created_at: _", updated_at AS "updated_at: _",
                          id, pid, name, data, active,
                          deleted_at AS "deleted_at: _",
@@ -608,7 +661,7 @@ impl Model {
         )
         .fetch_optional(&mut *conn)
         .await?;
-        row.ok_or(ModelError::Sqlx(sqlx::Error::RowNotFound))
+        row.ok_or(ModelError::EntityNotFound)
     }
 
     /// Soft-delete: mark inactive and stamp `deleted_at`.

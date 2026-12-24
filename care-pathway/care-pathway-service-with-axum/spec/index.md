@@ -104,9 +104,15 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
    unless the record-level ABAC decision carries the **`mask`
    obligation**, in which case the masked view (§6.16) is returned
    instead — see [`agents/share/authorization-attributes.md`](../../../agents/share/authorization-attributes.md) §9/§11.
+   The mask applies for any mask obligation. This service has one mask
+   and no field groups, so `mask:<group>` and a malformed `mask:` mean
+   the full mask rather than none (`auth::is_masked`).
 4. `PUT /api/care-pathways/{pid}` — replace the payload (`422` if
    `name` is blank, or any `condition_codes` / `identifiers` /
    `in_language` entry is malformed).
+   Written only to a live record: if a delete or an erasure commits after this
+   request read it, the answer is `404` and nothing is written. FHIR
+   `PUT` is the same.
 5. `DELETE /api/care-pathways/{pid}` — soft-delete.
 6. `POST /api/care-pathways/match` — rank an explicit `{query,
    candidates}` set (no persistence). Each result carries the matcher's
@@ -117,12 +123,19 @@ The API DTO is `care_pathway_matcher::CarePathway`: `name`,
 8. `POST /api/care-pathways/merge` — fold a duplicate into a survivor
    (union fields, former-title alias, soft-delete the duplicate,
    `merge_records` history, `Merged` event carrying `merged_from`, the
-   duplicate's pid); `422` equal pids, `404`
+   duplicate's pid); `422` equal pids, however each is spelled, `404`
    unknown. `GET /api/care-pathways/merges/recent` — merge history.
 9. `GET /api/care-pathways/audit/recent` + `/{pid}/audit` — audit-log
    query; `GET /api/care-pathways/events/recent` — in-memory event
    stream. Each create/update/delete/merge writes an `audit_logs` row
    and publishes a `created`/`updated`/`deleted`/`merged` event.
+   An audit `snapshot` and a merge row's `transferred` are whole payloads,
+   so with `CARE_PATHWAY_REQUIRE_AUTH` on the two audit reads and
+   `merges/recent` return them as `null` where the caller's record-level
+   read of the pathway is masked or denied (for a merge row, of either
+   pathway). The row itself is still listed. A deleted pathway is decided
+   on the attributes its row still holds, and a journey-link row, which is
+   audited under the enrolment, on that enrolment's pathway.
 10. `GET /api/care-pathways/whoami` — echo verified bearer-token claims
    (`401` without a valid token); proves offline PASETO v4 public verification.
 11. `GET /api-docs/openapi.json` + `GET /swagger-ui` — OpenAPI 3
@@ -963,7 +976,7 @@ Prometheus text carries every metric name plus the `# HELP`/`# TYPE`
 preamble, and the content type is `text/plain; version=0.0.4`), and
 controller validation unit tests
 (blank-name and malformed-code → `422` pins, plus an `is_self_merge`
-equal-pid pin for the §6.8 self-merge `422` guard).
+equal-pid pin, UUID spellings included, for the §6.8 self-merge `422` guard).
 Request-level tests (`tests/requests/care_pathways.rs`,
 axa testing harness) cover the CRUD + match endpoints, unknown-pid
 `404` on GET / PUT / DELETE (and the merge `404`), the audit/event
@@ -1154,7 +1167,8 @@ building anything further. Landed 2026-07-27.
   ([`src/compliance/erasure.rs`](../src/compliance/erasure.rs)).
   `POST /api/care-pathways/{pid}/erase` tombstones the payload (a valid,
   data-free `CarePathway`, so read paths degrade cleanly), soft-deletes
-  the record, redacts every audit `snapshot` about it, and appends a
+  the record, sets `transferred` to `NULL` on every `merge_records` row
+  naming it as survivor or duplicate, redacts every audit `snapshot` about it, and appends a
   chained `erased` row, **in one transaction**: a failure at any step
   leaves the record exactly as it was, and the `erased` row commits only
   with the erasure it records (the chain's advisory lock is held from
@@ -1164,9 +1178,11 @@ building anything further. Landed 2026-07-27.
   `hash` and `prev_hash`, so the chain still verifies and still proves
   the events occurred. `actor` and `action` survive on purpose — the controller's own
   accountability record under Art. 17(3)(b). Irreversible and idempotent:
-  re-erasing, or erasing an already-soft-deleted `pid`, still sweeps any
-  audit content held about it, because the subject's right does not lapse
-  when the record is retired. **Destructive** under ABAC (`/erase` is in
+  a record that is already soft-deleted or merged away still holds its
+  payload, so it is erased in full the same way, because the subject's
+  right does not lapse when the record is retired; `payload_erased` is
+  `false` only when no such record was ever stored. A failed lookup is an
+  error, never an empty erasure. **Destructive** under ABAC (`/erase` is in
   `DESTRUCTIVE_POST_SUFFIXES`), so `access=write` cannot reach it.
 - **Declarations** ([`src/compliance/mod.rs`](../src/compliance/mod.rs)).
   `CARE_PATHWAY_DATA_RESIDENCY`, `_LAWFUL_BASIS`, `_ART9_CONDITION`, and
@@ -1281,6 +1297,23 @@ the evidence bundle.
 
 ## 13. Tasks (live work queue)
 
+- [x] **2026-12-24 — Erasure, update, merge and masking defects.**
+  Erasure looked up only live rows, so a soft-deleted or merged-away
+  pathway kept its name and payload while the answer said it was handled,
+  any lookup error counted as "no live record", and
+  `merge_records.transferred` kept the payload in every case; all three
+  are fixed (§12.2). The self-merge guard compared ids as text, so one
+  UUID in two spellings merged a record into itself. An update racing a
+  delete or erasure wrote onto the retired row; it is now a `404`, over
+  FHIR too. Any `mask` obligation, grouped or malformed, now masks,
+  instance reads included. The audit and merge-history reads no longer
+  show payload snapshots to a masked or denied caller (§6.9). Tests:
+  `erasing_a_deleted_pathway_destroys_its_payload`,
+  `erasing_either_side_of_a_merge_clears_its_snapshot`,
+  `an_erasure_whose_lookup_fails_is_an_error`,
+  `merge_with_one_pid_spelled_two_ways_is_422`,
+  `an_update_racing_a_delete_is_404_and_writes_nothing` and
+  `tests/masking.rs`; each failed before.
 - [x] **CP-FH1 (S, security) — Record-level reads on the FHIR surface.**
   *(Done 2026-11-10; organization's ORG-T6 survey found it.)*
   `GET /fhir/PlanDefinition/{id}` and FHIR search returned pathways with

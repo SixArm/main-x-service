@@ -273,6 +273,118 @@ async fn erasure_is_idempotent() {
     .await;
 }
 
+/// What the tables still hold for `pid`: the pathway's `name` and
+/// `data`, and how many merge rows naming it keep a payload snapshot.
+async fn stored_content(db: &sqlx::PgPool, pid: uuid::Uuid) -> (String, Value, i64) {
+    let (name, data) = sqlx::query_as("SELECT name, data FROM care_pathways WHERE pid = $1")
+        .bind(pid)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let snapshots = sqlx::query_scalar(
+        "SELECT count(*) FROM merge_records \
+         WHERE (main_pid = $1 OR duplicate_pid = $1) AND transferred IS NOT NULL",
+    )
+    .bind(pid)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    (name, data, snapshots)
+}
+
+/// Erasing a pathway that is already soft-deleted destroys its payload,
+/// which the row still holds, and says so.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasing_a_deleted_pathway_destroys_its_payload() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let pid = create(&request, &rich_pathway()).await;
+        let deleted = request.delete(&format!("/api/care-pathways/{pid}")).await;
+        assert_eq!(deleted.status_code(), 200);
+
+        let erased = request
+            .post(&format!("/api/care-pathways/{pid}/erase"))
+            .await;
+        assert_eq!(erased.status_code(), 200, "{}", erased.text());
+        assert_eq!(erased.json::<Value>()["payload_erased"], true);
+        let (name, data, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+        assert_eq!(name, "(erased)");
+        assert!(!data.to_string().contains("Thrombectomy"), "{data}");
+    })
+    .await;
+}
+
+/// A merge keeps the retired pathway's payload twice: on its own row and
+/// in the merge history. Erasing either side clears the history's copy,
+/// and erasing the retired side clears its row too.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn erasing_either_side_of_a_merge_clears_its_snapshot() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        for erase_duplicate in [true, false] {
+            let main = create(&request, &rich_pathway()).await;
+            let duplicate = create(&request, &rich_pathway()).await;
+            let merged = request
+                .post("/api/care-pathways/merge")
+                .json(&json!({"main_pid": main, "duplicate_pid": duplicate}))
+                .await;
+            assert_eq!(merged.status_code(), 200, "{}", merged.text());
+            let pid = if erase_duplicate { duplicate } else { main };
+            let uuid: uuid::Uuid = pid.parse().unwrap();
+            let (_, _, snapshots) = stored_content(&ctx.db, uuid).await;
+            assert_eq!(snapshots, 1, "the merge recorded its snapshot");
+
+            let erased = request
+                .post(&format!("/api/care-pathways/{pid}/erase"))
+                .await;
+            assert_eq!(erased.status_code(), 200, "{}", erased.text());
+            assert_eq!(erased.json::<Value>()["payload_erased"], true);
+            let (name, data, snapshots) = stored_content(&ctx.db, uuid).await;
+            assert_eq!(name, "(erased)");
+            assert!(!data.to_string().contains("Thrombectomy"), "{data}");
+            assert_eq!(snapshots, 0, "erase_duplicate={erase_duplicate}");
+        }
+    })
+    .await;
+}
+
+/// A lookup that fails is an error, never "there was nothing to erase":
+/// otherwise an outage answers `200` with the payload still stored.
+#[tokio::test]
+#[serial]
+#[ignore = "requires PostgreSQL (config/test.yaml); run with `cargo test -- --ignored`"]
+async fn an_erasure_whose_lookup_fails_is_an_error() {
+    super::isolate_search_index();
+    request::<App, _, _>(|request, ctx| async move {
+        let pid = create(&request, &rich_pathway()).await;
+        sqlx::query("ALTER TABLE care_pathways RENAME TO care_pathways_unavailable")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        let answer = request
+            .post(&format!("/api/care-pathways/{pid}/erase"))
+            .await;
+        // Put the table back before any assertion can fail.
+        sqlx::query("ALTER TABLE care_pathways_unavailable RENAME TO care_pathways")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        assert!(
+            answer.status_code().is_server_error(),
+            "a failed lookup answered {}: {}",
+            answer.status_code(),
+            answer.text()
+        );
+        let (name, _, _) = stored_content(&ctx.db, pid.parse().unwrap()).await;
+        assert_ne!(name, "(erased)", "nothing was erased");
+    })
+    .await;
+}
+
 /// The disclosure accounting is honest about its own completeness: with
 /// read-auditing off (the default) it says so rather than returning a
 /// reassuring empty list.

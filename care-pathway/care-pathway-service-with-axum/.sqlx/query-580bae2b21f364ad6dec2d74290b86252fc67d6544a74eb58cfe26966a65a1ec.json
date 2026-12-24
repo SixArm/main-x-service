@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE care_pathways\n               SET name = $2, data = $3,\n                   content_hash = $4, content_hash_sha3 = $5, content_mac = $6\n               WHERE id = $1\n               RETURNING created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         id, pid, name, data, active,\n                         deleted_at AS \"deleted_at: _\",\n                         content_hash, content_hash_sha3, content_mac",
+  "query": "UPDATE care_pathways\n               SET name = $2, data = $3,\n                   content_hash = $4, content_hash_sha3 = $5, content_mac = $6\n               WHERE id = $1 AND deleted_at IS NULL\n               RETURNING created_at AS \"created_at: _\", updated_at AS \"updated_at: _\",\n                         id, pid, name, data, active,\n                         deleted_at AS \"deleted_at: _\",\n                         content_hash, content_hash_sha3, content_mac",
   "describe": {
     "columns": [
       {
@@ -149,5 +149,5 @@
       true
     ]
   },
-  "hash": "5949b4dcb93815fdf39bd2c83d50f308a9470c4367e369be2be0912fd5f0be1f"
+  "hash": "580bae2b21f364ad6dec2d74290b86252fc67d6544a74eb58cfe26966a65a1ec"
 }
