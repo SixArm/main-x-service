@@ -74,14 +74,16 @@ export class CarePathwayRepository {
   }
 
   /**
-   * Case-insensitive name search (server-side `ILIKE`, capped at 50 rows).
-   * @param q - The free-text query; URL-encoded into the `q` param.
-   * @returns Matching `{pid, name}` references.
+   * `GET /api/care-pathways/search?q=` — full-text search, best match first
+   * — or, given a page's `next`, the page after it. The service answers
+   * `400` to a blank `q`; list with {@link listPage} instead.
+   * @param q - The search terms.
+   * @param next - A previous page's {@link Page.next}, which carries the query.
+   * @returns The refs plus the next page's URL, or `null` on the last.
    */
-  /// Case-insensitive name search (`ILIKE`, cap 50). `q` is URL-encoded.
-  search(q: string): Promise<PathwayRef[]> {
-    return this.http.get<PathwayRef[]>(
-      `/api/care-pathways/search?q=${encodeURIComponent(q)}`,
+  search(q: string, next?: string): Promise<Page<PathwayRef>> {
+    return this.http.getPage<PathwayRef>(
+      next ?? `/api/care-pathways/search?q=${encodeURIComponent(q)}`,
     );
   }
 

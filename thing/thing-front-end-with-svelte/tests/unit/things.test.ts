@@ -50,26 +50,6 @@ describe("ThingRepository", () => {
     expect(result.id).toBe("thing-1");
   });
 
-  // Pins: checkDuplicates() uses /api/things/check-duplicates — the path the
-  // Thing Service actually serves (service spec §6 / agents/restful.md;
-  // front-end spec §9). Guards against regressing to the wrong /duplicates path.
-  it("uses /api/things/check-duplicates for duplicate check", async () => {
-    let capturedUrl = "";
-    let capturedMethod = "";
-    const client = new ApiClient({
-      baseUrl: "http://test",
-      fetch: mockFetch(async (input, init) => {
-        capturedUrl = String(input);
-        capturedMethod = init?.method ?? "";
-        return jsonResponse([]);
-      }),
-    });
-    const repo = new ThingRepository(client);
-    await repo.checkDuplicates({ name: "Pride and Prejudice" });
-    expect(capturedUrl).toContain("/api/things/check-duplicates");
-    expect(capturedMethod).toBe("POST");
-  });
-
   // Pins: a bare-array search response is normalised to {items, next}.
   it("normalises bare-array search responses to {items, next}", async () => {
     const client = new ApiClient({

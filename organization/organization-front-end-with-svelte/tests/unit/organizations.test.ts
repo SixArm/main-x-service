@@ -35,6 +35,19 @@ describe("OrganizationRepository", () => {
     expect(calls[0]?.url).toBe("http://svc.test/api/organizations");
   });
 
+  it("search() GETs the search endpoint, or the next page it is given", async () => {
+    const { repo, calls } = spyClient();
+    await repo.search("a & b");
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(calls[0]?.url).toBe(
+      "http://svc.test/api/organizations/search?q=a%20%26%20b",
+    );
+    await repo.search("a & b", "/api/organizations/search?q=a&cursor=c1");
+    expect(calls[1]?.url).toBe(
+      "http://svc.test/api/organizations/search?q=a&cursor=c1",
+    );
+  });
+
   it("get() GETs a single record by pid", async () => {
     const { repo, calls } = spyClient();
     await repo.get("p1");

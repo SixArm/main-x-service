@@ -204,17 +204,6 @@ export class WorkerRepository {
   }
 
   /**
-   * Check a candidate for duplicates without creating it (non-mutating
-   * counterpart to the 409 path of {@link create}).
-   * @throws {ApiError} On request failure.
-   */
-  checkDuplicates(candidate: Partial<Worker>): Promise<MatchResult[]> {
-    return this.http.post<MatchResult[]>("/api/workers/check-duplicates", {
-      body: candidate,
-    });
-  }
-
-  /**
    * Merge a duplicate worker into a surviving main record.
    * @throws {ApiError} On request failure.
    */

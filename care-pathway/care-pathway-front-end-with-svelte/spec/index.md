@@ -69,14 +69,18 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    detail route) with an SVAR **FilterBar** doing a client-side
    contains-match filter on name over the loaded rows. Loading, empty,
    and error states are shown.
-   - *Superseded, not wired to any route today*: a search-on-submit box
-     (`GET /api/care-pathways/search?q=`) and a "Show recent activity"
-     toggle (`GET /api/care-pathways/events/recent`) shipped in v0.2/v0.3
-     (§15) and were not carried forward when the list page was rebuilt
-     onto the SVAR grid (2026-08-01). `CarePathwayRepository.search()`
-     and `.recentEvents()` still exist and are still unit-tested (§11)
-     but no UI calls them — flagged as a possible unintentional
-     regression rather than a deliberate removal; see §13.
+   - With terms from the site-wide search (`/?<terms>`) the registry MUST
+     ask the service (`GET /api/care-pathways/search?q=`), and again when
+     the terms change. It MUST NOT answer a search by filtering the rows
+     loaded so far. Either way the count reads `{shown}+` while a next page
+     exists, and **Load more** follows `Link: rel="next"`.
+   - *Superseded, not wired to any route today*: a "Show recent activity"
+     toggle (`GET /api/care-pathways/events/recent`) shipped in v0.3
+     (§15) and was not carried forward when the list page was rebuilt
+     onto the SVAR grid (2026-08-01). `CarePathwayRepository.recentEvents()`
+     still exists and is still unit-tested (§11) but no UI calls it —
+     flagged as a possible unintentional regression rather than a
+     deliberate removal; see §13.
 2. Create (`POST`), redirect to the new detail page.
 3. Detail: render the stored `CarePathway`; offer edit, delete, and
    check-duplicates.
@@ -287,7 +291,7 @@ fields (incl. `in_language` as "Languages").
 
 | Route / action | Endpoint |
 |---|---|
-| `/` registry grid | `GET /api/care-pathways` |
+| `/` registry grid | `GET /api/care-pathways`, or `GET /api/care-pathways/search?q=` with search terms (then the `Link: rel="next"` URL) |
 | `/new` | `POST /api/care-pathways` |
 | `/[pid]` load | `GET /api/care-pathways/{pid}` |
 | `/[pid]` instances | `GET /api/care-pathways/{pid}/instances` (→ `PathwayInstance[]`) |
@@ -305,7 +309,7 @@ fields (incl. `in_language` as "Languages").
 | `/time` T-14 extensions (item 15, T-14l) | `GET /api/care-pathways/{pid}/process-map`, `.../variants`, `GET /api/instances/stalled?idle_days=`; `?contains=&excludes=&compare=` added to the cohort/journey row's `time-analysis`/`constraints` calls; `GET .../export/event-log?format=jsonl` (dotted chart, opt-in only — see item 15's own scope decision) |
 | `/bulk` (item 16, CPFE-T7) | `POST /api/care-pathways/import` (multipart), `GET .../import/{id}`, `POST /api/care-pathways/export`, `GET .../export/{id}`, `GET /api/care-pathways/bulk-jobs?kind=&status=` |
 | `/review-queue` (item 17, CPFE-T8) | `GET /api/care-pathways/review-queue?status=` (then the `Link: rel="next"` URL) · `POST /api/care-pathways/review-queue/{id}/decision` (`{status: confirmed\|rejected}`) |
-| — (unwired, §6.1/§13) | `GET /api/care-pathways/search?q=`, `GET /api/care-pathways/events/recent` |
+| — (unwired, §6.1/§13) | `GET /api/care-pathways/events/recent` |
 | — (repository only, not wired to a route) | `GET /api/instances/{pid}` (`InstanceDetail`), `GET /api/instances/caseload` |
 
 ### Session and CSRF
@@ -397,12 +401,12 @@ for any access/audit requirements.
   section — see §6.1/§6.11–13. This retired the §7 "dependency-light
   (no data grid / design system)" claim; fixed 2026-08-04.
 - [ ] **Follow-up (flagged 2026-08-04, not yet triaged):** decide
-  whether the list-page search-on-submit box and "Show recent activity"
-  toggle (v0.2/v0.3, dropped in the 2026-08-01 SVAR rebuild) should be
-  restored — the FilterBar covers client-side name filtering but not
-  full-text search or event-stream visibility — or whether
-  `CarePathwayRepository.search()`/`.recentEvents()` and their unit
-  tests should be retired as intentionally superseded. Either way,
+  whether the "Show recent activity" toggle (v0.3, dropped in the
+  2026-08-01 SVAR rebuild) should be restored, or whether
+  `CarePathwayRepository.recentEvents()` and its unit tests should be
+  retired as intentionally superseded. (The other half, full-text search,
+  is back: the site-wide search asks the service, §6.1, 2026-12-24.)
+  Either way,
   restore Playwright coverage for merge and audit trail, which currently
   have no e2e assertions (§11).
 - [ ] `Custom(label)` editing for code systems / settings / schemes.
@@ -628,7 +632,7 @@ time-based-analysis/T-14 analytics reads + the native bulk
 import/export methods (`importPathways`/`exportPathways`/
 `getImportJob`/`getExportJob`/`listBulkJobs`, CPFE-T7) + the duplicate
 review-queue methods (`listReviewQueue`/`decideReview`, CPFE-T8), plus
-the unwired `search()` and `recentEvents()` — §6.1/§13); SVAR **DataGrid
+`search()` and the unwired `recentEvents()` — §6.1/§13); SVAR **DataGrid
 + FilterBar** registry, **Kanban** instance board, **Gantt** instance
 timeline + intervention-sequence Gantt, and the `/insights` lenses;
 detail-page instances section, merge-duplicate action, and audit-trail

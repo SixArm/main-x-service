@@ -63,22 +63,6 @@ describe("PlaceRepository", () => {
     expect(result.id).toBe("place-1");
   });
 
-  // Pins: the duplicate-check endpoint is the hyphenated
-  // `/api/places/check-duplicates` (distinct from `/match`).
-  it("uses /api/places/check-duplicates for duplicate check", async () => {
-    let capturedUrl = "";
-    const client = new ApiClient({
-      baseUrl: "http://test",
-      fetch: mockFetch(async (input) => {
-        capturedUrl = String(input);
-        return jsonResponse([]);
-      }),
-    });
-    const repo = new PlaceRepository(client);
-    await repo.checkDuplicates({ name: "Central Park" });
-    expect(capturedUrl).toContain("/api/places/check-duplicates");
-  });
-
   // Pins: a bare `Place[]` search payload is normalized to
   // `{ items, next }`, and no `Link` header means the last page.
   it("normalises search responses to {items, next}", async () => {

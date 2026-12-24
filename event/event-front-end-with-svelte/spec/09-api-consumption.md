@@ -11,7 +11,7 @@ The front-end binds 1:1 to the Event Service REST surface (see [`event-service-w
 | `PUT /api/events/{id}` | `/events/[id]/edit` |
 | `DELETE /api/events/{id}` | Detail page (soft-delete button) |
 | `POST /api/events/match` | `/events/match` |
-| `POST /api/events/check-duplicates` | (available — not yet routed) |
+| `POST /api/events/check-duplicates` | not used: `POST /api/events` runs the same check and its `409` carries the candidates (T-17) |
 | `POST /api/events/merge` | `/events/merge` |
 | `POST /api/events/deduplicate` | (available — not yet routed; deferred to roadmap) |
 | `GET /api/events/{id}/audit` | `/events/[id]/audit` |

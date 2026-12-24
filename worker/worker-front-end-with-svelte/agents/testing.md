@@ -31,8 +31,7 @@ Conventions:
   `workers.test.ts`).
 - Mock `fetch` via `vi.fn()`; assert on URL, method, headers, body.
 - For repository tests: pin the exact route path (e.g.
-  `POST /api/workers/check-duplicates` — Worker Service uses
-  `/check-duplicates`).
+  `POST /api/workers/match`).
 - For client tests: assert that `ApiClient` returns a bare body on
   success, and turns an RFC 9457 problem into an `ApiError` (message
   from `detail`, else `title`; `code`; `details` from `errors`) with

@@ -1,11 +1,11 @@
 <!--
   Dashboard — the signed-in home (`/`): the care-pathway registry as a SVAR DataGrid
-  with a FilterBar (client-side name filter over the loaded refs). Row
-  selection navigates to the record's detail route. Mirrors the
-  organization front-end's index-grid pattern exactly.
+  with a FilterBar (client-side name filter over the loaded refs). With
+  search terms in the URL the rows come from the service's search instead of
+  its list. Row selection navigates to the record's detail route. Mirrors
+  the organization front-end's index-grid pattern exactly.
 -->
 <script lang="ts">
-    import { onMount } from "svelte";
     import { goto } from "$app/navigation";
     import { page } from "$app/state";
     import { Grid, Willow as GridTheme } from "@svar-ui/svelte-grid";
@@ -29,26 +29,54 @@
     let next = $state<string | null>(null);
     let loadingMore = $state(false);
 
-    onMount(async () => {
+    let filterRules = $state<unknown>(null);
+
+    // Site-wide search (PickerBar) navigates here as `?<terms>`. The page
+    // stays mounted from one search to the next, so follow the terms.
+    const terms = $derived(decodeURIComponent(page.url.search.slice(1)).trim());
+
+    // Discards a slow response whose terms have since been replaced.
+    let latest = 0;
+
+    async function load(q: string) {
+        const mine = ++latest;
+        loading = true;
+        error = null;
+        // The FilterBar comes back empty after a load; so must its rules.
+        filterRules = null;
         try {
-            const page = await repo.listPage();
-            items = page.items;
-            next = page.next;
+            const first = q ? await repo.search(q) : await repo.listPage();
+            if (mine !== latest) return;
+            items = first.items;
+            next = first.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : t("list.title");
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
+    }
+
+    $effect(() => {
+        void load(terms);
     });
 
     async function loadMore() {
         if (!next || loadingMore) return;
+        const mine = latest;
         loadingMore = true;
         try {
-            const page = await repo.listPage({}, next);
-            items = [...items, ...page.items];
-            next = page.next;
+            const more = terms
+                ? await repo.search(terms, next)
+                : await repo.listPage({}, next);
+            if (mine !== latest) return;
+            // A pathway created between the two fetches moves a row we
+            // already hold onto this page; the grid needs each id once.
+            const held = new Set(items.map((r) => r.pid));
+            items = [...items, ...more.items.filter((r) => !held.has(r.pid))];
+            next = more.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : t("list.title");
         } finally {
             loadingMore = false;
@@ -70,28 +98,12 @@
     const filterFields = $derived([
         { id: "name", label: t("form.name"), type: "text" },
     ]);
-    let filterRules = $state<unknown>(null);
-    // Site-wide search (PickerBar) navigates here as `?<terms>`; keep rows
-    // whose name contains every term (case-insensitive).
-    const terms = $derived(
-        decodeURIComponent(page.url.search.slice(1))
-            .toLowerCase()
-            .split(/\s+/)
-            .filter(Boolean),
-    );
-    const searched = $derived(
-        terms.length
-            ? rows.filter((r) =>
-                  terms.every((w) => String(r.name ?? "").toLowerCase().includes(w)),
-              )
-            : rows,
-    );
     const filtered = $derived(
         filterRules
             ? createArrayFilter(
                   filterRules as Parameters<typeof createArrayFilter>[0],
-              )(searched)
-            : searched,
+              )(rows)
+            : rows,
     );
 
     // Row selection navigates to the record's detail route.
@@ -113,7 +125,7 @@
     <p>{t("list.loading")}</p>
 {:else if error}
     <p class="banner error" role="alert">{error}</p>
-{:else if items.length === 0}
+{:else if items.length === 0 && !terms}
     <p class="surface">{t("list.empty")} <a href="/new">{t("list.createOne")}</a>.</p>
 {:else}
     <p class="count">{next ? `${items.length}+` : `${items.length}`}</p>

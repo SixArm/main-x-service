@@ -228,16 +228,6 @@ export class ThingRepository {
   }
 
   /**
-   * Check whether a candidate Thing would duplicate existing records,
-   * without creating it. Accepts a partial Thing.
-   */
-  checkDuplicates(candidate: Partial<Thing>): Promise<MatchResult[]> {
-    return this.http.post<MatchResult[]>("/api/things/check-duplicates", {
-      body: candidate,
-    });
-  }
-
-  /**
    * Merge a duplicate Thing into a surviving main Thing.
    * @returns The merge record plus the post-merge main Thing.
    */

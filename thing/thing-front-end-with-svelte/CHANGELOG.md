@@ -9,6 +9,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Removed
+
+- `ThingRepository.checkDuplicates()`: nothing called it, and it typed the
+  service's `{ duplicates_found, candidates }` as a bare array. Creating
+  a thing still runs the check and shows the candidates (UPD-9).
+
 ### Fixed — hidden results and sign-out
 
 - The match page applies the threshold itself, at once and without a new

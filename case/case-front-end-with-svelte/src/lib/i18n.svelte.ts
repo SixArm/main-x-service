@@ -92,6 +92,9 @@ const STRINGS = {
     "nav.board": "اللوحة",
     "board.truncationNotice":
       "تعرض هذه اللوحة جزءًا فقط من القضايا ({shown}). يوجد المزيد.",
+    "board.otherStatuses": "حالات أخرى",
+    "board.otherNotice":
+      "لا يمكن نقل القضايا الموجودة في «حالات أخرى» على هذه اللوحة. لتغيير حالة إحداها، افتح القضية وعدّلها.",
     "brand.name": "Main X · القضايا",
     "nav.toggle": "تبديل التنقل",
     "nav.cases": "القضايا",
@@ -401,6 +404,9 @@ const STRINGS = {
     "nav.board": "Bwrdd",
     "board.truncationNotice":
       "Dim ond y {shown} achos cyntaf a ddangosir ar y bwrdd hwn. Mae rhagor.",
+    "board.otherStatuses": "Statysau eraill",
+    "board.otherNotice":
+      "Ni ellir symud achosion o dan “Statysau eraill” ar y bwrdd hwn. I newid statws un ohonynt, agorwch yr achos a'i olygu.",
     "brand.name": "Main X · Achosion",
     "nav.toggle": "Toglo'r llywio",
     "nav.cases": "Achosion",
@@ -719,6 +725,9 @@ const STRINGS = {
     "nav.board": "Board",
     "board.truncationNotice":
       "Dieses Board zeigt nur die ersten {shown} Fälle. Es gibt weitere.",
+    "board.otherStatuses": "Andere Status",
+    "board.otherNotice":
+      "Fälle unter „Andere Status“ lassen sich auf diesem Board nicht verschieben. Um den Status zu ändern, öffnen und bearbeiten Sie den Fall.",
     "brand.name": "Main X · Fälle",
     "nav.toggle": "Navigation umschalten",
     "nav.cases": "Fälle",
@@ -1043,6 +1052,9 @@ const STRINGS = {
     "nav.board": "Board",
     "board.truncationNotice":
       "This board shows only the first {shown} cases. There are more.",
+    "board.otherStatuses": "Other statuses",
+    "board.otherNotice":
+      "Cases under “Other statuses” cannot be moved on this board. To change the status of one, open the case and edit it.",
     // Layout / chrome
     "brand.name": "Main X · Cases",
     "nav.toggle": "Toggle navigation",
@@ -1371,6 +1383,9 @@ const STRINGS = {
     "nav.board": "Tablero",
     "board.truncationNotice":
       "Este tablero muestra solo los primeros {shown} casos. Hay más.",
+    "board.otherStatuses": "Otros estados",
+    "board.otherNotice":
+      "Los casos de «Otros estados» no se pueden mover en este tablero. Para cambiar su estado, abre el caso y edítalo.",
     "brand.name": "Main X · Casos",
     "nav.toggle": "Alternar navegación",
     "nav.cases": "Casos",
@@ -1694,6 +1709,9 @@ const STRINGS = {
     "nav.board": "Tableau",
     "board.truncationNotice":
       "Ce tableau n'affiche que les {shown} premières affaires. Il y en a d'autres.",
+    "board.otherStatuses": "Autres statuts",
+    "board.otherNotice":
+      "Les affaires sous « Autres statuts » ne peuvent pas être déplacées sur ce tableau. Pour changer leur statut, ouvrez l'affaire et modifiez-la.",
     "brand.name": "Main X · Affaires",
     "nav.toggle": "Basculer la navigation",
     "nav.cases": "Affaires",
@@ -2016,6 +2034,9 @@ const STRINGS = {
   "hi-001": {
     "nav.board": "बोर्ड",
     "board.truncationNotice": "यह बोर्ड केवल पहले {shown} मामले दिखाता है। और भी हैं।",
+    "board.otherStatuses": "अन्य स्थितियाँ",
+    "board.otherNotice":
+      "«अन्य स्थितियाँ» के मामले इस बोर्ड पर नहीं ले जाए जा सकते। स्थिति बदलने के लिए मामला खोलें और संपादित करें।",
     "brand.name": "Main X · मामले",
     "nav.toggle": "नेविगेशन टॉगल करें",
     "nav.cases": "मामले",
@@ -2325,6 +2346,9 @@ const STRINGS = {
   "zh-cn": {
     "nav.board": "看板",
     "board.truncationNotice": "此看板仅显示前 {shown} 个案件，还有更多。",
+    "board.otherStatuses": "其他状态",
+    "board.otherNotice":
+      "“其他状态”下的案件无法在此看板上移动。如需更改状态，请打开案件并编辑。",
     "brand.name": "Main X · 案件",
     "nav.toggle": "切换导航",
     "nav.cases": "案件",

@@ -66,8 +66,7 @@ export interface SearchOptions {
 }
 
 // REST client for Place Service. Endpoint shape per
-// place-service-with-axum/agents/restful.md. Place Service uses
-// `/check-duplicates` for duplicate-check.
+// place-service-with-axum/agents/restful.md.
 /**
  * Typed REST client for the Place Service, wrapping an {@link ApiClient}.
  *
@@ -197,21 +196,6 @@ export class PlaceRepository {
   match(request: MatchRequest): Promise<MatchResult[]> {
     return this.http.post<MatchResult[]>("/api/places/match", {
       body: request,
-    });
-  }
-
-  /**
-   * Duplicate-check without persisting anything.
-   *
-   * NOTE: the Place Service exposes this at `/api/places/check-duplicates`
-   * (hyphenated), distinct from `/match`; used pre-create to warn the
-   * operator before a 409 would occur.
-   * @param candidate - A partial place to check.
-   * @returns Potential duplicate matches.
-   */
-  checkDuplicates(candidate: Partial<Place>): Promise<MatchResult[]> {
-    return this.http.post<MatchResult[]>("/api/places/check-duplicates", {
-      body: candidate,
     });
   }
 

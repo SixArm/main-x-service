@@ -77,6 +77,21 @@ export class OrganizationRepository {
   }
 
   /**
+   * `GET /api/organizations/search?q=` — full-text search over name, legal
+   * and alternate names, identifiers, keywords, address and URL, best match
+   * first — or, given a page's `next`, the page after it. The service
+   * answers `400` to a blank `q`; list with {@link listPage} instead.
+   * @param q The search terms.
+   * @param next A previous page's {@link Page.next}, which carries the query.
+   * @returns The refs plus the next page's URL, or `null` on the last.
+   */
+  search(q: string, next?: string): Promise<Page<OrgRef>> {
+    return this.http.getPage<OrgRef>(
+      next ?? `/api/organizations/search?q=${encodeURIComponent(q)}`,
+    );
+  }
+
+  /**
    * `GET /api/organizations/{pid}`.
    * @returns The full organization record.
    * @throws {@link ApiError} (404) when no record has that pid.

@@ -54,6 +54,13 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
 ## 6. Functional requirements
 
 1. List active organizations (`GET /api/organizations`).
+   - `/organizations`, with terms from the site-wide search
+     (`/organizations?<terms>`), MUST ask the service
+     (`GET /api/organizations/search`), and again when the terms change. It
+     MUST NOT answer a search by filtering the rows loaded so far. Either
+     way the count reads `{shown}+` while a next page exists, and **Load
+     more** follows `Link: rel="next"`. The FilterBar filters only the rows
+     loaded.
 2. Create (`POST`), redirect to the new detail page.
 3. Detail: render the stored `Organization`; offer edit, delete, and
    check-duplicates.
@@ -121,7 +128,7 @@ record's own pid from check-duplicates results (§6.6).
 | `/[pid]` delete | `DELETE /api/organizations/{pid}` |
 | `/[pid]` duplicates | `POST /api/organizations/check-duplicates` |
 | `/[pid]/edit` | `PUT /api/organizations/{pid}` |
-| `/organizations` | `GET /api/organizations` (SVAR grid + client-side filter) |
+| `/organizations` | `GET /api/organizations`, or `GET /api/organizations/search?q=` with search terms (then the `Link: rel="next"` URL) |
 | `/review` scan | `POST /api/organizations/deduplicate` |
 | `/review` load | `GET /api/organizations/review-queue` (then the `Link: rel="next"` URL, on **Load more**) |
 | `/review` decide | `POST /api/organizations/review-queue/{id}/decision` |

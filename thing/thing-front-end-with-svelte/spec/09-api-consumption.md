@@ -11,7 +11,7 @@ The front-end binds 1:1 to the Thing Service REST surface (see [`thing-service-w
 | `PUT /api/things/{id}` | `/things/[id]/edit` |
 | `DELETE /api/things/{id}` | Detail page (soft-delete button) |
 | `POST /api/things/match` | `/things/match` |
-| `POST /api/things/check-duplicates` | (available — not yet routed; T-17) |
+| `POST /api/things/check-duplicates` | not used: `POST /api/things` runs the same check and its `409` carries the candidates (T-17) |
 | `POST /api/things/merge` | `/things/merge` |
 | `POST /api/things/deduplicate` | `/review` (Run scan button; destructive-classed, never a page-load side effect) |
 | `GET /api/things/review-queue` | `/review` (loads the stored queue on mount — a safe read; **Load more** follows `Link: rel="next"`) |

@@ -11,7 +11,7 @@ The front-end binds 1:1 to the Place Service REST surface (see [`place-service-w
 | `PUT /api/places/{id}` | `/places/[id]/edit` |
 | `DELETE /api/places/{id}` | Detail page (soft-delete button) |
 | `POST /api/places/match` | `/places/match` |
-| `POST /api/places/check-duplicates` | (available — not yet routed; T-17) |
+| `POST /api/places/check-duplicates` | not used: `POST /api/places` runs the same check and its `409` carries the candidates (T-17) |
 | `POST /api/places/merge` | `/places/merge` |
 | `POST /api/places/deduplicate` | `/review` (scan button; destructive-classed, never a page-load side effect) |
 | `GET /api/places/review-queue` | `/review` (loads the stored queue on mount; **Load more** follows `Link: rel="next"`) |

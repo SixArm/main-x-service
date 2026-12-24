@@ -297,3 +297,69 @@ test("/tour renders anonymously with seven sections", async ({ page }) => {
   await expect(page).toHaveURL(/\/tour$/);
   await expect(page.locator(".sections > section:not(.closing)")).toHaveCount(7);
 });
+
+// A case whose status has no column of its own sits in an extra column. A
+// real drag in or out of it must write nothing and leave the card where it
+// was; the last drag shows that the same gesture does write between statuses.
+test("board refuses drags into and out of the extra column", async ({
+  page,
+}) => {
+  const cases: Record<string, { title: string; status: unknown }> = {
+    "case-open": { title: "Open case", status: "Open" },
+    "case-custom": {
+      title: "Tribunal case",
+      status: { Custom: "Awaiting tribunal" },
+    },
+  };
+  const puts: { pid: string; status: unknown }[] = [];
+  await page.route("**/api/proxy/api/cases**", async (route) => {
+    const pid = new URL(route.request().url()).pathname.split("/")[5];
+    if (!pid) {
+      return route.fulfill({
+        json: Object.entries(cases).map(([p, c]) => ({
+          pid: p,
+          title: c.title,
+        })),
+      });
+    }
+    const record = cases[pid];
+    if (route.request().method() === "PUT" && record) {
+      record.status = route.request().postDataJSON().status;
+      puts.push({ pid, status: record.status });
+    }
+    return route.fulfill({ json: record });
+  });
+  // Wide enough for all seven columns, so no drop depends on scrolling.
+  await page.setViewportSize({ width: 2600, height: 1000 });
+  await page.goto("/board", { waitUntil: "networkidle" });
+
+  const column = (id: string) =>
+    page.locator(`[data-kanban-column-cards$="${id}"]`);
+  const card = (title: string, id: string) =>
+    column(id).getByText(title, { exact: true });
+  const drag = async (title: string, from: string, to: string) => {
+    const start = (await card(title, from).boundingBox())!;
+    const end = (await column(to).boundingBox())!;
+    await page.mouse.move(start.x + 5, start.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, {
+      steps: 10,
+    });
+    await page.mouse.up();
+  };
+
+  await expect(card("Tribunal case", "other")).toBeVisible();
+  await expect(column("other").getByText("Awaiting tribunal")).toBeVisible();
+  await expect(page.getByTestId("board-other-notice")).toBeVisible();
+
+  await drag("Tribunal case", "other", "Open");
+  await drag("Open case", "Open", "other");
+  await expect(card("Tribunal case", "other")).toBeVisible();
+  await expect(card("Open case", "Open")).toBeVisible();
+
+  await drag("Open case", "Open", "Pending");
+  await expect(card("Open case", "Pending")).toBeVisible();
+  await expect
+    .poll(() => puts)
+    .toEqual([{ pid: "case-open", status: "Pending" }]);
+});

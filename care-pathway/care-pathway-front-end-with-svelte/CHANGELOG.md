@@ -9,6 +9,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — site search past the first page (UPD-9)
+
+- The site-wide search finds every matching pathway. The registry used to
+  filter the rows already loaded, so a match on a later page never showed;
+  it now asks the service, which also searches condition codes and
+  interventions. The service matches whole words, so part of a word no
+  longer matches; the filter bar still does that over the loaded rows.
+- **Load more** no longer shows a row twice when a pathway is created between
+  two pages.
+
 ### Fixed — hidden results and sign-out
 
 - The review queue has **Load more**. It used to show the first page as if

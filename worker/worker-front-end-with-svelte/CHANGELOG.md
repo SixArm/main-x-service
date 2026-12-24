@@ -9,6 +9,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — Load more on the review queue (UPD-9)
+
+- A page asked for before the filter changed no longer joins the new list,
+  and no longer brings back **Load more** for the old filter. The button goes
+  as soon as the list reloads, and when two filter changes overlap the newer
+  one wins.
+- A pair queued between two pages no longer repeats a row, which stopped the
+  table with an error.
+
+### Removed
+
+- `WorkerRepository.checkDuplicates()`: nothing called it, and it typed the
+  service's `{ has_duplicates, potential_matches }` as a bare array. Creating
+  a worker still runs the check and shows the candidates (UPD-9).
+
 ### Fixed — hidden results and sign-out
 
 - The match page shows its matches. It read the service's

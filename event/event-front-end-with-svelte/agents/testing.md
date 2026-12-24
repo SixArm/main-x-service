@@ -31,8 +31,7 @@ Conventions:
   `events.test.ts`).
 - Mock `fetch` via `vi.fn()`; assert on URL, method, headers, body.
 - For repository tests: pin the exact route path (e.g.
-  `POST /api/events/check-duplicates` — Event Service uses
-  `/check-duplicates` under the `/api/` prefix).
+  `POST /api/events/match`).
 - For client tests: assert that `ApiClient` returns a bare body on
   success, and turns an RFC 9457 problem into an `ApiError` (message
   from `detail`, else `title`; `code`; `details` from `errors`) with

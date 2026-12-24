@@ -9,6 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — cases missing from the board (UPD-9)
+
+- `/board` shows every case it loads. A case with a custom status, no
+  status, or `Rejected` or `Withdrawn` was left out without a word; these
+  now sit under **Other statuses**, with the status on the card. Cards cannot
+  be dragged into or out of that column, and a notice says so.
+
 ### Fixed — hidden results and sign-out
 
 - The site-wide search finds every matching case. `/cases` used to filter

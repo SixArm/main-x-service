@@ -32,10 +32,8 @@ Conventions:
   state (e.g. the `createForm` store) use the `.svelte.test.ts` suffix
   so the SvelteKit Vite plugin compiles the runes.
 - Mock `fetch` via `vi.fn()`; assert on URL, method, headers, body.
-- For repository tests: pin the exact route path. `PlaceRepository`
-  pins `POST /api/places/check-duplicates` (hyphenated) for the
-  duplicate-check — distinct from `POST /api/places/match` — and the
-  unit test asserts that exact path so the two never get conflated.
+- For repository tests: pin the exact route path (e.g.
+  `POST /api/places/match`).
 - For client tests: assert that `ApiClient` returns a bare body on
   success, and turns an RFC 9457 problem into an `ApiError` (message
   from `detail`, else `title`; `code`; `details` from `errors`) with

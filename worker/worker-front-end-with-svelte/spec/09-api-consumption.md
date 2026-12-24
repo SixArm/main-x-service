@@ -12,7 +12,7 @@ The front-end binds 1:1 to the Worker Service REST surface (see [`worker-service
 | `PUT /api/workers/{id}` | `/workers/[id]/edit` |
 | `DELETE /api/workers/{id}` | Detail page (soft-delete button) |
 | `POST /api/workers/match` | `/workers/match` |
-| `POST /api/workers/check-duplicates` | (available — not yet routed) |
+| `POST /api/workers/check-duplicates` | not used: `POST /api/workers` runs the same check and its `409` carries the candidates (T-17) |
 | `POST /api/workers/merge` | `/workers/merge` |
 | `POST /api/workers/deduplicate` | `/review` (the scan button; destructive-classed, never a page-load side effect) |
 | `GET /api/workers/review-queue` | `/review` (loads the stored queue on mount) |

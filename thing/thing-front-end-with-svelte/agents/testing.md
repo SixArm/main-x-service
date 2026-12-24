@@ -31,8 +31,7 @@ Conventions:
   `things.test.ts`).
 - Mock `fetch` via `vi.fn()`; assert on URL, method, headers, body.
 - For repository tests: pin the exact route path (e.g.
-  `POST /api/things/check-duplicates` — the path the Thing Service
-  serves; see [`spec §9`](../spec/09-api-consumption.md) and
+  `POST /api/things/match`; see [`spec §9`](../spec/09-api-consumption.md) and
   [`thing-service-with-axum/agents/restful.md`](../../thing-service-with-axum/agents/restful.md)).
 - For client tests: assert that `ApiClient` returns a bare body on
   success, and turns an RFC 9457 problem into an `ApiError` (message

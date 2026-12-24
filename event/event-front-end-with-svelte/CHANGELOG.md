@@ -9,6 +9,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Removed
+
+- `EventRepository.checkDuplicates()`: nothing called it, and it typed the
+  service's `{ has_duplicates, potential_matches }` as a bare array. Creating
+  an event still runs the check and shows the candidates (UPD-9).
+
 ### Fixed — hidden results and sign-out
 
 - The match page shows its matches. It read the service's

@@ -143,7 +143,12 @@ Cross-cutting UI rule for every `*-front-end-with-svelte` app:
    reads `{shown}+` while a next page exists, and **Load more** follows
    `Link: rel="next"`. The FilterBar filters only the rows loaded.
 16. Status board (`/board`): loads one page of 100 cases and MUST show a
-   notice when the service names a next page.
+   notice when the service names a next page. Every case loaded MUST be on
+   the board: one whose status has no column (`Custom`, `Rejected`,
+   `Withdrawn`, or none) sits in one extra column, "Other statuses", with
+   its status on the card. That column is shown only when it has cases. A
+   drag into or out of it MUST write nothing and move nothing, and a notice
+   says so.
 
 ## 7. Non-functional requirements
 

@@ -137,12 +137,6 @@ export class EventRepository {
     });
     return Array.isArray(data) ? data : data.matches;
   }
-  /** Pre-create duplicate check: score a candidate event without persisting it. */
-  checkDuplicates(candidate: Partial<Event>): Promise<MatchResult[]> {
-    return this.http.post<MatchResult[]>("/api/events/check-duplicates", {
-      body: candidate,
-    });
-  }
   /** Merge a duplicate event into a surviving one; returns the merge record + survivor. */
   merge(request: MergeRequest): Promise<MergeResponse> {
     return this.http.post<MergeResponse>("/api/events/merge", {

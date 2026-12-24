@@ -2,7 +2,8 @@
   Status board route (`/board`) — cases as SVAR Kanban cards, one
   column per unit lifecycle status. Dragging a card to another column
   writes the status change through the normal update endpoint (a full
-  Case PUT), then reloads the truth.
+  Case PUT), then reloads the truth. Cases with any other status sit in
+  one extra column, which takes no moves in or out.
 
   The list endpoint returns `{pid, title}` refs, so the board loads
   the full records behind one page of them — fine at demo scale; a
@@ -22,8 +23,7 @@
   /** Cases on the board; each costs a request of its own. */
   const BOARD_LIMIT = 100;
 
-  /** Board columns: the unit statuses (Custom-status cases are shown
-   * in an extra column and are not draggable targets). */
+  /** The statuses with a column of their own. */
   const STATUSES = [
     "Open",
     "InProgress",
@@ -32,6 +32,20 @@
     "Resolved",
     "Closed",
   ] as const;
+
+  /** The column for every other case: a `Custom` status, `Rejected`,
+   * `Withdrawn`, or none. It is not a status, so it is never written. */
+  const OTHER = "other";
+
+  /** The column a case belongs in. */
+  function columnOf(record: Case): string {
+    return STATUSES.find((s) => s === record.status) ?? OTHER;
+  }
+
+  /** A case's status as text; blank when it has none. */
+  function statusText(status: Case["status"]): string {
+    return typeof status === "object" ? (status?.Custom ?? "") : (status ?? "");
+  }
 
   let cases = $state<Map<string, Case>>(new Map());
   let truncated = $state(false);
@@ -58,25 +72,52 @@
 
   onMount(load);
 
-  const columns = $derived(
-    STATUSES.map((s) => ({ id: s, label: s, addCard: false })),
-  );
-
   const cards = $derived(
-    [...cases.entries()]
-      .filter(([, c]) => typeof c.status === "string")
-      .map(([pid, c]) => ({
+    [...cases.entries()].map(([pid, c]) => {
+      const column = columnOf(c);
+      // The extra column's heading does not say what the status is.
+      const status = column === OTHER ? statusText(c.status) : "";
+      return {
         id: pid,
         label: c.title,
-        description: c.case_number ?? "",
-        status: c.status as string,
-      })),
+        description: [c.case_number, status].filter(Boolean).join(" · "),
+        status: column,
+      };
+    }),
   );
+
+  const hasOther = $derived(cards.some((c) => c.status === OTHER));
+
+  const columns = $derived([
+    ...STATUSES.map((s): { id: string; label: string; addCard: boolean } => ({
+      id: s,
+      label: s,
+      addCard: false,
+    })),
+    ...(hasOther
+      ? [{ id: OTHER, label: t("board.otherStatuses"), addCard: false }]
+      : []),
+  ]);
 
   // Drag = a status transition: PUT the full record with the new
   // status, then reload the truth (a rejected transition reloads too,
   // so the board never lies).
   function init(api: KanbanInstanceApi) {
+    // Refused before the board or the service hears of it: a drop on the
+    // extra column names no status, and a drag out of it would overwrite one
+    // the board cannot put back.
+    api.intercept("move-card", (raw) => {
+      const { id, column } = raw as {
+        id: string | number;
+        column?: string | number;
+      };
+      const record = cases.get(String(id));
+      return (
+        record !== undefined &&
+        columnOf(record) !== OTHER &&
+        STATUSES.some((s) => s === column)
+      );
+    });
     api.on("move-card", (raw) => {
       const ev = raw as { id: string | number; column?: string | number };
       const record = cases.get(String(ev.id));
@@ -102,8 +143,13 @@
   <p class="banner" role="alert">{error}</p>
 {:else}
   {#if truncated}
-    <p class="truncation-notice" data-testid="board-truncation-notice">
+    <p class="board-notice" data-testid="board-truncation-notice">
       {t("board.truncationNotice").replace("{shown}", String(cases.size))}
+    </p>
+  {/if}
+  {#if hasOther}
+    <p class="board-notice" data-testid="board-other-notice">
+      {t("board.otherNotice")}
     </p>
   {/if}
   <div class="board-wrap" data-testid="case-board">
@@ -125,7 +171,7 @@
     overflow-x: auto;
   }
 
-  .truncation-notice {
+  .board-notice {
     font-size: 0.9em;
   }
 </style>
