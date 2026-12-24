@@ -8,6 +8,68 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — a merge kept an old copy of both records (UPD-3)
+
+- A merge read both records before it locked them, so an edit committed in
+  between was overwritten. It now locks both first, then decides on and folds
+  what it reads.
+- **Changed:** a merge whose record a concurrent delete or merge took first
+  answers `404`, like any merge of a deleted record, not `409`
+  `merge_conflict`.
+- The audit rows of a merge, and of the links it moves, commit with it. They
+  were written afterwards, so a crash or a failed write left a merge with no
+  trail.
+- A delete that waited for an erasure or another delete answers `404` and
+  changes nothing, on REST, FHIR and gRPC. It used to rewrite the deletion
+  time and the digests.
+- An update that waited for an erasure or a delete answers `404` on REST and
+  FHIR, not `500`.
+- The duplicate gets a `replaced_by` link to the survivor.
+
+### Fixed — an erasure left copies behind (UPD-4)
+
+- Erasing a worker now also clears its rows in `event_outbox`, the `role` and
+  the audit rows of its cross-service links, its assessments' audit rows,
+  the review queue's
+  evidence about it, and the events buffered in memory. The retention sweep
+  does the same.
+- An erasure, and each one the retention sweep makes, now emits `unlinked` for
+  every cross-service link it withdraws and `deleted` if the worker was live.
+  It emitted nothing, so the link graph kept the edges.
+- A cross-service link created or withdrawn while its worker is erased or
+  deleted answers `404` and writes nothing. Withdrawing an edge that another
+  request just withdrew is `404` too.
+- **Changed:** the audit row of a create, update, delete or link write commits
+  with it, so an erasure cannot run between the two. A write whose audit row
+  fails now fails too; it used to succeed with only a log line.
+- **Added:** the erase response has `outbox_rows_cleared` and
+  `also_held_by`. Records merged with the erased one may hold data copied
+  from it and are not erased with it: erase each one `also_held_by` names to
+  complete the erasure.
+
+### Fixed — the merge response ignored masking (UPD-6)
+
+- `POST /api/workers/merge` returned the whole survivor to a caller whose reads
+  are masked. `main_worker` is now masked as `GET` masks it, and `null` where
+  the policy denies the read. `transferred_data` is `null` unless the caller
+  may read both records unmasked.
+- `GET /api/workers/{id}/audit/disclosures` answers for a deleted worker. It was
+  `404`. An unknown id gives an empty accounting, not `404`, as its audit trail
+  does.
+
+### Fixed — a masked caller could overwrite what it was not shown (UPD-2)
+
+- With `WORKER_REQUIRE_AUTH` on, a caller who sees a worker masked could `PUT` the
+  masked view back and store the redacted values over the real ones.
+  **Changed:** `PUT /api/workers/{id}` and `PUT /fhir/Practitioner/{id}` now answer
+  `403` when any of the record is masked for the caller, on the write or on the
+  read. `mask:assessments` alone does not refuse them; it refuses
+  `PUT /api/workers/{id}/assessments/{assessment_id}`, which could overwrite
+  hidden scores and notes.
+- These writes, and an assessment's withdrawal, take the record-level decision on the row they have locked. It was
+  taken on an earlier read, so an edit in between could change what it was
+  about.
+
 ### Fixed — routes that skipped the record-level decision
 
 - With `WORKER_REQUIRE_AUTH` on, `GET /api/workers/{id}/export`, `/masked` and

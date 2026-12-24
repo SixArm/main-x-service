@@ -193,6 +193,91 @@ impl AuditLogRepository {
         .await
     }
 
+    /// [`Self::log_create`] on the caller's connection `conn`, so the row
+    /// commits with the write it records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying audit-row insert fails.
+    pub async fn log_create_on(
+        &self,
+        conn: impl Into<Db<'_>>,
+        entity_type: &str,
+        entity_id: Uuid,
+        new_values: JsonValue,
+        actor: &AuditActor<'_>,
+    ) -> Result<()> {
+        self.log_chained_on(
+            conn,
+            "CREATE",
+            entity_type,
+            entity_id,
+            None,
+            Some(new_values),
+            actor,
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// [`Self::log_update`] on the caller's connection `conn`, so the row
+    /// commits with the write it records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying audit-row insert fails.
+    pub async fn log_update_on(
+        &self,
+        conn: impl Into<Db<'_>>,
+        entity_type: &str,
+        entity_id: Uuid,
+        old_values: JsonValue,
+        new_values: JsonValue,
+        actor: &AuditActor<'_>,
+    ) -> Result<()> {
+        self.log_chained_on(
+            conn,
+            "UPDATE",
+            entity_type,
+            entity_id,
+            Some(old_values),
+            Some(new_values),
+            actor,
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// [`Self::log_delete`] on the caller's connection `conn`, so the row
+    /// commits with the write it records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying audit-row insert fails.
+    pub async fn log_delete_on(
+        &self,
+        conn: impl Into<Db<'_>>,
+        entity_type: &str,
+        entity_id: Uuid,
+        old_values: JsonValue,
+        actor: &AuditActor<'_>,
+    ) -> Result<()> {
+        self.log_chained_on(
+            conn,
+            "DELETE",
+            entity_type,
+            entity_id,
+            Some(old_values),
+            None,
+            actor,
+            None,
+            false,
+        )
+        .await
+    }
+
     /// Records an `EXPORT` action, storing the export `details` (actor,
     /// filter, format, masking profile, row count) as the new-values
     /// snapshot, with no prior snapshot. Used for the bulk export/read

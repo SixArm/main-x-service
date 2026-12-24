@@ -10,7 +10,7 @@
 | FR-6 | Edit page MUST PUT the full Worker record. |
 | FR-7 | Soft-delete MUST be confirmed via `confirm()` before issuing DELETE. |
 | FR-8 | Match page MUST POST to `/api/workers/match`, take the candidates from the service's `{ matches, total }`, and render each one's quality + `score_breakdown`. |
-| FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/workers/merge`. |
+| FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/workers/merge`. After a merge it MUST link to the survivor by `merge_record.main_worker_id`: `main_worker` is `null` when the caller may not read the survivor. |
 | FR-10 | All pages MUST render the layout shell even when the API is unreachable; API errors render as inline banners. |
 | FR-11 | The layout shell MUST present global navigation as a full-width **top bar** (header) with a **hamburger** toggle on narrow viewports — NOT a left sidebar — and the main content area MUST be full-width. |
 | FR-14 | Review page MUST list the stored duplicate-review queue via `GET /api/workers/review-queue`, with a status filter sent as `?status=` (omitted entirely for "all", since the endpoint has no such token and answers `422 INVALID_STATUS`), a page-size control sent as `?limit=`, and a **Load more** control following `Link: rel="next"`. That link carries the filter it was made for, so **Load more** MUST go as soon as the list reloads, and an answer to a filter since replaced MUST be discarded. Each pair is listed once. |

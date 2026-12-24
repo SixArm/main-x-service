@@ -466,92 +466,65 @@ pub(crate) async fn stamp_digests(conn: &mut PgConnection, id: Uuid) -> Result<(
     Ok(())
 }
 
-/// Lock a merge's two rows `FOR UPDATE`, in id order so two merges of the
-/// same pair in opposite directions cannot deadlock, then require both to
-/// be active (SEC-B5). Returns [`crate::Error::Conflict`] when either was
-/// deleted since the caller read it, and the caller's transaction then
-/// writes nothing.
+/// Lock the `workers` rows `ids` on `conn` until its transaction ends, in id
+/// order, so two callers locking one pair cannot deadlock. An id with no row
+/// locks nothing. Read the records after this, not before: what was read
+/// earlier may have been edited since (UPD-3).
 ///
 /// # Errors
-/// [`crate::Error::Conflict`] as above, or a database error.
-async fn lock_merge_participants(
-    conn: &mut PgConnection,
-    survivor_id: Uuid,
-    duplicate_id: Uuid,
-) -> Result<()> {
-    let mut ids = [survivor_id, duplicate_id];
+/// A database error.
+async fn lock_worker_rows(conn: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    let mut ids = ids.to_vec();
     ids.sort();
     for id in ids {
         sqlx::query_scalar!("SELECT id FROM workers WHERE id = $1 FOR UPDATE", id)
             .fetch_optional(&mut *conn)
             .await?;
     }
-    let active = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "active!" FROM workers WHERE id = ANY($1) AND deleted_at IS NULL"#,
-        &ids[..],
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    if active == 2 {
-        Ok(())
-    } else {
-        Err(crate::Error::Conflict(format!(
-            "worker {survivor_id} or {duplicate_id} is no longer active (merged or deleted meanwhile)"
-        )))
-    }
+    Ok(())
 }
 
 /// Soft-delete worker `id` on `conn` by stamping `deleted_at` and
 /// `deleted_by = 'system'`, leaving every other column (and the child
 /// rows) in place. Shared by [`WorkerRepository::delete`] and
-/// [`WorkerRepository::merge`].
+/// [`WorkerRepository::merge_on`].
 ///
-/// A soft delete changes the lifecycle state the digest binds, so it is
-/// rehashed, or every deleted record would read as tampered: `worker` is
-/// the assembled record the caller already loaded for the audit trail,
-/// and all three digest columns are rewritten over it. When it is absent
-/// (the row was gone before we looked) there is nothing to rehash and the
-/// columns are left as they were.
+/// A soft delete changes the lifecycle state the digest binds, so all three
+/// digests are restamped over the row as now stored, or every deleted record
+/// would read as tampered.
 ///
-/// An id that matches no row is an error.
-async fn apply_soft_delete_row(
-    conn: &mut PgConnection,
-    id: &Uuid,
-    worker: Option<&Worker>,
-) -> Result<()> {
-    let deleted_at = Utc::now();
-    let tombstone = worker
-        .map(|w| {
-            crate::compliance::record_integrity::digests_with_deleted_at(
-                w,
-                Some(deleted_at.timestamp_micros()),
-            )
-        })
-        .transpose()?;
-    let rehash = tombstone.is_some();
-    let (sha256, sha3, mac) = tombstone.map_or((None, None, None), |d| {
-        (Some(d.sha256), Some(d.sha3), d.mac)
-    });
+/// An id that matches no **live** row is [`crate::Error::WorkerNotFound`]: a
+/// second delete must not replace when the record was deleted, nor restamp
+/// an erased tombstone (UPD-3).
+async fn apply_soft_delete_row(conn: &mut PgConnection, id: &Uuid) -> Result<()> {
     let done = sqlx::query!(
-        "UPDATE workers
-         SET deleted_at = $2, deleted_by = 'system',
-             content_hash = CASE WHEN $3 THEN $4 ELSE content_hash END,
-             content_hash_sha3 = CASE WHEN $3 THEN $5 ELSE content_hash_sha3 END,
-             content_mac = CASE WHEN $3 THEN $6 ELSE content_mac END
-         WHERE id = $1",
+        "UPDATE workers SET deleted_at = $2, deleted_by = 'system'
+         WHERE id = $1 AND deleted_at IS NULL",
         id,
-        deleted_at,
-        rehash,
-        sha256,
-        sha3,
-        mac,
+        Utc::now(),
     )
     .execute(&mut *conn)
     .await?;
     if done.rows_affected() == 0 {
-        return Err(not_updated());
+        return Err(crate::Error::WorkerNotFound(id.to_string()));
     }
-    Ok(())
+    stamp_digests(conn, *id).await
+}
+
+/// Lock the live worker `id` on `conn` and read it under the lock. A record
+/// that is not live, or that a writer this waited for deleted or erased, is
+/// [`crate::Error::WorkerNotFound`].
+pub(crate) async fn lock_live(conn: &mut PgConnection, id: Uuid) -> Result<Worker> {
+    lock_worker_rows(conn, &[id]).await?;
+    read_worker(conn, id, false)
+        .await?
+        .ok_or_else(|| crate::Error::WorkerNotFound(id.to_string()))
+}
+
+/// The JSON snapshot of `worker` an audit row holds.
+fn snapshot(worker: &Worker) -> Result<serde_json::Value> {
+    serde_json::to_value(worker)
+        .map_err(|e| crate::Error::Validation(format!("failed to serialize worker: {e}")))
 }
 
 /// Read one `workers` row; a soft-deleted row only when `include_deleted`.
@@ -770,6 +743,36 @@ impl Default for AuditContext {
     }
 }
 
+/// `ctx` as the [`AuditActor`](super::audit::AuditActor) the audit log takes.
+fn actor_of(ctx: &AuditContext) -> super::audit::AuditActor<'_> {
+    super::audit::AuditActor {
+        user_id: ctx.user_id.as_deref(),
+        ip_address: ctx.ip_address.as_deref(),
+        user_agent: ctx.user_agent.as_deref(),
+    }
+}
+
+/// The side effect of [`WorkerRepository::update_on`]: the in-memory event.
+/// Run it with [`WorkerRepository::after_commit`] once the caller's
+/// transaction has committed; dropping it on a rollback is correct, since
+/// nothing was written.
+#[must_use = "run it with `after_commit` once the transaction has committed"]
+pub struct AfterCommit {
+    /// The event to publish.
+    event: crate::streaming::WorkerEvent,
+}
+
+/// The three records of a merge, as [`WorkerRepository::merge_on`] writes it.
+#[derive(Debug, Clone, Copy)]
+pub struct MergeWrite<'a> {
+    /// The survivor as [`WorkerRepository::lock_for_merge`] read it.
+    pub survivor: &'a Worker,
+    /// The duplicate as [`WorkerRepository::lock_for_merge`] read it.
+    pub duplicate: &'a Worker,
+    /// The survivor with the duplicate folded in.
+    pub merged: &'a Worker,
+}
+
 /// Persistence operations for worker records. Implementors must be `Send +
 /// Sync` so the repository can be shared across async tasks behind an `Arc`.
 #[async_trait::async_trait]
@@ -795,35 +798,76 @@ pub trait WorkerRepository: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns an error if the transactional update fails, or if the worker is
-    /// not found after the update.
+    /// Returns [`crate::Error::WorkerNotFound`], having written nothing, if
+    /// the worker is not live, or an error if the transactional update fails.
     async fn update(&self, worker: &Worker, ctx: &AuditContext) -> Result<Worker>;
 
-    /// Merges the `duplicate_id` record into `survivor`: applies the
-    /// survivor's parent + child row updates and soft-deletes the
-    /// duplicate **in one transaction**, so the whole merge commits (or
-    /// rolls back) atomically. Under the outbox transport this enqueues a
-    /// `Merged` outbox row for the survivor (carrying the duplicate's pid
-    /// via `merged_from`) and a `Deleted` outbox row for the duplicate on
-    /// the same transaction. Returns the reloaded survivor.
+    /// [`Self::update`]'s writes on the caller's open transaction `conn`.
+    /// Takes the row lock itself. Pass what it returns to
+    /// [`Self::after_commit`] once that transaction has committed.
     ///
     /// # Errors
     ///
-    /// Returns an error if the transaction or any query fails, or
-    /// [`crate::Error::Validation`] if the survivor cannot be re-read after
-    /// the merge.
-    async fn merge(
+    /// As [`Self::update`].
+    async fn update_on(
         &self,
-        survivor: &Worker,
+        conn: &mut PgConnection,
+        worker: &Worker,
+        ctx: &AuditContext,
+    ) -> Result<(Worker, AfterCommit)>;
+
+    /// Publish the event of a [`Self::update_on`] whose transaction has
+    /// committed.
+    async fn after_commit(&self, after: AfterCommit);
+
+    /// Locks both records of a merge on the caller's open transaction
+    /// `conn`, in id order, and returns `(survivor, duplicate)` as they stand
+    /// under the lock, `None` for one that is not live. The caller decides
+    /// on and folds what this returns, and nothing it read earlier, so an
+    /// edit committed in between is neither lost nor undecided (UPD-3).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails, or if a found row cannot be
+    /// reassembled into a domain [`Worker`].
+    async fn lock_for_merge(
+        &self,
+        conn: &mut PgConnection,
+        survivor_id: &Uuid,
         duplicate_id: &Uuid,
+    ) -> Result<(Option<Worker>, Option<Worker>)>;
+
+    /// Writes a merge on the caller's open transaction `conn`, which holds
+    /// the locks [`Self::lock_for_merge`] took: the merged survivor's
+    /// parent and child rows, the duplicate's soft delete, the merge links
+    /// between the two (`Replaces` comes in `merged`, `ReplacedBy` is added
+    /// to the duplicate) and the audit rows, so the whole merge commits or
+    /// rolls back at once. Under the outbox transport a `Merged` outbox row
+    /// for the survivor (carrying the duplicate's pid via `merged_from`) and
+    /// a `Deleted` one for the duplicate go with it. Returns the survivor as
+    /// stored; call [`Self::merge_committed`] after the commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any query fails, or
+    /// [`crate::Error::WorkerNotFound`] if the duplicate is not live.
+    async fn merge_on(
+        &self,
+        conn: &mut PgConnection,
+        merge: MergeWrite<'_>,
         ctx: &AuditContext,
     ) -> Result<Worker>;
+
+    /// Publishes the in-memory `Merged` and `Deleted` events of a
+    /// [`Self::merge_on`] whose transaction has committed.
+    fn merge_committed(&self, survivor_id: Uuid, duplicate_id: Uuid);
 
     /// Soft-deletes a worker by stamping its `deleted_at` column.
     ///
     /// # Errors
     ///
-    /// Returns an error if the update fails.
+    /// Returns [`crate::Error::WorkerNotFound`], having written nothing, if
+    /// the worker is not live, or an error if the update fails.
     async fn delete(&self, id: &Uuid, ctx: &AuditContext) -> Result<()>;
 
     /// Ids of workers not deleted whose family name is `family` and who share
@@ -918,61 +962,39 @@ impl PgWorkerRepository {
         self
     }
 
-    /// Move the duplicate's cross-service edges to the survivor (AUD-M24)
-    /// and, under the outbox transport, enqueue `linked` for a moved edge
-    /// and `unlinked` for a withdrawn one. Called after the `merged` event
-    /// is enqueued, so consumers see the merge first. Returns the edges.
+    /// Move the duplicate's cross-service edges to the survivor (AUD-M24),
+    /// auditing each and, under the outbox transport, enqueueing `linked`
+    /// for a moved edge and `unlinked` for a withdrawn one. Called after
+    /// the `merged` event is enqueued, so consumers see the merge first.
     async fn move_links(
         &self,
         conn: &mut PgConnection,
         survivor: &Worker,
         duplicate_id: &Uuid,
-    ) -> Result<Vec<crate::db::models::entity_links::Model>> {
+        ctx: &AuditContext,
+    ) -> Result<()> {
         let (moved, withdrawn) =
             crate::db::entity_links::move_to_survivor(conn, *duplicate_id, survivor.id).await?;
-        if self.transport.is_outbox() {
-            for link in &moved {
-                let kind = EventKind::Linked;
-                crate::api::rest::links::enqueue_link_event(conn, survivor, link, None, kind)
+        let moved = moved.into_iter().map(|link| (link, EventKind::Linked));
+        let withdrawn = withdrawn
+            .into_iter()
+            .map(|link| (link, EventKind::Unlinked));
+        for (link, kind) in moved.chain(withdrawn) {
+            if self.transport.is_outbox() {
+                crate::api::rest::links::enqueue_link_event(conn, survivor, &link, None, kind)
                     .await?;
             }
-            for link in &withdrawn {
-                let kind = EventKind::Unlinked;
-                crate::api::rest::links::enqueue_link_event(conn, survivor, link, None, kind)
+            if let Some(ref audit_log) = self.audit_log {
+                let row = serde_json::to_value(&link).map_err(|e| {
+                    crate::Error::Validation(format!("failed to serialize link: {e}"))
+                })?;
+                let was = serde_json::json!({ "from_pid": duplicate_id });
+                audit_log
+                    .log_update_on(&mut *conn, "worker_link", link.id, was, row, &actor_of(ctx))
                     .await?;
             }
         }
-        Ok(moved.into_iter().chain(withdrawn).collect())
-    }
-
-    /// Best-effort audit rows for the edges a merge moved or withdrew,
-    /// like the merge's own rows.
-    async fn log_moved_links(
-        &self,
-        links: &[crate::db::models::entity_links::Model],
-        duplicate_id: &Uuid,
-        context: &AuditContext,
-    ) {
-        let Some(ref audit_log) = self.audit_log else {
-            return;
-        };
-        let actor = super::audit::AuditActor {
-            user_id: context.user_id.as_deref(),
-            ip_address: context.ip_address.as_deref(),
-            user_agent: context.user_agent.as_deref(),
-        };
-        for link in links {
-            let was = serde_json::json!({ "from_pid": duplicate_id });
-            let Ok(row) = serde_json::to_value(link) else {
-                continue;
-            };
-            if let Err(e) = audit_log
-                .log_update("worker_link", link.id, was, row, &actor)
-                .await
-            {
-                tracing::warn!("failed to audit a merged worker link: {e}");
-            }
-        }
+        Ok(())
     }
 
     /// When the outbox transport is active, enqueue one `event_outbox`
@@ -1039,70 +1061,6 @@ impl PgWorkerRepository {
             && let Err(e) = publisher.publish(event)
         {
             tracing::error!("Failed to publish event: {}", e);
-        }
-    }
-
-    /// Writes a `CREATE`/`UPDATE`/`DELETE` audit entry for a `Worker` if an
-    /// audit log is configured. Unknown actions are no-ops; errors are logged
-    /// but not propagated.
-    ///
-    /// Dispatches on `action` to the matching typed helper on the audit
-    /// repository, passing the JSON snapshots and actor metadata. A `None`
-    /// snapshot is substituted with JSON `null` for the column. Like
-    /// [`Self::publish_event`], an audit failure is logged but never surfaced,
-    /// so the audit trail is best-effort and decoupled from the primary write.
-    async fn log_audit(
-        &self,
-        action: &str,
-        entity_id: uuid::Uuid,
-        old_values: Option<serde_json::Value>,
-        new_values: Option<serde_json::Value>,
-        context: &AuditContext,
-    ) {
-        if let Some(ref audit_log) = self.audit_log {
-            let actor = super::audit::AuditActor {
-                user_id: context.user_id.as_deref(),
-                ip_address: context.ip_address.as_deref(),
-                user_agent: context.user_agent.as_deref(),
-            };
-            let result = match action {
-                "CREATE" => {
-                    audit_log
-                        .log_create(
-                            "Worker",
-                            entity_id,
-                            new_values.unwrap_or(serde_json::Value::Null),
-                            &actor,
-                        )
-                        .await
-                }
-                "UPDATE" => {
-                    audit_log
-                        .log_update(
-                            "Worker",
-                            entity_id,
-                            old_values.unwrap_or(serde_json::Value::Null),
-                            new_values.unwrap_or(serde_json::Value::Null),
-                            &actor,
-                        )
-                        .await
-                }
-                "DELETE" => {
-                    audit_log
-                        .log_delete(
-                            "Worker",
-                            entity_id,
-                            old_values.unwrap_or(serde_json::Value::Null),
-                            &actor,
-                        )
-                        .await
-                }
-                _ => Ok(()),
-            };
-
-            if let Err(e) = result {
-                tracing::error!("Failed to log audit: {}", e);
-            }
         }
     }
 
@@ -1285,8 +1243,8 @@ impl PgWorkerRepository {
 }
 
 // sqlx implementation of the repository trait. Each mutation runs its
-// multi-table writes inside a transaction, then (best-effort) publishes an
-// event and records an audit entry after the commit.
+// multi-table writes and its audit row inside a transaction, then
+// (best-effort) publishes an event after the commit.
 #[async_trait::async_trait]
 impl WorkerRepository for PgWorkerRepository {
     async fn create(&self, worker: &Worker, ctx: &AuditContext) -> Result<Worker> {
@@ -1306,30 +1264,36 @@ impl WorkerRepository for PgWorkerRepository {
         self.enqueue_outbox(&mut txn, worker, EventKind::Created)
             .await?;
 
-        // Commit closes the transaction boundary: everything above is now
-        // durable. The reload + event + audit steps below run post-commit and
-        // are best-effort (a streaming/audit failure must not undo the write).
-        txn.commit().await?;
-
-        // Reload from the DB so the returned record reflects exactly what was
-        // persisted (server-assigned timestamps, normalized child rows).
-        let mut conn = self.db.acquire().await?;
-        let result = read_worker(&mut conn, worker.id, true)
+        // Reload so the returned record reflects exactly what was persisted
+        // (server-assigned timestamps, normalized child rows).
+        let result = read_worker(&mut txn, worker.id, true)
             .await?
             .ok_or_else(|| crate::Error::Validation("Worker not found after create".to_string()))?;
-        drop(conn);
+
+        // In this transaction, so an erasure that waits for it redacts the
+        // audit row too. A failed audit write rolls the create back.
+        if let Some(ref audit_log) = self.audit_log {
+            audit_log
+                .log_create_on(
+                    &mut *txn,
+                    "Worker",
+                    result.id,
+                    snapshot(&result)?,
+                    &actor_of(ctx),
+                )
+                .await?;
+        }
+
+        // Commit closes the transaction boundary: everything above is now
+        // durable. The event below is best-effort (a streaming failure must
+        // not undo the write).
+        txn.commit().await?;
 
         // Publish event
         self.publish_event(crate::streaming::WorkerEvent::Created {
             worker: result.clone(),
             timestamp: chrono::Utc::now(),
         });
-
-        // Log audit
-        if let Ok(worker_json) = serde_json::to_value(&result) {
-            self.log_audit("CREATE", result.id, None, Some(worker_json), ctx)
-                .await;
-        }
 
         Ok(result)
     }
@@ -1340,189 +1304,211 @@ impl WorkerRepository for PgWorkerRepository {
     }
 
     async fn update(&self, worker: &Worker, ctx: &AuditContext) -> Result<Worker> {
-        // Capture the pre-update state for the audit diff.
-        let old_worker = self.get_by_id(&worker.id).await?;
-
-        // Update is implemented as "update parent row + replace all child
-        // rows" within a single transaction, then the digest stamp.
         let mut txn = self.db.begin().await?;
-        apply_update_rows(&mut txn, worker).await?;
-
-        // Outbox row shares the update transaction (see `create`).
-        self.enqueue_outbox(&mut txn, worker, EventKind::Updated)
-            .await?;
-
+        let (result, after) = self.update_on(&mut txn, worker, ctx).await?;
         txn.commit().await?;
-
-        // Fetch and return updated worker
-        let result = self
-            .get_by_id(&worker.id)
-            .await?
-            .ok_or_else(|| crate::Error::Validation("Worker not found after update".to_string()))?;
-
-        // Publish event
-        self.publish_event(crate::streaming::WorkerEvent::Updated {
-            worker: result.clone(),
-            timestamp: chrono::Utc::now(),
-        });
-
-        // Log audit
-        if let Some(old_json) = old_worker
-            .as_ref()
-            .and_then(|p| serde_json::to_value(p).ok())
-            && let Ok(new_json) = serde_json::to_value(&result)
-        {
-            self.log_audit("UPDATE", result.id, Some(old_json), Some(new_json), ctx)
-                .await;
-        }
-
+        self.after_commit(after).await;
         Ok(result)
     }
 
-    async fn merge(
+    async fn after_commit(&self, after: AfterCommit) {
+        self.publish_event(after.event);
+    }
+
+    async fn update_on(
         &self,
-        survivor: &Worker,
+        conn: &mut PgConnection,
+        worker: &Worker,
+        ctx: &AuditContext,
+    ) -> Result<(Worker, AfterCommit)> {
+        // Update is implemented as "update parent row + replace all child
+        // rows" within a single transaction, then the digest stamp. The old
+        // values are read under the row lock, so an update that waits for a
+        // delete or an erasure finds the record gone.
+        let old_worker = lock_live(conn, worker.id).await?;
+        apply_update_rows(conn, worker).await?;
+
+        // Outbox row shares the update transaction (see `create`).
+        self.enqueue_outbox(conn, worker, EventKind::Updated)
+            .await?;
+
+        let result = read_worker(conn, worker.id, false)
+            .await?
+            .ok_or_else(|| crate::Error::Validation("Worker not found after update".to_string()))?;
+
+        // Under the row lock, as in `create`.
+        if let Some(ref audit_log) = self.audit_log {
+            audit_log
+                .log_update_on(
+                    &mut *conn,
+                    "Worker",
+                    result.id,
+                    snapshot(&old_worker)?,
+                    snapshot(&result)?,
+                    &actor_of(ctx),
+                )
+                .await?;
+        }
+
+        let after = AfterCommit {
+            event: crate::streaming::WorkerEvent::Updated {
+                worker: result.clone(),
+                timestamp: chrono::Utc::now(),
+            },
+        };
+
+        Ok((result, after))
+    }
+
+    async fn lock_for_merge(
+        &self,
+        conn: &mut PgConnection,
+        survivor_id: &Uuid,
         duplicate_id: &Uuid,
+    ) -> Result<(Option<Worker>, Option<Worker>)> {
+        // SEC-B5: the lock also serialises two merges of one duplicate, so
+        // the second finds it gone instead of folding it into another
+        // survivor.
+        lock_worker_rows(conn, &[*survivor_id, *duplicate_id]).await?;
+        let survivor = read_worker(conn, *survivor_id, false).await?;
+        let duplicate = read_worker(conn, *duplicate_id, false).await?;
+        Ok((survivor, duplicate))
+    }
+
+    async fn merge_on(
+        &self,
+        conn: &mut PgConnection,
+        merge: MergeWrite<'_>,
         ctx: &AuditContext,
     ) -> Result<Worker> {
-        // Snapshots for the audit trail: the survivor's pre-image for the
-        // UPDATE row, the duplicate's pre-image for the DELETE row (and to
-        // build the duplicate's `Deleted` outbox envelope).
-        let old_survivor = self.get_by_id(&survivor.id).await?;
-        let old_duplicate = self.get_by_id(duplicate_id).await?;
-
-        // The whole merge — survivor row updates + duplicate soft-delete +
-        // both outbox rows — commits (or rolls back) under one transaction.
-        let mut txn = self.db.begin().await?;
-        // SEC-B5: the merge was computed from unlocked reads, so lock both
-        // rows before writing and check under the lock that both are still
-        // active. Otherwise two concurrent merges of one duplicate both
-        // apply, and "B into A" racing "A into B" deletes both. The loser
-        // gets `Conflict` (409) and writes nothing.
-        lock_merge_participants(&mut txn, survivor.id, *duplicate_id).await?;
-
-        // Apply the survivor's parent + child rows (parent update + wholesale
-        // child-row replacement + digest stamp), shared with `update`.
+        let MergeWrite {
+            survivor,
+            duplicate,
+            merged,
+        } = merge;
         // The duplicate's identifiers move to the survivor, and
         // `worker_identifiers` is unique on `(system, value)` across the
         // table, so the duplicate's rows must go first: written with them
         // still in place, every merge of a duplicate holding an identifier
-        // violated the key and failed. Its pre-image, identifiers and all,
-        // stays in the audit trail's DELETE row below.
+        // violated the key and answered `500`. Its pre-image, identifiers
+        // and all, stays in the audit trail's DELETE row.
         sqlx::query!(
             "DELETE FROM worker_identifiers WHERE worker_id = $1",
-            duplicate_id
+            duplicate.id
         )
-        .execute(&mut *txn)
+        .execute(&mut *conn)
         .await?;
-        apply_update_rows(&mut txn, survivor).await?;
+        apply_update_rows(conn, merged).await?;
 
-        // Soft-delete the duplicate on the same transaction, rehashed over
-        // the pre-image loaded above for the audit trail (shared with
-        // `delete`).
-        // The tombstone's digests cover it as stored: without the
-        // identifiers just moved to the survivor.
-        let tombstone = old_duplicate.as_ref().map(|d| {
-            let mut d = d.clone();
-            d.identifiers.clear();
-            d
-        });
-        apply_soft_delete_row(&mut txn, duplicate_id, tombstone.as_ref()).await?;
+        // The survivor's `Replaces` link goes when an update leaves it out,
+        // so the duplicate records the merge too. An erasure follows these
+        // links to say which other records hold its data (UPD-4).
+        sqlx::query!(
+            "INSERT INTO worker_links
+                 (id, worker_id, other_worker_id, link_type, created_at, created_by)
+             VALUES ($1, $2, $3, 'replaced_by', NOW(), NULL)
+             ON CONFLICT DO NOTHING",
+            Uuid::new_v4(),
+            duplicate.id,
+            merged.id,
+        )
+        .execute(&mut *conn)
+        .await?;
 
-        // Durable event bus (Phase 2): a `Merged` outbox row for the survivor
-        // (carrying the duplicate's pid via `merged_from`, so a merge-repointing
-        // consumer can move edges off the duplicate) and a `Deleted` outbox row
-        // for the duplicate — both inside this transaction. A no-op under the
-        // memory transport.
+        // Soft-delete the duplicate (shared with `delete`), restamping all
+        // three digests over its stored row on this transaction, so its
+        // tombstone does not read as tampered.
+        apply_soft_delete_row(conn, &duplicate.id).await?;
+
+        // Durable event bus (Phase 2): a `Merged` outbox row for the
+        // survivor (carrying the duplicate's pid via `merged_from`, so a
+        // merge-repointing consumer can move edges off the duplicate) and a
+        // `Deleted` outbox row for the duplicate — both inside this
+        // transaction. A no-op under the memory transport.
         if self.transport.is_outbox() {
-            OutboxInsert::for_merge(survivor, duplicate_id)?
-                .insert_on(&mut txn)
+            OutboxInsert::for_merge(merged, &duplicate.id)?
+                .insert_on(conn)
                 .await?;
-            if let Some(dup) = old_duplicate.as_ref() {
-                OutboxInsert::for_event(dup, EventKind::Deleted)?
-                    .insert_on(&mut txn)
-                    .await?;
-            }
+            OutboxInsert::for_event(duplicate, EventKind::Deleted)?
+                .insert_on(conn)
+                .await?;
         }
 
-        let links = self.move_links(&mut txn, survivor, duplicate_id).await?;
+        self.move_links(conn, merged, &duplicate.id, ctx).await?;
 
-        txn.commit().await?;
-
-        let result = self
-            .get_by_id(&survivor.id)
+        let stored = read_worker(conn, merged.id, false)
             .await?
             .ok_or_else(|| crate::Error::Validation("Worker not found after merge".to_string()))?;
 
-        // Post-commit in-memory stream (memory transport keeps this): a `Merged`
-        // for the survivor and a `Deleted` for the duplicate.
+        // The audit rows commit with the merge (UPD-3): written after the
+        // commit, a crash in between left a durable merge with no trail. An
+        // audit-write failure rolls the whole merge back.
+        if let Some(ref audit_log) = self.audit_log {
+            audit_log
+                .log_update_on(
+                    &mut *conn,
+                    "Worker",
+                    stored.id,
+                    snapshot(survivor)?,
+                    snapshot(&stored)?,
+                    &actor_of(ctx),
+                )
+                .await?;
+            audit_log
+                .log_delete_on(
+                    &mut *conn,
+                    "Worker",
+                    duplicate.id,
+                    snapshot(duplicate)?,
+                    &actor_of(ctx),
+                )
+                .await?;
+        }
+
+        Ok(stored)
+    }
+
+    fn merge_committed(&self, survivor_id: Uuid, duplicate_id: Uuid) {
         self.publish_event(crate::streaming::WorkerEvent::Merged {
-            source_id: *duplicate_id,
-            target_id: result.id,
-            timestamp: chrono::Utc::now(),
+            source_id: duplicate_id,
+            target_id: survivor_id,
+            timestamp: Utc::now(),
         });
         self.publish_event(crate::streaming::WorkerEvent::Deleted {
-            worker_id: *duplicate_id,
-            timestamp: chrono::Utc::now(),
+            worker_id: duplicate_id,
+            timestamp: Utc::now(),
         });
-
-        // Audit rows: an UPDATE trail for the survivor and a DELETE trail for
-        // the duplicate.
-        if let Some(old_json) = old_survivor
-            .as_ref()
-            .and_then(|p| serde_json::to_value(p).ok())
-            && let Ok(new_json) = serde_json::to_value(&result)
-        {
-            self.log_audit("UPDATE", result.id, Some(old_json), Some(new_json), ctx)
-                .await;
-        }
-        if let Some(dup) = old_duplicate
-            && let Ok(dup_json) = serde_json::to_value(&dup)
-        {
-            self.log_audit("DELETE", *duplicate_id, Some(dup_json), None, ctx)
-                .await;
-        }
-        self.log_moved_links(&links, duplicate_id, ctx).await;
-
-        Ok(result)
     }
 
     async fn delete(&self, id: &Uuid, ctx: &AuditContext) -> Result<()> {
-        // Capture the pre-delete state for the audit record.
-        let old_worker = self.get_by_id(id).await?;
-
         // Soft delete: stamp deleted_at/deleted_by rather than removing rows,
-        // rehashed over the pre-image (see `apply_soft_delete_row`). Unlike
-        // create/update, this is a single row update with no existing
-        // transaction. Under the outbox transport we open one here so the
-        // tombstone write and the `deleted` outbox row commit atomically;
-        // the memory transport keeps the plain, tx-free update.
-        if self.transport.is_outbox() {
-            let mut txn = self.db.begin().await?;
-            apply_soft_delete_row(&mut txn, id, old_worker.as_ref()).await?;
-            if let Some(old) = old_worker.as_ref() {
-                self.enqueue_outbox(&mut txn, old, EventKind::Deleted)
-                    .await?;
-            }
-            txn.commit().await?;
-        } else {
-            let mut conn = self.db.acquire().await?;
-            apply_soft_delete_row(&mut conn, id, old_worker.as_ref()).await?;
+        // and restamp the digests, in one transaction under either transport.
+        // Under the outbox transport the `deleted` outbox row commits with
+        // them. The old values are read under the row lock, so a delete that
+        // waits for an erasure cannot audit or announce what was erased.
+        let mut txn = self.db.begin().await?;
+        let old_worker = lock_live(&mut txn, *id).await?;
+        apply_soft_delete_row(&mut txn, id).await?;
+        self.enqueue_outbox(&mut txn, &old_worker, EventKind::Deleted)
+            .await?;
+        if let Some(ref audit_log) = self.audit_log {
+            audit_log
+                .log_delete_on(
+                    &mut *txn,
+                    "Worker",
+                    *id,
+                    snapshot(&old_worker)?,
+                    &actor_of(ctx),
+                )
+                .await?;
         }
+        txn.commit().await?;
 
         // Publish event
         self.publish_event(crate::streaming::WorkerEvent::Deleted {
             worker_id: *id,
             timestamp: chrono::Utc::now(),
         });
-
-        // Log audit
-        if let Some(old_worker) = old_worker
-            && let Ok(old_json) = serde_json::to_value(&old_worker)
-        {
-            self.log_audit("DELETE", *id, Some(old_json), None, ctx)
-                .await;
-        }
 
         Ok(())
     }
@@ -1941,7 +1927,7 @@ pub async fn search_lag_snapshot<S: std::hash::BuildHasher>(
 /// bare `cargo test --lib`.
 #[cfg(test)]
 mod tests {
-    use super::{AuditContext, PgWorkerRepository, WorkerRepository, gender_tag};
+    use super::{AuditContext, MergeWrite, PgWorkerRepository, WorkerRepository, gender_tag};
     /// The `workers.gender` CHECK constraint's vocabulary, copied from
     /// `migrations/2024122800000002_create_workers/up.sql`. A value
     /// outside this set is rejected by `PostgreSQL` at insert time.
@@ -2027,7 +2013,7 @@ mod tests {
             ip_address: Some("198.51.100.7".to_string()),
             user_agent: None,
         };
-        repo.merge(&survivor, &duplicate.id, &caller).await.unwrap();
+        merge(&repo, &survivor, &duplicate, &caller).await.unwrap();
 
         for (id, action) in [(survivor.id, "UPDATE"), (duplicate.id, "DELETE")] {
             let row = audit
@@ -2044,6 +2030,31 @@ mod tests {
             );
             assert_eq!(row.ip_address.as_deref(), Some("198.51.100.7"), "{action}");
         }
+    }
+
+    /// Merge `duplicate` into `survivor` as they are stored, folding nothing.
+    async fn merge(
+        repo: &PgWorkerRepository,
+        survivor: &Worker,
+        duplicate: &Worker,
+        ctx: &AuditContext,
+    ) -> crate::Result<Worker> {
+        let mut txn = repo.db.begin().await?;
+        let (Some(survivor), Some(duplicate)) = repo
+            .lock_for_merge(&mut txn, &survivor.id, &duplicate.id)
+            .await?
+        else {
+            panic!("both records are live");
+        };
+        let write = MergeWrite {
+            survivor: &survivor,
+            duplicate: &duplicate,
+            merged: &survivor,
+        };
+        let merged = repo.merge_on(&mut txn, write, ctx).await?;
+        txn.commit().await?;
+        repo.merge_committed(merged.id, duplicate.id);
+        Ok(merged)
     }
 
     /// Create writes, in one transaction: exactly one `created` outbox row
@@ -2084,8 +2095,7 @@ mod tests {
             .await
             .unwrap();
 
-        let merged = repo
-            .merge(&survivor, &duplicate.id, &AuditContext::default())
+        let merged = merge(&repo, &survivor, &duplicate, &AuditContext::default())
             .await
             .unwrap();
         assert_eq!(merged.id, survivor.id);
@@ -2109,75 +2119,6 @@ mod tests {
             deleted_rows.len(),
             1,
             "one deleted outbox row for duplicate"
-        );
-    }
-
-    /// SEC-B5: a merge locks both rows and rechecks them under the lock.
-    /// Another transaction is soft-deleting the duplicate and holds its
-    /// row; the merge waits for it, then finds the duplicate gone and
-    /// answers `Conflict` without writing the survivor.
-    #[tokio::test]
-    #[ignore = "requires a running PostgreSQL via DB_URL"]
-    async fn a_merge_waits_for_a_concurrent_delete_and_then_refuses() {
-        let db = connect().await;
-        let repo = PgWorkerRepository::new(db.clone());
-        let system = AuditContext::default();
-        let survivor = repo
-            .create(&a_worker("RaceSurvivor"), &system)
-            .await
-            .unwrap();
-        let duplicate = repo
-            .create(&a_worker("RaceDuplicate"), &system)
-            .await
-            .unwrap();
-
-        let mut other = db.begin().await.unwrap();
-        super::apply_soft_delete_row(&mut other, &duplicate.id, Some(&duplicate))
-            .await
-            .unwrap();
-
-        let mut renamed = survivor.clone();
-        renamed.name.family = "RaceSurvivorMerged".into();
-        let merger = PgWorkerRepository::new(db.clone());
-        let dup_id = duplicate.id;
-        let merge = tokio::spawn(async move {
-            merger
-                .merge(&renamed, &dup_id, &AuditContext::default())
-                .await
-        });
-
-        // Wait, up to ten seconds, until Postgres reports a backend waiting
-        // on a lock held by `other`.
-        let mut blocked = false;
-        for _ in 0..200 {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
-            .fetch_one(&db)
-            .await
-            .unwrap();
-            if waiting > 0 {
-                blocked = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        other.commit().await.unwrap();
-
-        let result = merge.await.unwrap();
-        assert!(
-            blocked,
-            "the merge never waited on the duplicate's row lock"
-        );
-        assert!(
-            matches!(result, Err(crate::Error::Conflict(_))),
-            "expected Conflict, got {result:?}"
-        );
-        let stored = repo.get_by_id(&survivor.id).await.unwrap().unwrap();
-        assert_eq!(
-            stored.name.family, "RaceSurvivor",
-            "the survivor was not written"
         );
     }
 }

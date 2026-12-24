@@ -1011,3 +1011,22 @@ clearly described manual check confirms the acceptance criterion.
       audit lists were open to any reader. See §6.6 and §6.7.
       `tests/record_decision_http.rs` (DB, its own binary) names each
       route that skips it, and fails on all of them without the fix.
+
+- [x] **Merge under the lock, erasure of copies, masked merge response
+      (2026-12-24; repo `tasks.md` UPD-3, UPD-4, UPD-6).** See §6.4, §6.6
+      and §6.7. DB tests: `tests/merge_races.rs`, `tests/erasure_copies.rs`
+      and `tests/record_decision_http.rs`; each fails with its fix undone.
+      An update or a link write takes the same row lock, and the audit row
+      of every record and link write commits with it.
+      An erasure announces the edges it withdraws and the worker it deletes:
+      `tests/erasure_events.rs` (outbox, its own binary) and
+      `tests/erasure_copies.rs` (memory).
+      Open: an in-memory event is published after its write commits, so one
+      racing an erasure can enter the buffer after it was cleared. Publishing
+      earlier would announce writes that roll back. An assessment's audit
+      row is still written after its commit, outside the worker's row lock.
+
+- [x] **A masked caller cannot replace the record (2026-12-24; repo
+      `tasks.md` UPD-2).** See §6.6. `tests/masked_replacement.rs` (DB, its own
+      binary) covers `PUT` on REST, FHIR and an assessment, and fails without the check or with it
+      taken before the lock.

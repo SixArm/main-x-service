@@ -38,6 +38,11 @@
         duplicate: null,
     });
     let result = $state<MergeResponse | null>(null);
+    // From the merge record: `main_worker` is null when the caller may not
+    // read the survivor.
+    const survivor = $derived(
+        `/workers/${result?.merge_record.main_worker_id ?? ""}`,
+    );
     let error = $state<string | null>(null);
     let loading = $state(false);
 
@@ -176,11 +181,9 @@
             })}
         </p>
         <a
-            href={`/workers/${result.main_worker.id}`}
+            href={survivor}
             class="button primary"
-            onclick={() =>
-                result?.main_worker.id &&
-                goto(`/workers/${result.main_worker.id}`)}
+            onclick={() => goto(survivor)}
         >
             {t("merge.viewMain")}
         </a>

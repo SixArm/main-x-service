@@ -95,6 +95,30 @@ pub fn worker_field_group(field_name: &str) -> Option<&'static str> {
     }
 }
 
+/// The field groups replacing a whole worker writes: every group
+/// [`worker_field_group`] names.
+const REPLACED_GROUPS: [&str; 10] = [
+    "identity",
+    "identifiers",
+    "documents",
+    "contacts",
+    "emergency_contacts",
+    "addresses",
+    "demographics",
+    "photos",
+    "links",
+    "metadata",
+];
+
+/// Whether `plan` hides any field that replacing a whole worker writes. Such
+/// a caller must not replace it: sending back the masked view would store
+/// the redacted values over the real ones. A group that is not of the
+/// record itself, such as `assessments`, hides nothing here.
+#[must_use]
+pub fn hides_replaced_fields(plan: &MaskPlan) -> bool {
+    REPLACED_GROUPS.iter().any(|group| plan.masks_group(group))
+}
+
 /// Project `worker` according to an ABAC [`MaskPlan`] (`NW-3`).
 ///
 /// - Empty plan → returns `worker` untouched.
@@ -540,5 +564,31 @@ mod tests {
         // Malformed `"mask:"` escalates fail-closed to legacy whole-record masking.
         let malformed_masked = mask_worker_with_obligations(&w, &["mask:".into()], false);
         assert_eq!(malformed_masked.tax_id.as_deref(), Some("***-**-6789"));
+    }
+
+    /// Every field group of the record is one its replacement writes, so a
+    /// new group cannot be masked and still be written back.
+    #[test]
+    fn a_plan_hiding_any_record_group_hides_replaced_fields() {
+        let plan = |token: &str| MaskPlan::from_obligations(&[token.to_string()]);
+        let name = HumanName {
+            use_type: None,
+            family: "Davies".into(),
+            given: vec![],
+            prefix: vec![],
+            suffix: vec![],
+        };
+        let record = serde_json::to_value(Worker::new(name, Gender::Female)).unwrap();
+        for field in record.as_object().unwrap().keys() {
+            let group = worker_field_group(field).expect("every field has a group");
+            assert!(
+                hides_replaced_fields(&plan(&format!("mask:{group}"))),
+                "{group}"
+            );
+        }
+        assert!(hides_replaced_fields(&plan("mask")));
+        assert!(hides_replaced_fields(&plan("mask:")));
+        assert!(!hides_replaced_fields(&plan("mask:assessments")));
+        assert!(!hides_replaced_fields(&plan("audit")));
     }
 }

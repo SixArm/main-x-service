@@ -24,6 +24,7 @@ use crate::api::rest::AppState;
 use crate::api::rest::auth::{
     MaybeAuthUser, audit_context_of, authorize_record, read_visibility, worker_resource_attrs,
 };
+use crate::api::rest::handlers::replace_worker;
 use crate::compliance::disclosure::{self, AccessContext};
 use authentication_verifier::Action;
 
@@ -239,28 +240,32 @@ pub async fn create_fhir_worker(
     }
 }
 
-/// The record-level decision a write takes before it touches the row, as
-/// `PUT` / `DELETE /api/workers/{id}` take it: load the stored worker
+/// A refused record-level decision, as an `OperationOutcome`.
+fn refusal((status, reason): (StatusCode, String)) -> Response {
+    let code = if status == StatusCode::UNAUTHORIZED {
+        "login"
+    } else {
+        "forbidden"
+    };
+    fhir_error(status, code, &reason)
+}
+
+/// The record-level decision a delete takes before it touches the row, as
+/// `DELETE /api/workers/{id}` takes it: load the stored worker
 /// (`404` if there is none) and authorise `action` on its attributes, so a
 /// `resource.*` policy holds on the FHIR surface as it does on REST
 /// (security invariant 5, `agents/share/fhir.md` §8).
-async fn authorize_stored_write(
+async fn authorize_stored_delete(
     state: &AppState,
     id: Uuid,
     caller: &MaybeAuthUser,
-    action: Action,
 ) -> Result<(), Box<Response>> {
     let decision: Result<(), Response> = match state.worker_repository.get_by_id(&id).await {
-        Ok(Some(existing)) => authorize_record(caller, action, &worker_resource_attrs(&existing))
-            .map(|_| ())
-            .map_err(|(status, reason)| {
-                let code = if status == StatusCode::UNAUTHORIZED {
-                    "login"
-                } else {
-                    "forbidden"
-                };
-                fhir_error(status, code, &reason)
-            }),
+        Ok(Some(existing)) => {
+            authorize_record(caller, Action::Delete, &worker_resource_attrs(&existing))
+                .map(|_| ())
+                .map_err(refusal)
+        }
         Ok(None) => Err(fhir_json(
             StatusCode::NOT_FOUND,
             &FhirOperationOutcome::not_found("Practitioner", &id.to_string()),
@@ -295,21 +300,16 @@ pub async fn update_fhir_worker(
             );
         }
     };
-    if let Err(refused) = authorize_stored_write(&state, id, &caller, Action::Write).await {
-        return *refused;
-    }
     match from_fhir_worker(&fhir_worker) {
         Ok(mut worker) => {
             if let Some(refused) = validation_refusal(&worker) {
                 return refused;
             }
             worker.id = id;
-            match state
-                .worker_repository
-                .update(&worker, &audit_context_of(&caller, client))
-                .await
-            {
-                Ok(updated_worker) => {
+            let ctx = audit_context_of(&caller, client);
+            match replace_worker(&state, &caller, &worker, &ctx).await {
+                Ok(Err(refused)) => refusal(refused),
+                Ok(Ok(updated_worker)) => {
                     if let Err(e) =
                         crate::search::index_off_runtime(&state.search_engine, &updated_worker)
                             .await
@@ -321,6 +321,11 @@ pub async fn update_fhir_worker(
                     }
                     fhir_json(StatusCode::OK, &to_fhir_worker(&updated_worker))
                 }
+                // Never stored, or deleted or erased by now.
+                Err(crate::Error::WorkerNotFound(_)) => fhir_json(
+                    StatusCode::NOT_FOUND,
+                    &FhirOperationOutcome::not_found("Practitioner", &id.to_string()),
+                ),
                 Err(e) => fhir_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "database-error",
@@ -341,7 +346,7 @@ pub async fn delete_fhir_worker(
     caller: MaybeAuthUser,
     client: ClientAddr,
 ) -> Response {
-    if let Err(refused) = authorize_stored_write(&state, id, &caller, Action::Delete).await {
+    if let Err(refused) = authorize_stored_delete(&state, id, &caller).await {
         return *refused;
     }
     match state
@@ -350,6 +355,11 @@ pub async fn delete_fhir_worker(
         .await
     {
         Ok(()) => fhir_response(StatusCode::NO_CONTENT, Vec::new(), None),
+        // Deleted or erased between the decision above and the row lock.
+        Err(crate::Error::WorkerNotFound(_)) => fhir_json(
+            StatusCode::NOT_FOUND,
+            &FhirOperationOutcome::not_found("Practitioner", &id.to_string()),
+        ),
         Err(e) => fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "database-error",

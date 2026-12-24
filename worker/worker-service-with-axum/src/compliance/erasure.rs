@@ -18,6 +18,17 @@
 //! 3. A final `erased` audit row is appended, chained normally, recording
 //!    who erased what and when.
 //!
+//! Copies of the record go in the same transaction: its `event_outbox` rows
+//! (published ones deleted, unpublished ones shipped without the name), the
+//! review queue's evidence about it, the roles on its cross-service links, and
+//! the audit rows of those links and of its assessments. A record it was merged with holds a copy too, but
+//! is a record in its own right, so it is reported, not erased (UPD-4).
+//!
+//! The erasure is announced like any other change: an `unlinked` event for
+//! each cross-service edge it withdrew, and a `deleted` one if the record was
+//! live, both under the tombstone name. Otherwise the link graph would keep
+//! the edges.
+//!
 //! What survives is the **fact** that a record existed and was erased, by
 //! whom, and when — the controller's own accountability record under the
 //! Art. 17(3)(b) legal-obligation carve-out — and nothing about the data
@@ -58,11 +69,18 @@
 //! an erased record would become a landmine rather than degrading
 //! cleanly (WK-E3: the tombstone used to be inserted non-primary).
 
+use entity_ref::EntityRef;
 use serde::Serialize;
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::api::rest::links::link_envelope;
 use crate::compliance::disclosure::AccessContext;
+use crate::db::models::entity_links;
+use crate::db::outbox::OutboxInsert;
+use crate::streaming::producer::erased_worker;
+use crate::streaming::{Envelope, EventKind, EventProducer, WorkerEvent, transport};
 
 /// The audit action verb an erasure appends.
 pub const ACTION_ERASED: &str = "erased";
@@ -81,7 +99,9 @@ pub const TOMBSTONE_NAME: &str = "(erased)";
 pub const TOMBSTONE_GENDER: &str = "unknown";
 
 /// Child tables holding a worker's personal data, each keyed by
-/// `worker_id`. Every row is deleted on erasure.
+/// `worker_id`. Every row is deleted on erasure, except the merge links in
+/// `worker_links`, which hold record ids only and lead a later erasure to
+/// the other records of the merge.
 ///
 /// Listed explicitly rather than discovered from the schema so that adding
 /// a table without considering erasure is a compile-time-visible omission
@@ -104,6 +124,7 @@ const CHILD_TABLES: [&str; 9] = [
 /// because "erased 0 audit rows" is a meaningfully different outcome from
 /// "erased 40".
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of one response, not a state
 pub struct ErasureOutcome {
     /// The erased worker's public id, which deliberately survives.
     pub id: String,
@@ -118,11 +139,96 @@ pub struct ErasureOutcome {
     pub audit_rows_redacted: u64,
     /// How many cross-service links were withdrawn.
     pub links_withdrawn: u64,
+    /// How many `event_outbox` rows were deleted (published) or had the
+    /// worker's name blanked (still to ship).
+    pub outbox_rows_cleared: u64,
+    /// Every other record connected to this one by merges, at any distance
+    /// and in both directions, that is not itself erased. Each may hold data
+    /// copied from this one, and erasure does not cascade to them: **the
+    /// erasure is complete only when the caller has erased each of these
+    /// too.** Empty when there are none.
+    pub also_held_by: Vec<String>,
     /// Whether a `workers` row was found and scrubbed.
     pub payload_erased: bool,
     /// Restated in the response so a caller cannot mistake this for a
     /// reversible soft delete.
     pub irreversible: bool,
+    /// Whether the record was live (not deleted) when erasure ran, so that
+    /// the erasure deleted it. Not in the response.
+    #[serde(skip)]
+    pub was_live: bool,
+    /// The far record of each cross-service edge withdrawn. Not in the
+    /// response.
+    #[serde(skip)]
+    pub unlinked: Vec<Uuid>,
+}
+
+impl ErasureOutcome {
+    /// Tell `events` what this erasure of `id` did. Call only after its
+    /// transaction has committed.
+    ///
+    /// The producer first forgets the record. Under the `memory` transport it
+    /// then gets an `Unlinked` event for each edge withdrawn, and a `Deleted`
+    /// one if the record was live. Under `outbox` those are already rows,
+    /// written with the erasure.
+    pub fn announce(&self, id: Uuid, events: &dyn EventProducer) {
+        events.forget(id);
+        if transport().is_outbox() {
+            return;
+        }
+        let timestamp = chrono::Utc::now();
+        let unlinked = self
+            .unlinked
+            .iter()
+            .map(|&unlinked_id| WorkerEvent::Unlinked {
+                worker_id: id,
+                unlinked_id,
+                timestamp,
+            });
+        let deleted = self.was_live.then_some(WorkerEvent::Deleted {
+            worker_id: id,
+            timestamp,
+        });
+        for event in unlinked.chain(deleted) {
+            if let Err(error) = events.publish(event) {
+                tracing::warn!(%id, %error, "failed to publish an erasure's in-memory event");
+            }
+        }
+    }
+}
+
+/// Under the `outbox` transport, enqueue what an erasure of `id` did on its
+/// transaction: `unlinked` for each edge in `withdrawn`, then `deleted` if the
+/// record was live. Every row has the tombstone name. Run it after the outbox
+/// is cleared, which would delete or rewrite these rows too.
+async fn enqueue_events(
+    db: &mut PgConnection,
+    id: Uuid,
+    withdrawn: &[entity_links::Model],
+    was_live: bool,
+    actor: Option<&str>,
+) -> crate::Result<()> {
+    if !transport().is_outbox() {
+        return Ok(());
+    }
+    let erased = erased_worker(id);
+    let mut events = Vec::new();
+    for link in withdrawn {
+        events.push(link_envelope(&erased, link, actor, EventKind::Unlinked)?);
+    }
+    if was_live {
+        events.push(Envelope {
+            actor: actor.map(str::to_string),
+            ..Envelope::for_event(&erased, EventKind::Deleted)
+        });
+    }
+    for mut event in events {
+        event.name = TOMBSTONE_NAME.to_string();
+        OutboxInsert::from_envelope(&event, OffsetDateTime::now_utc())?
+            .insert_on(&mut *db)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Delete every row hanging off a worker, returning how many went.
@@ -157,8 +263,12 @@ async fn destroy_child_rows(db: &mut PgConnection, id: Uuid) -> crate::Result<u6
 /// demographics.
 ///
 /// Idempotent: erasing an already-erased or unknown id still sweeps any
-/// audit content and links held about it, because a subject's right does
-/// not lapse when the record is soft-deleted.
+/// audit content, events and links held about it, because a subject's right
+/// does not lapse when the record is soft-deleted.
+///
+/// Records merged with this one are named in
+/// [`ErasureOutcome::also_held_by`], not erased (UPD-4). After the commit the
+/// caller also calls [`ErasureOutcome::announce`].
 ///
 /// # Errors
 ///
@@ -190,9 +300,11 @@ pub async fn erase_with_basis(
     retention_rule: Option<&str>,
 ) -> crate::Result<ErasureOutcome> {
     let existing = crate::db::erasure::worker_activity(db, id).await?;
-    let was_active = existing.unwrap_or(false);
+    let (was_active, was_live) = existing.unwrap_or_default();
     let found = existing.is_some();
+    let also_held_by = crate::db::erasure::also_held_by(db, id).await?;
 
+    let assessment_ids = crate::db::erasure::assessment_ids(db, id).await?;
     let child_rows_deleted = destroy_child_rows(db, id).await?;
 
     if found {
@@ -203,10 +315,35 @@ pub async fn erase_with_basis(
         crate::db::repositories::stamp_digests(&mut *db, id).await?;
     }
 
-    let links_withdrawn = crate::db::erasure::withdraw_links(db, id).await?;
+    let withdrawn = crate::db::erasure::withdraw_links(db, id).await?;
+    let link_ids = crate::db::erasure::blank_link_roles(db, id).await?;
+    crate::db::erasure::clear_review_evidence(db, id).await?;
+    let outbox_rows_cleared = crate::db::erasure::clear_outbox(db, id, TOMBSTONE_NAME).await?;
+    enqueue_events(db, id, &withdrawn, was_live, actor).await?;
 
     crate::db::audit::lock_chain(&mut *db).await?;
-    let audit_rows_redacted = audit.redact_for_entity(&mut *db, id).await?;
+    let mut audit_rows_redacted = audit.redact_for_entity(&mut *db, id).await?;
+    // A link's or an assessment's audit rows are filed under its own id.
+    for sub_id in link_ids.into_iter().chain(assessment_ids) {
+        audit_rows_redacted += audit.redact_for_entity(&mut *db, sub_id).await?;
+    }
+    let outcome = ErasureOutcome {
+        id: id.to_string(),
+        was_active,
+        child_rows_deleted,
+        audit_rows_redacted,
+        links_withdrawn: withdrawn.len() as u64,
+        outbox_rows_cleared,
+        also_held_by: also_held_by.iter().map(Uuid::to_string).collect(),
+        payload_erased: found,
+        irreversible: true,
+        was_live,
+        unlinked: withdrawn
+            .iter()
+            .filter_map(|link| link.to_ref.parse::<EntityRef>().ok())
+            .map(|to| to.id)
+            .collect(),
+    };
 
     audit
         .log_erasure(
@@ -214,36 +351,19 @@ pub async fn erase_with_basis(
             id,
             actor,
             ctx.client,
-            erasure_context(
-                ctx,
-                audit_rows_redacted,
-                child_rows_deleted,
-                links_withdrawn,
-                basis,
-                retention_rule,
-            ),
+            erasure_context(ctx, &outcome, basis, retention_rule),
             ctx.is_disclosure(),
         )
         .await?;
 
-    Ok(ErasureOutcome {
-        id: id.to_string(),
-        was_active,
-        child_rows_deleted,
-        audit_rows_redacted,
-        links_withdrawn,
-        payload_erased: found,
-        irreversible: true,
-    })
+    Ok(outcome)
 }
 
 /// The context JSON recorded on the `erased` row: the caller's declared
 /// access context plus what the erasure actually did.
 fn erasure_context(
     ctx: &AccessContext,
-    redacted: u64,
-    children: u64,
-    links: u64,
+    outcome: &ErasureOutcome,
     basis: &str,
     retention_rule: Option<&str>,
 ) -> serde_json::Value {
@@ -253,9 +373,26 @@ fn erasure_context(
         if let Some(rule) = retention_rule {
             map.insert("retention_rule".to_string(), rule.into());
         }
-        map.insert("audit_rows_redacted".to_string(), redacted.into());
-        map.insert("child_rows_deleted".to_string(), children.into());
-        map.insert("links_withdrawn".to_string(), links.into());
+        map.insert(
+            "audit_rows_redacted".to_string(),
+            outcome.audit_rows_redacted.into(),
+        );
+        map.insert(
+            "child_rows_deleted".to_string(),
+            outcome.child_rows_deleted.into(),
+        );
+        map.insert(
+            "links_withdrawn".to_string(),
+            outcome.links_withdrawn.into(),
+        );
+        map.insert(
+            "outbox_rows_cleared".to_string(),
+            outcome.outbox_rows_cleared.into(),
+        );
+        map.insert(
+            "also_held_by".to_string(),
+            outcome.also_held_by.len().into(),
+        );
         map.insert("irreversible".to_string(), true.into());
     }
     context
@@ -264,6 +401,22 @@ fn erasure_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn an_outcome() -> ErasureOutcome {
+        ErasureOutcome {
+            id: Uuid::nil().to_string(),
+            was_active: true,
+            child_rows_deleted: 3,
+            audit_rows_redacted: 0,
+            links_withdrawn: 0,
+            outbox_rows_cleared: 0,
+            also_held_by: Vec::new(),
+            payload_erased: true,
+            irreversible: true,
+            was_live: true,
+            unlinked: Vec::new(),
+        }
+    }
 
     /// The tombstone name is unmistakable — an operator scanning a list
     /// must not read it as a real worker.
@@ -317,16 +470,31 @@ mod tests {
     #[test]
     fn erasure_context_records_basis_and_scale() {
         let ctx = AccessContext::from_parts(Some("care"), None, None);
-        let json = erasure_context(&ctx, 42, 7, 1, "gdpr_art17", None);
+        let outcome = ErasureOutcome {
+            audit_rows_redacted: 42,
+            child_rows_deleted: 7,
+            links_withdrawn: 1,
+            outbox_rows_cleared: 5,
+            also_held_by: vec![Uuid::nil().to_string(); 2],
+            ..an_outcome()
+        };
+        let json = erasure_context(&ctx, &outcome, "gdpr_art17", None);
         assert_eq!(json["erasure_basis"], "gdpr_art17");
         assert_eq!(json["audit_rows_redacted"], 42);
         assert_eq!(json["child_rows_deleted"], 7);
         assert_eq!(json["links_withdrawn"], 1);
+        assert_eq!(json["outbox_rows_cleared"], 5);
+        assert_eq!(json["also_held_by"], 2, "the count, not the ids");
         assert_eq!(json["irreversible"], true);
         assert_eq!(json["purpose_of_use"], "care");
         assert!(json.get("retention_rule").is_none());
 
-        let scheduled = erasure_context(&ctx, 1, 2, 0, "retention_schedule", Some("inactive_days"));
+        let scheduled = erasure_context(
+            &ctx,
+            &an_outcome(),
+            "retention_schedule",
+            Some("inactive_days"),
+        );
         assert_eq!(scheduled["erasure_basis"], "retention_schedule");
         assert_eq!(scheduled["retention_rule"], "inactive_days");
     }
@@ -335,16 +503,7 @@ mod tests {
     /// cannot mistake erasure for the reversible soft delete.
     #[test]
     fn outcome_always_states_irreversibility() {
-        let outcome = ErasureOutcome {
-            id: Uuid::nil().to_string(),
-            was_active: true,
-            child_rows_deleted: 3,
-            audit_rows_redacted: 0,
-            links_withdrawn: 0,
-            payload_erased: true,
-            irreversible: true,
-        };
-        let json = serde_json::to_value(&outcome).expect("serialize");
+        let json = serde_json::to_value(an_outcome()).expect("serialize");
         assert_eq!(json["irreversible"], true);
     }
 }

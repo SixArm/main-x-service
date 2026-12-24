@@ -26,9 +26,11 @@ PostgreSQL 18+ via **sqlx**, with no ORM (since 2026-11-08). The rules, from the
 - **Transactions.** A helper that runs several statements takes
   `&mut PgConnection` or an `axa::sqlx::Db`, so it runs inside the
   caller's transaction. A create's or update's child rows, its digest
-  stamp and its `event_outbox` row commit with the `workers` row; a
-  merge's survivor update, duplicate soft delete and both outbox rows
-  commit together; an erasure commits whole. The audit chain's advisory
+  stamp, its `event_outbox` row and its audit row commit with the
+  `workers` row, as a soft delete's do; a link write's edge, outbox row and
+  audit row commit together, under the worker's row lock; a
+  merge's row locks, survivor update, duplicate soft delete, outbox rows
+  and audit rows commit together; an erasure commits whole. The audit chain's advisory
   lock, head read and insert run on one connection. An update or soft
   delete that matches no row is an error.
 - **Record digests are stamped over the record as stored** (INT-V1),
@@ -100,7 +102,7 @@ Required: `pg_stat_statements`, `uuid-ossp`, `pgcrypto`, `pg_trgm`,
 
 A worker merge moves the merged record's live edges to the survivor in the
 merge transaction ([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)).
-Each move or withdrawal is audited, and emits `linked` or `unlinked`
+Each move or withdrawal is audited in that transaction, and emits `linked` or `unlinked`
 under the `outbox` transport.
 
 Worker's outbound cross-service edges (domain model §5.4). Per the shared

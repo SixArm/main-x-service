@@ -278,3 +278,5 @@
   - **Acceptance:** `npm run check` (0/0), `npm test` (84/84, unchanged count), `npm run test:e2e` (17/17, unchanged), and a live walkthrough against a real service confirmed the fix.
 
 - [x] **T-33 (repo CUR-1): Cursor pagination (`Link: rel="next"`) on `/workers` and `/review`.** *(2026-12-03.)* Relayed the upstream `link` response header through `/api/proxy/[...path]`, added `nextLink()` and `ApiClient.getWithLink()`, added `WorkerRepository.list()` / `nextPage()` / `listReviewQueuePage()` / `nextReviewQueuePage()` (removing `offset` from `SearchOptions`), switched `/workers` to `GET /api/workers` for empty queries and `GET /api/workers/search` for non-empty queries, and added `Load more` buttons (`list.more` across all 8 locales) on `/workers` and `/review` whenever a same-origin `Link: rel="next"` header is returned.
+
+- [x] **T-34 (repo UPD-6): Merge page after a merge whose survivor is withheld.** *(2026-12-24.)* The service answers `main_worker: null` when the caller may merge the record but not read it, and the page read the survivor's id from there. It now uses `merge_record.main_worker_id`. `tests/unit/merge-page.test.ts` fails without the change.

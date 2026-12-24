@@ -556,12 +556,12 @@ async fn test_fhir_worker_not_found_returns_operation_outcome() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-
+    let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
     let body_str = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body_str}");
     assert!(body_str.contains("OperationOutcome"));
 }
 
@@ -762,14 +762,13 @@ async fn test_disclosure_accounting_states_whether_it_is_complete() {
     }
 }
 
-/// The accounting of an unknown record is `404`, not an empty accounting.
-///
-/// An empty list would tell an unauthenticated prober that the id is
-/// valid but never disclosed; `404` says only that there is nothing to
-/// answer about.
+/// The accounting of an unknown record is empty, as its audit trail is: the
+/// same answer as for a stored record never disclosed, so it does not tell a
+/// prober which ids exist. With `WORKER_REQUIRE_AUTH` on, an unknown id
+/// also needs the `destructive` permission (UPD-6).
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL database"]
-async fn test_disclosure_accounting_for_unknown_record_is_not_found() {
+async fn test_disclosure_accounting_for_unknown_record_is_empty() {
     let app = common::create_test_router().await;
     let response = app
         .oneshot(
@@ -783,7 +782,12 @@ async fn test_disclosure_accounting_for_unknown_record_is_not_found() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["count"], 0);
 }
 
 /// GDPR Art. 17 erasure destroys the personal data across every table

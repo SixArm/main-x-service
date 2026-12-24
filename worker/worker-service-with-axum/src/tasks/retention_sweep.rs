@@ -78,7 +78,7 @@ impl Task for RetentionSweep {
         } else {
             None
         };
-        let report = retention::sweep(&ctx.db, search.as_ref(), &policy, !apply)
+        let report = retention::sweep(&ctx.db, search.as_ref(), None, &policy, !apply)
             .await
             .map_err(|e| Error::string(&e.to_string()))?;
         println!(

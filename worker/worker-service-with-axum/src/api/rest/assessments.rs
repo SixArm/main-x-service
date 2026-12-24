@@ -45,7 +45,10 @@ use uuid::Uuid;
 
 use authentication_verifier::Action;
 
-use super::auth::{MaybeAuthUser, audit_context_of, authorize_record, worker_resource_attrs};
+use super::auth::{
+    MaybeAuthUser, audit_context_of, authorize_assessment_update, authorize_record,
+    worker_resource_attrs,
+};
 use super::state::AppState;
 use crate::db::AuditContext;
 use crate::db::assessments::{self, AssessmentUpdate};
@@ -711,14 +714,22 @@ pub async fn get_assessment(
 
 /// One live assessment, locked from this read until the returned transaction
 /// commits, so an edit or withdrawal applies to what is stored now
-/// (`tasks.md` AUD-C3).
+/// (`tasks.md` AUD-C3). The worker's row is locked first, and `authorize`
+/// decides on it, so the decision holds until the commit too.
 #[allow(clippy::result_large_err)] // the `Err` arm is a ready-made HTTP response
 async fn locked_assessment(
     state: &AppState,
     worker_id: Uuid,
     assessment_id: Uuid,
+    authorize: impl FnOnce(&Worker) -> Result<(), (StatusCode, String)>,
 ) -> Result<(Transaction<'static, Postgres>, row::Model), Response> {
     let mut tx = state.db.begin().await.map_err(|e| db_error(&e.into()))?;
+    let worker = match crate::db::repositories::lock_live(&mut tx, worker_id).await {
+        Ok(worker) => worker,
+        Err(crate::Error::WorkerNotFound(_)) => return Err(worker_not_found(worker_id)),
+        Err(e) => return Err(db_error(&e)),
+    };
+    authorize(&worker).map_err(rejection)?;
     match assessments::find_for_update(&mut tx, worker_id, assessment_id).await {
         Ok(Some(stored)) => Ok((tx, stored)),
         Ok(None) => Err(assessment_not_found(assessment_id)),
@@ -734,6 +745,9 @@ async fn locked_assessment(
 /// `422` naming the current state. The merged record is re-validated
 /// before persisting, so an update can never leave the row in a state a
 /// create would have rejected.
+///
+/// A caller the assessments are masked for is refused: writing back what it
+/// was shown would store the redacted scores and notes over the real ones.
 #[utoipa::path(
     put,
     path = "/api/workers/{id}/assessments/{assessment_id}",
@@ -745,7 +759,7 @@ async fn locked_assessment(
     responses(
         (status = 200, description = "The updated assessment"),
         (status = 401, description = "Missing or invalid bearer token"),
-        (status = 403, description = "Policy denied"),
+        (status = 403, description = "Policy denied, or the assessments are masked for the caller"),
         (status = 404, description = "Worker or assessment not found"),
         (status = 422, description = "Validation failure or illegal transition"),
         (status = 500, description = "Internal server error"),
@@ -758,13 +772,9 @@ pub async fn update_assessment(
     client: ClientAddr,
     Json(req): Json<UpdateAssessmentRequest>,
 ) -> Response {
-    let (worker, _obligations) =
-        match worker_and_obligations(&state, id, &caller, Action::Write).await {
-            Ok(pair) => pair,
-            Err(response) => return response,
-        };
+    let authorize = |worker: &Worker| authorize_assessment_update(&caller, worker);
     // An early return drops the transaction, which rolls it back.
-    let (mut tx, stored) = match locked_assessment(&state, worker.id, assessment_id).await {
+    let (mut tx, stored) = match locked_assessment(&state, id, assessment_id, authorize).await {
         Ok(pair) => pair,
         Err(response) => return response,
     };
@@ -893,13 +903,11 @@ pub async fn delete_assessment(
     caller: MaybeAuthUser,
     client: ClientAddr,
 ) -> Response {
-    let (worker, _obligations) =
-        match worker_and_obligations(&state, id, &caller, Action::Delete).await {
-            Ok(pair) => pair,
-            Err(response) => return response,
-        };
+    let authorize = |worker: &Worker| {
+        authorize_record(&caller, Action::Delete, &worker_resource_attrs(worker)).map(|_| ())
+    };
     // An early return drops the transaction, which rolls it back.
-    let (mut tx, stored) = match locked_assessment(&state, worker.id, assessment_id).await {
+    let (mut tx, stored) = match locked_assessment(&state, id, assessment_id, authorize).await {
         Ok(pair) => pair,
         Err(response) => return response,
     };

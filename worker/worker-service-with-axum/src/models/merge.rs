@@ -58,7 +58,8 @@ pub struct MergeRecord {
     /// Match score that triggered the merge review
     pub match_score: Option<f64>,
 
-    /// Snapshot of data transferred from duplicate to main
+    /// Snapshot of data transferred from duplicate to main; `null` when
+    /// the caller's read of either record is masked or denied
     pub transferred_data: Option<serde_json::Value>,
 
     /// When the merge was performed
@@ -96,6 +97,8 @@ pub struct MergeResponse {
     /// The merge record
     pub merge_record: MergeRecord,
 
-    /// The updated main worker record
-    pub main_worker: super::Worker,
+    /// The updated main worker record, as the caller may read it: masked
+    /// like `GET /api/workers/{id}`, and `null` where the policy denies
+    /// that read.
+    pub main_worker: Option<super::Worker>,
 }

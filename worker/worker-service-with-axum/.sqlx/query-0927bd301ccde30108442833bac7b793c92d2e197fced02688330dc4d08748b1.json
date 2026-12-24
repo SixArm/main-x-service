@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM worker_links\n                 WHERE worker_id = $1 AND link_type NOT IN ('replaces', 'replaced_by')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0927bd301ccde30108442833bac7b793c92d2e197fced02688330dc4d08748b1"
+}

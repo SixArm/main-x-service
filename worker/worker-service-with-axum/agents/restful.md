@@ -180,7 +180,7 @@ the Tantivy index can drift from the database. Use `GET /api/workers`
 | ------ | ---------------------------------- | ------------------------------------- |
 | POST   | `/api/workers/match`            | Match worker against existing records |
 | POST   | `/api/workers/check-duplicates` | Check for duplicates without creating |
-| POST   | `/api/workers/merge`            | Merge two worker records              |
+| POST   | `/api/workers/merge`            | Merge two worker records; the survivor comes back masked as `GET` masks it, `null` where the read is denied |
 | POST   | `/api/workers/deduplicate`      | Batch deduplication scan              |
 | GET | `/api/workers/review-queue` | Stored review queue (filter `status`, `limit`) |
 | POST | `/api/workers/review-queue/{id}/decision` | Decide a pending review item (`confirmed` / `rejected`) |

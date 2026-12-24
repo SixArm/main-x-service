@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT active FROM workers WHERE id = $1 FOR UPDATE",
+  "query": "SELECT active, deleted_at IS NULL AS \"live!\" FROM workers WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,12 @@
             "name": "active"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -21,8 +27,9 @@
       ]
     },
     "nullable": [
-      false
+      false,
+      null
     ]
   },
-  "hash": "d79ae17c4df2f2fdcd0adc9d88628d30724987438fa9a9d18d72d07e06583389"
+  "hash": "80e0bb64f95228d96f0084fce57aab775cbd8137b887f692635ee03fc6351305"
 }

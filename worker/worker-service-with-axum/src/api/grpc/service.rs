@@ -439,7 +439,12 @@ impl proto::worker_service_server::WorkerService for WorkerGrpcService {
             .worker_repository
             .delete(&id, &auth::audit_context_of(&caller, client))
             .await
-            .map_err(|e| Status::internal(format!("failed to delete worker: {e}")))?;
+            .map_err(|e| match e {
+                crate::Error::WorkerNotFound(_) => {
+                    Status::not_found(format!("worker '{id}' not found"))
+                }
+                e => Status::internal(format!("failed to delete worker: {e}")),
+            })?;
         if let Err(e) =
             crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
         {

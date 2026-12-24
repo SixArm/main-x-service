@@ -217,30 +217,28 @@ pub async fn move_to_survivor(
 
 /// Soft-delete (withdraw) an edge: stamp `deleted_at = now()`.
 ///
-/// Only `deleted_at` is written, and an id that matches no row is an
-/// error.
+/// Only `deleted_at` is written. An edge that is unknown or already
+/// withdrawn is `None`, and keeps the time it was withdrawn.
 ///
 /// # Errors
 ///
-/// Returns [`crate::Error::Database`] when the update fails or matches no
-/// row.
+/// Returns [`crate::Error::Database`] when the update fails.
 pub async fn soft_delete(
     db: impl Into<Db<'_>>,
-    row: entity_links::Model,
-) -> Result<entity_links::Model> {
+    row: &entity_links::Model,
+) -> Result<Option<entity_links::Model>> {
     let mut conn = db.into().acquire().await?;
     let deleted_at = offset_to_ts(OffsetDateTime::now_utc());
     let updated = sqlx::query_as!(
         EntityLinkRaw,
         "UPDATE entity_links SET deleted_at = $2
-         WHERE id = $1
+         WHERE id = $1 AND deleted_at IS NULL
          RETURNING id, from_pid, kind, to_ref, role, confidence, provenance, valid_from,
                    valid_to, created_at, deleted_at",
         row.id,
         deleted_at,
     )
     .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(super::not_updated)?;
-    Ok(updated.into())
+    .await?;
+    Ok(updated.map(Into::into))
 }

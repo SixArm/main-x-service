@@ -350,8 +350,12 @@ impl App {
                 crate::compliance::address_retention::spawn(ctx.db.clone())?;
                 crate::compliance::siem_export::spawn(ctx.db.clone())?;
                 // The sweep removes search documents, so it needs the index.
-                let search = Self::shared_state(&ctx).await?.search_engine;
-                crate::compliance::retention::spawn(ctx.db.clone(), search)?;
+                let state = Self::shared_state(&ctx).await?;
+                crate::compliance::retention::spawn(
+                    ctx.db.clone(),
+                    state.search_engine,
+                    state.event_publisher,
+                )?;
                 if worker || all {
                     Self::shared_state(&ctx).await?;
                 }

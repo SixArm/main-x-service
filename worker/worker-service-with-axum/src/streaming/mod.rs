@@ -131,6 +131,11 @@ pub trait EventProducer: Send + Sync {
     /// Returns an error if the underlying transport fails to deliver the
     /// event. The in-memory implementation never fails.
     fn publish(&self, event: WorkerEvent) -> Result<()>;
+
+    /// Drop the workeral data of the erased worker `id` from whatever this
+    /// producer still holds. A producer that keeps no event has nothing to
+    /// do.
+    fn forget(&self, _id: Uuid) {}
 }
 
 pub use producer::InMemoryEventPublisher;

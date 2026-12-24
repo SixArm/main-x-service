@@ -28,8 +28,8 @@ use uuid::Uuid;
 use authentication_verifier::{Action, MaskPlan};
 
 use super::auth::{
-    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, read_visibility, require_auth,
-    worker_resource_attrs,
+    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, authorize_replacement,
+    read_visibility, require_auth, worker_resource_attrs,
 };
 use super::state::AppState;
 use crate::compliance::disclosure::{self, AccessContext};
@@ -411,6 +411,33 @@ pub async fn get_worker(
     }
 }
 
+/// Replace the stored worker `worker.id` names, once `caller` may
+/// ([`authorize_replacement`]). The decision is on the row this locks and
+/// then writes, so an edit committing in between cannot change what it was
+/// about. The inner error is the refusal.
+///
+/// # Errors
+///
+/// [`crate::Error::WorkerNotFound`] if the worker is not live, or a database
+/// error. Nothing is written then, nor on a refusal.
+pub(crate) async fn replace_worker(
+    state: &AppState,
+    caller: &MaybeAuthUser,
+    worker: &Worker,
+    ctx: &crate::db::AuditContext,
+) -> crate::Result<Result<Worker, (StatusCode, String)>> {
+    let mut txn = state.db.begin().await?;
+    let stored = crate::db::repositories::lock_live(&mut txn, worker.id).await?;
+    if let Err(refusal) = authorize_replacement(caller, &stored) {
+        return Ok(Err(refusal));
+    }
+    let repo = &state.worker_repository;
+    let (saved, after) = repo.update_on(&mut txn, worker, ctx).await?;
+    txn.commit().await?;
+    repo.after_commit(after).await;
+    Ok(Ok(saved))
+}
+
 /// Updates an existing worker. Validates the payload (`422` on failure),
 /// forces the body's `id` to match the path id, persists the update, and
 /// refreshes the search index (index failure is logged, not fatal).
@@ -424,6 +451,8 @@ pub async fn get_worker(
     request_body = Worker,
     responses(
         (status = 200, description = "Worker updated successfully"),
+        (status = 403, description = "Policy denied writing this record, or masks any of it for the caller"),
+        (status = 404, description = "Worker not found"),
         (status = 422, description = "Validation error"),
         (status = 500, description = "Internal server error")
     )
@@ -456,33 +485,10 @@ pub async fn update_worker(
     // mismatched body id cannot retarget a different record.
     payload.id = id;
 
-    // Record-level ABAC on the *stored* record (e.g. deny modifying an
-    // inactive worker's record). Load it first for the resource attrs.
-    match state.worker_repository.get_by_id(&id).await {
-        Ok(Some(existing)) => {
-            if let Err((status, reason)) =
-                authorize_record(&caller, Action::Write, &worker_resource_attrs(&existing))
-            {
-                return ApiProblem::new("forbidden", reason).respond(status);
-            }
-        }
-        Ok(None) => {
-            let error = ApiProblem::new("not_found", format!("Worker with id '{id}' not found"));
-            return error.respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            let error =
-                ApiProblem::new("database_error", format!("Failed to retrieve worker: {e}"));
-            return error.respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    }
-
-    match state
-        .worker_repository
-        .update(&payload, &audit_context_of(&caller, client))
-        .await
-    {
-        Ok(worker) => {
+    let ctx = audit_context_of(&caller, client);
+    match replace_worker(&state, &caller, &payload, &ctx).await {
+        Ok(Err((status, reason))) => ApiProblem::new("forbidden", reason).respond(status),
+        Ok(Ok(worker)) => {
             // Refresh the search index; index failure is logged, not fatal
             // (the DB is the source of truth), so we still return 200.
             if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &worker).await {
@@ -496,6 +502,11 @@ pub async fn update_worker(
         }
         Err(crate::Error::Conflict(why)) => {
             ApiProblem::new("conflict", why).respond(StatusCode::CONFLICT)
+        }
+        // Never stored, or deleted or erased by now.
+        Err(crate::Error::WorkerNotFound(_)) => {
+            ApiProblem::new("not_found", format!("Worker with id '{id}' not found"))
+                .respond(StatusCode::NOT_FOUND)
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to update worker: {e}"));
@@ -565,6 +576,11 @@ pub async fn delete_worker(
 
             // 204 No Content — success with an empty body.
             StatusCode::NO_CONTENT.into_response()
+        }
+        // Deleted or erased between the read above and the row lock.
+        Err(crate::Error::WorkerNotFound(_)) => {
+            let error = ApiProblem::new("not_found", format!("Worker with id '{id}' not found"));
+            error.respond(StatusCode::NOT_FOUND)
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to delete worker: {e}"));
@@ -1189,6 +1205,68 @@ fn transfer_worker_data(
     (merged, transferred)
 }
 
+/// What [`merge_under_lock`] committed.
+struct MergedUnderLock {
+    /// The survivor as stored.
+    merged: Worker,
+    /// The duplicate as it stood under the lock.
+    duplicate: Worker,
+    /// What the fold took from the duplicate.
+    transferred: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Lock both records, decide on and fold them as they stand under the lock,
+/// and commit the merge. An edit or a policy-relevant change committed before
+/// the lock was granted is therefore folded and decided on, never overwritten
+/// (UPD-3). An early return drops the transaction, which rolls it back.
+async fn merge_under_lock(
+    state: &AppState,
+    caller: &MaybeAuthUser,
+    req: &crate::models::MergeRequest,
+    ctx: &crate::db::AuditContext,
+) -> Result<MergedUnderLock, Response> {
+    let failed = |e: &dyn std::fmt::Display| {
+        ApiProblem::new("database_error", format!("Failed to merge workers: {e}"))
+            .respond(StatusCode::INTERNAL_SERVER_ERROR)
+    };
+    let missing = |which: &str, id: Uuid| {
+        ApiProblem::new("not_found", format!("{which} worker {id} not found"))
+            .respond(StatusCode::NOT_FOUND)
+    };
+    let mut txn = state.db.begin().await.map_err(|e| failed(&e))?;
+    let (main, duplicate) = state
+        .worker_repository
+        .lock_for_merge(&mut txn, &req.main_worker_id, &req.duplicate_worker_id)
+        .await
+        .map_err(|e| failed(&e))?;
+    let main = main.ok_or_else(|| missing("Main", req.main_worker_id))?;
+    let duplicate = duplicate.ok_or_else(|| missing("Duplicate", req.duplicate_worker_id))?;
+
+    // Both records are changed, so the policy must allow it on each.
+    for record in [&main, &duplicate] {
+        authorize_record(caller, Action::Destructive, &worker_resource_attrs(record))
+            .map_err(|(status, reason)| ApiProblem::new("forbidden", reason).respond(status))?;
+    }
+
+    let (merged, transferred) = transfer_worker_data(&main, &duplicate);
+    let write = crate::db::repositories::MergeWrite {
+        survivor: &main,
+        duplicate: &duplicate,
+        merged: &merged,
+    };
+    let merged = state
+        .worker_repository
+        .merge_on(&mut txn, write, ctx)
+        .await
+        .map_err(|e| failed(&e))?;
+    txn.commit().await.map_err(|e| failed(&e))?;
+    Ok(MergedUnderLock {
+        merged,
+        duplicate,
+        transferred,
+    })
+}
+
 /// Merges a duplicate worker into a surviving main worker.
 ///
 /// Fetches both (`404` if either is missing), copies the duplicate's
@@ -1197,7 +1275,11 @@ fn transfer_worker_data(
 /// where it can), adds a `Replaces` link, persists main, soft-deletes the
 /// duplicate, updates the search index, publishes a `Merged` event, and
 /// returns a [`crate::models::MergeRecord`] with a snapshot of transferred
-/// data.
+/// data. Both records are locked before they are read, so the `404` also
+/// answers for one a concurrent merge or delete took first. The returned
+/// survivor is masked as `GET` masks it for this caller, and is `null`
+/// where the policy denies the read; the transferred values are `null` where
+/// the caller's read of either record is masked or denied.
 #[utoipa::path(
     post,
     path = "/api/workers/merge",
@@ -1227,82 +1309,24 @@ pub async fn merge_workers(
         )
         .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    // Fetch both workers up front; a missing main or duplicate is a 404 (the
-    // merge cannot proceed without both records).
-    let main = match state.worker_repository.get_by_id(&req.main_worker_id).await {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new(
-                "not_found",
-                format!("Main worker {} not found", req.main_worker_id),
-            )
-            .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new(
-                "database_error",
-                format!("Failed to fetch main worker: {e}"),
-            )
-            .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+    // Apply the merge atomically: the survivor's row updates, the
+    // duplicate's soft-delete, the audit rows and (under the outbox
+    // transport) a `Merged` + `Deleted` outbox row commit in one
+    // transaction. The in-memory events follow the commit.
+    let ctx = audit_context_of(&caller, client);
+    let MergedUnderLock {
+        merged,
+        duplicate,
+        transferred,
+    } = match merge_under_lock(&state, &caller, &req, &ctx).await {
+        Ok(done) => done,
+        Err(refusal) => return refusal,
     };
-
-    let duplicate = match state
+    state
         .worker_repository
-        .get_by_id(&req.duplicate_worker_id)
-        .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new(
-                "not_found",
-                format!("Duplicate worker {} not found", req.duplicate_worker_id),
-            )
-            .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new(
-                "database_error",
-                format!("Failed to fetch duplicate worker: {e}"),
-            )
-            .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
+        .merge_committed(merged.id, duplicate.id);
 
-    // Both records are changed, so the policy must allow it on each.
-    for record in [&main, &duplicate] {
-        if let Err((status, reason)) =
-            authorize_record(&caller, Action::Destructive, &worker_resource_attrs(record))
-        {
-            return ApiProblem::new("forbidden", reason).respond(status);
-        }
-    }
-
-    // Merge data from duplicate into main, recording a snapshot of what moved.
-    let (merged, transferred) = transfer_worker_data(&main, &duplicate);
-
-    // Persist the survivor's updates and soft-delete the duplicate atomically
-    // in one transaction; the repository enqueues the `Merged` (+`merged_from`)
-    // and `Deleted` outbox rows and publishes the in-memory `Merged`/`Deleted`
-    // stream events.
-    match state
-        .worker_repository
-        .merge(&merged, &duplicate.id, &audit_context_of(&caller, client))
-        .await
-    {
-        Ok(_) => {}
-        // A concurrent merge or delete won the row lock first (SEC-B5).
-        Err(crate::Error::Conflict(why)) => {
-            return ApiProblem::new("merge_conflict", why).respond(StatusCode::CONFLICT);
-        }
-        Err(e) => {
-            return ApiProblem::new("database_error", format!("Failed to merge workers: {e}"))
-                .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    }
-
-    // Post-merge search-index updates are best-effort: the merge is already
-    // committed, so failures here are logged but do not fail the response.
+    // Remove duplicate from search index
     if let Err(e) =
         crate::search::delete_off_runtime(&state.search_engine, &duplicate.id.to_string()).await
     {
@@ -1311,6 +1335,8 @@ pub async fn merge_workers(
             .inc();
         tracing::warn!("Failed to remove duplicate from search index: {}", e);
     }
+
+    // Update search index for main
     if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &merged).await {
         crate::metrics::METRICS
             .worker_search_index_failures_total
@@ -1318,8 +1344,17 @@ pub async fn merge_workers(
         tracing::warn!("Failed to update search index for merged worker: {}", e);
     }
 
-    // Record the merge with a snapshot of the transferred data for audit /
-    // potential reversal, then return it (200) alongside the merged survivor.
+    // The response shows what `GET` would show this caller of the survivor.
+    // The transferred values are the duplicate's as well, so they are
+    // withheld unless both records are open to the caller.
+    let shown = read_visibility(&caller, &merged);
+    let open = |visibility: Option<&Vec<String>>| {
+        visibility.is_some_and(|o| MaskPlan::from_obligations(o).is_empty())
+    };
+    let transferred_data = (open(shown.as_ref())
+        && open(read_visibility(&caller, &duplicate).as_ref()))
+    .then_some(serde_json::Value::Object(transferred));
+
     // Create merge record
     let merge_record = crate::models::MergeRecord {
         id: Uuid::new_v4(),
@@ -1329,13 +1364,15 @@ pub async fn merge_workers(
         merged_by: req.merged_by,
         merge_reason: req.merge_reason,
         match_score: None,
-        transferred_data: Some(serde_json::Value::Object(transferred)),
+        transferred_data,
         merged_at: chrono::Utc::now(),
     };
 
     let response = crate::models::MergeResponse {
         merge_record,
-        main_worker: merged,
+        main_worker: shown.map(|obligations| {
+            crate::privacy::mask_worker_with_obligations(&merged, &obligations, false)
+        }),
     };
 
     ok(StatusCode::OK, response)
@@ -2159,6 +2196,8 @@ pub async fn erase_worker(
         .respond(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
+    outcome.announce(id, state.event_publisher.as_ref());
+
     // The search index holds a copy of the personal data, so an erasure
     // that leaves it indexed has not erased anything a search can reach.
     // A failure here is logged rather than fatal: the durable data is
@@ -2184,7 +2223,10 @@ pub async fn erase_worker(
 /// Gated by the same record-level authorization as reading the record:
 /// learning who a record was disclosed to reveals that the record
 /// exists, so the accounting cannot be more open than the record it
-/// describes.
+/// describes. Like the per-worker audit trail, it answers for a
+/// soft-deleted or erased worker, decides an id with no stored row as a
+/// destructive action, and withholds `old_values` / `new_values` under any
+/// `mask` obligation.
 ///
 /// The response states whether read-auditing is switched on. Without
 /// that caveat the endpoint is actively misleading: with
@@ -2202,7 +2244,6 @@ pub async fn erase_worker(
     responses(
         (status = 200, description = "Accounting of disclosures"),
         (status = 403, description = "Policy denied reading this record"),
-        (status = 404, description = "Worker not found"),
         (status = 500, description = "Database error")
     )
 )]
@@ -2215,30 +2256,26 @@ pub async fn get_worker_disclosures(
     let limit = params.limit.min(500);
 
     // Concealment first: an unauthorised caller must not learn the record
-    // exists by asking for its disclosure history.
-    let record = match state.worker_repository.get_by_id(&id).await {
-        Ok(Some(record)) => record,
-        Ok(None) => {
-            return ApiProblem::new("not_found", format!("Worker with id '{id}' not found"))
-                .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new("database_error", format!("Failed to retrieve worker: {e}"))
-                .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+    // exists by asking for its disclosure history. The decision is on the
+    // stored row, so the accounting outlives a soft delete (UPD-6).
+    let obligations = match authorize_stored(&state, &caller, Action::Read, id).await {
+        Ok(obligations) => obligations,
+        Err(refusal) => return refusal,
     };
-    if let Err((status, reason)) =
-        authorize_record(&caller, Action::Read, &worker_resource_attrs(&record))
-    {
-        return ApiProblem::new("forbidden", reason).respond(status);
-    }
+    let withhold = !MaskPlan::from_obligations(&obligations).is_empty();
 
     match state
         .audit_log
         .disclosures_for_entity(id, u64::try_from(limit).unwrap_or(0))
         .await
     {
-        Ok(rows) => {
+        Ok(mut rows) => {
+            if withhold {
+                for row in &mut rows {
+                    row.old_values = None;
+                    row.new_values = None;
+                }
+            }
             let auditing = crate::compliance::audit_reads();
             ok(
                 StatusCode::OK,

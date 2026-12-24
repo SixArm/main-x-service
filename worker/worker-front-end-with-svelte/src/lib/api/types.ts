@@ -331,8 +331,11 @@ export interface MergeRecord {
 export interface MergeResponse {
   /** The merge audit record. */
   merge_record: MergeRecord;
-  /** The surviving worker after the merge. */
-  main_worker: Worker;
+  /**
+   * The surviving worker after the merge, or `null` when the policy denies
+   * the caller the read. The survivor's id is always in `merge_record`.
+   */
+  main_worker: Worker | null;
 }
 
 // ─── Batch dedup ─────────────────────────────────────────────────────

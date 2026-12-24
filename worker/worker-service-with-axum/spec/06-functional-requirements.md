@@ -187,6 +187,20 @@ masking. Index stays synchronised with database writes.
   duplicate's primary name as a "former" alias on the survivor;
   adds a `Replaces` link; soft-deletes the duplicate; records a JSON
   snapshot; emits a `Merged` event.
+- A merge MUST lock both rows, in id order, before it reads them, and
+  decide on and fold what it reads under the lock, so an edit committed
+  while it waited is kept (UPD-3). A record that is not live then is
+  `404`. The survivor, the duplicate's soft delete, the merge links
+  between the two and the audit rows commit in one transaction. The merge
+  history is those links and audit rows; there is no table for it.
+- An update or a soft delete applies only to a live row, read under its
+  lock. One that waited for another delete or an erasure is `404` and
+  changes nothing, on REST, FHIR and (for a delete, as gRPC has no update)
+  gRPC.
+- The merge response shows the survivor as `GET /api/workers/{id}` shows it
+  to the caller: masked under a `mask` obligation, and `null` where the
+  policy denies the read. `transferred_data` is `null` unless the caller
+  may read both records unmasked (UPD-6).
 
 ### 6.5 Validation and normalisation
 
@@ -215,17 +229,69 @@ view also hides any field group an obligation names. Merge is decided as
 the stored row even when it is soft-deleted; an id with no stored row has
 nothing to decide on, so it needs the `destructive` permission.
 
+With `WORKER_REQUIRE_AUTH` on, a caller from whom any part of the stored worker is
+masked MUST NOT replace it (UPD-2): sending the masked view back would store
+the redacted values over the real ones. `PUT` on REST and FHIR answers `403` when a `mask` obligation on the write
+or on the read hides a field group the replacement writes, which is every
+group of the record itself. `mask:assessments` hides none of them, so it does not refuse
+a worker `PUT`; it refuses, as `mask` does, `PUT` on an assessment, which
+writes the scores and notes that view hides. The write decision and this one are taken on
+the row the write has locked. Deletes, links and merges are not affected.
+
+Erasure also reaches the copies of the record in this service (UPD-4), in
+its own transaction and for an id with no stored row too:
+
+- `event_outbox`: published rows about the record are deleted. A row still
+  to ship keeps its identifiers and edge references, with the tombstone
+  name for the worker's name and no link `role`.
+- The `role` on its cross-service links, those links' audit rows, its
+  assessments' audit rows and
+  the review queue's evidence about it are cleared. The pair, its score and
+  its decision stay.
+- Creating or withdrawing a cross-service link MUST lock the worker's live
+  row first. A worker deleted or erased by then is `404`, with no edge, event
+  or audit row written. So is an edge already withdrawn, which keeps the time
+  it was withdrawn.
+- After the commit, the events buffered in memory lose the record's data.
+  Each process clears only its own buffer. An event is published after its
+  write commits, so one whose write commits just before the erasure can
+  still enter the buffer after it was cleared.
+- An erasure MUST be announced, or the link graph keeps the worker's edges:
+  an `unlinked` event for each edge it withdraws, then a `deleted` one if
+  the worker was live. They carry the tombstone name and no `role`. Under
+  the `outbox` transport they are rows written in the erasure's transaction,
+  after the clearing above, so they are not cleared with it. Under
+  `memory` they are published after the commit. An erasure repeated has
+  nothing left to announce.
+- A record connected to it by merges, at any distance, may hold data copied
+  from it. Erasure MUST NOT cascade to those: each is a record in its own
+  right. The response names every one not erased in `also_held_by`, and the
+  `erased` audit row records how many. **The erasure is complete only when
+  the caller has erased each of them.** The merge links stay, holding
+  record ids only, so a later erasure can still find them.
+
+The retention sweep erases the same way. It reports nothing about merged
+records and erases each only when its own rule is met.
+
 ### 6.7 Audit
 
 Every CRUD / merge / link writes to `audit_log` with old + new JSON,
 user ID, IP, user agent, timestamp. Queries: per-worker, recent
 system-wide, per-user.
 
+The audit row of a create, update, delete, merge or link write MUST commit
+in the write's own transaction, under either event transport. A write whose
+audit row fails is rolled back, and an erasure that waited for the write
+redacts the row with the rest.
+
 With `WORKER_REQUIRE_AUTH` on, the per-worker trail takes the same decision
 as reading the worker, on the stored row so that it outlives a soft delete,
 and any `mask` obligation withholds `old_values` and `new_values`. The
 recent and per-user lists span every record, so they need the
 `destructive` permission; so does the trail of an id with no stored row.
+The accounting of disclosures (`/audit/disclosures`) follows the same rule
+as the per-worker trail, so it too answers for a deleted or erased worker
+(UPD-6).
 
 ### 6.8 FHIR R5
 

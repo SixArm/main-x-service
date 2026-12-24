@@ -11,7 +11,10 @@
 
 use super::{EventProducer, WorkerEvent};
 use crate::Result;
+use crate::compliance::erasure::TOMBSTONE_NAME;
+use crate::models::{Gender, HumanName, Worker};
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// An [`EventProducer`] that records events in an in-memory buffer.
 ///
@@ -101,4 +104,34 @@ impl EventProducer for InMemoryEventPublisher {
         self.events.lock().unwrap().push(event);
         Ok(())
     }
+
+    /// Replace the record in each buffered `Created` / `Updated` event about
+    /// `id` with an erased one. The other kinds hold ids only.
+    fn forget(&self, id: Uuid) {
+        for event in self.events.lock().unwrap().iter_mut() {
+            if let WorkerEvent::Created { worker, .. } | WorkerEvent::Updated { worker, .. } = event
+                && worker.id == id
+            {
+                *worker = erased_worker(id);
+            }
+        }
+    }
+}
+
+/// The record an erased worker's buffered events carry: its id and the
+/// tombstone name.
+pub(crate) fn erased_worker(id: Uuid) -> Worker {
+    let mut worker = Worker::new(
+        HumanName {
+            use_type: None,
+            family: TOMBSTONE_NAME.to_string(),
+            given: Vec::new(),
+            prefix: Vec::new(),
+            suffix: Vec::new(),
+        },
+        Gender::Unknown,
+    );
+    worker.id = id;
+    worker.active = false;
+    worker
 }

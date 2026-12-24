@@ -49,7 +49,7 @@ use axa::client::ClientAddr;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use authentication_verifier::{Action, Claims, Policy, ReloadablePolicy};
+use authentication_verifier::{Action, Claims, MaskPlan, Policy, ReloadablePolicy};
 #[cfg(feature = "paseto")]
 use authentication_verifier::{ReloadableVerifier, Verifier};
 use axum::extract::{FromRef, FromRequestParts, Request};
@@ -708,6 +708,62 @@ pub fn authorize_record(
     } else {
         Err((StatusCode::FORBIDDEN, decision.reason))
     }
+}
+
+/// The mask plan `caller` is under for `worker`, on writing or on reading it,
+/// once the policy allows the write.
+fn write_mask_plan(
+    caller: &MaybeAuthUser,
+    worker: &Worker,
+) -> Result<MaskPlan, (StatusCode, String)> {
+    let attrs = worker_resource_attrs(worker);
+    let mut obligations = authorize_record(caller, Action::Write, &attrs)?;
+    obligations.extend(authorize_record(caller, Action::Read, &attrs).unwrap_or_default());
+    Ok(MaskPlan::from_obligations(&obligations))
+}
+
+/// Authorize replacing the whole stored `worker` (UPD-2): `write` on its
+/// attributes, for a caller from whom no field the replacement writes is
+/// masked, on the write or on the read. `mask:assessments` hides nothing in
+/// the worker itself, so it does not refuse. A no-op when
+/// `WORKER_REQUIRE_AUTH` is off, like [`authorize_record`].
+///
+/// # Errors
+///
+/// `401` with no verified claims; `403` when the policy denies the write or
+/// masks the record for the caller.
+pub fn authorize_replacement(
+    caller: &MaybeAuthUser,
+    worker: &Worker,
+) -> Result<(), (StatusCode, String)> {
+    if crate::privacy::hides_replaced_fields(&write_mask_plan(caller, worker)?) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "this worker is masked for the caller, so it may not be replaced".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Authorize editing an assessment of the stored `worker`: as
+/// [`authorize_replacement`], refusing a caller from whom the assessments
+/// are masked.
+///
+/// # Errors
+///
+/// As [`authorize_replacement`].
+pub fn authorize_assessment_update(
+    caller: &MaybeAuthUser,
+    worker: &Worker,
+) -> Result<(), (StatusCode, String)> {
+    if write_mask_plan(caller, worker)?.masks_group("assessments") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "this worker's assessments are masked for the caller, so they may not be edited"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// SEC-G3 — **read visibility** of one worker for an aggregate read

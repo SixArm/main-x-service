@@ -145,7 +145,7 @@ Enum: `Doctor`, `Nurse`, `Carer`, `Staff`, `Employee`, `Manager`,
 
 **MergeRecord:** `id`, `main_worker_id`, `duplicate_worker_id`, `status` (Completed/Reversed), `merged_by`, `merge_reason`, `match_score`, `transferred_data` (JSON), `merged_at`
 
-**MergeResponse:** `merge_record`, `main_worker` (merged result)
+**MergeResponse:** `merge_record`, `main_worker` (merged result as the caller may read it, or `null`)
 
 ## ReviewQueueItem
 

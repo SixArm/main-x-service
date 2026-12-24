@@ -48,13 +48,14 @@ src/
 ### 8.5 Data flow
 
 **Create:** HTTP POST → Validation → Duplicate detection → Repository
-INSERT → Search Index → Event Publish → Audit Log → Response.
+INSERT and audit row → commit → Event Publish → Search Index → Response.
 
 **Match:** HTTP POST → Search engine (blocking candidates) →
 Repository GET → `Matcher::find_matches` → score + classify → Response.
 
-**Merge:** HTTP POST → fetch both → transfer data → update survivor →
-soft-delete duplicate → update index → publish `Merged` → Response.
+**Merge:** HTTP POST → lock both, then read them → authorize → transfer data
+→ update survivor → soft-delete duplicate → audit → commit → publish `Merged` →
+update index → Response, masked for the caller.
 
 **Link:** HTTP POST `/api/workers/{pid}/links` → validate edge kind +
 `EntityRef` → upsert `entity_links` row (optimistic; **no** cross-service

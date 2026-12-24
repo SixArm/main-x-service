@@ -52,6 +52,7 @@ use crate::db::audit::AuditActor;
 use crate::db::entity_links::{self, NewEdge};
 use crate::db::models::entity_links::Model as EntityLinkModel;
 use crate::db::outbox::OutboxInsert;
+use crate::db::repositories::lock_live;
 use crate::models::Worker;
 use crate::streaming::{Envelope, EventKind, EventTransport, WorkerEvent, transport};
 
@@ -250,6 +251,13 @@ fn not_found(id: Uuid) -> Response {
         .into_response()
 }
 
+/// `404` for an edge that is unknown, already withdrawn or another worker's.
+fn link_not_found(link_id: Uuid) -> Response {
+    ApiProblem::new("not_found", format!("link '{link_id}' not found"))
+        .respond(StatusCode::NOT_FOUND)
+        .into_response()
+}
+
 /// `500` — database failure.
 fn db_error(e: &crate::Error) -> Response {
     ApiProblem::new("database_error", format!("{e}"))
@@ -297,7 +305,7 @@ fn publish_in_memory(state: &AppState, link: &EntityLinkModel, kind: EventKind) 
 }
 
 /// The `linked` / `unlinked` envelope for one edge (§4.2).
-fn link_envelope(
+pub(crate) fn link_envelope(
     worker: &Worker,
     link: &EntityLinkModel,
     actor: Option<&str>,
@@ -333,55 +341,84 @@ pub(crate) async fn enqueue_link_event(
     Ok(())
 }
 
+/// The JSON an audit row about an edge holds.
+fn audit_values(edge: &impl Serialize) -> crate::Result<serde_json::Value> {
+    serde_json::to_value(edge)
+        .map_err(|e| crate::Error::internal(format!("failed to serialize edge: {e}")))
+}
+
 /// Upsert an outbound edge and emit its `linked` event on the active
-/// transport (LNK-1). Under `outbox` the upsert and the §4.2 `linked`
-/// envelope are enqueued in one transaction; under `memory` it upserts and
-/// publishes the in-memory dev signal ([`publish_in_memory`]).
+/// transport (LNK-1). The edge, its audit row
+/// and, under `outbox`, the §4.2 `linked` envelope commit in one
+/// transaction; under `memory` the in-memory dev signal
+/// ([`publish_in_memory`]) follows the commit.
+///
+/// The transaction first locks the worker's live row, so nothing is written
+/// for a worker erased or deleted since the caller read it: that is
+/// [`crate::Error::WorkerNotFound`].
 async fn upsert_and_emit(
     state: &AppState,
-    worker: &Worker,
     edge: &NewEdge,
     actor: Option<&str>,
+    ctx: &AuditContext,
 ) -> crate::Result<EntityLinkModel> {
-    match transport() {
-        EventTransport::Memory => {
-            let link = entity_links::upsert(&state.db, edge).await?;
-            publish_in_memory(state, &link, EventKind::Linked);
-            Ok(link)
-        }
-        EventTransport::Outbox => {
-            let mut txn = state.db.begin().await?;
-            let link = entity_links::upsert(&mut *txn, edge).await?;
-            enqueue_link_event(&mut txn, worker, &link, actor, EventKind::Linked).await?;
-            txn.commit().await?;
-            Ok(link)
-        }
+    let transport = transport();
+    let mut txn = state.db.begin().await?;
+    let worker = lock_live(&mut txn, edge.from_pid).await?;
+    let link = entity_links::upsert(&mut *txn, edge).await?;
+    if transport == EventTransport::Outbox {
+        enqueue_link_event(&mut txn, &worker, &link, actor, EventKind::Linked).await?;
     }
+    state
+        .audit_log
+        .log_create_on(
+            &mut *txn,
+            "worker_link",
+            link.id,
+            audit_values(&LinkView::of(&link))?,
+            &self::actor(ctx),
+        )
+        .await?;
+    txn.commit().await?;
+    if transport == EventTransport::Memory {
+        publish_in_memory(state, &link, EventKind::Linked);
+    }
+    Ok(link)
 }
 
 /// Soft-delete an outbound edge and emit its `unlinked` event on the active
-/// transport (LNK-1), mirroring [`upsert_and_emit`].
+/// transport (LNK-1), mirroring [`upsert_and_emit`]. An edge already
+/// withdrawn is `None`, and nothing is written.
 async fn soft_delete_and_emit(
     state: &AppState,
-    worker: &Worker,
-    row: EntityLinkModel,
+    row: &EntityLinkModel,
     actor: Option<&str>,
-) -> crate::Result<EntityLinkModel> {
-    match transport() {
-        EventTransport::Memory => {
-            let deleted = entity_links::soft_delete(&state.db, row).await?;
-            publish_in_memory(state, &deleted, EventKind::Unlinked);
-            Ok(deleted)
-        }
-        EventTransport::Outbox => {
-            let mut txn = state.db.begin().await?;
-            // Capture the edge detail before the row is consumed by the delete.
-            let deleted = entity_links::soft_delete(&mut *txn, row).await?;
-            enqueue_link_event(&mut txn, worker, &deleted, actor, EventKind::Unlinked).await?;
-            txn.commit().await?;
-            Ok(deleted)
-        }
+    ctx: &AuditContext,
+) -> crate::Result<Option<EntityLinkModel>> {
+    let transport = transport();
+    let mut txn = state.db.begin().await?;
+    let worker = lock_live(&mut txn, row.from_pid).await?;
+    let Some(link) = entity_links::soft_delete(&mut *txn, row).await? else {
+        return Ok(None);
+    };
+    if transport == EventTransport::Outbox {
+        enqueue_link_event(&mut txn, &worker, &link, actor, EventKind::Unlinked).await?;
     }
+    state
+        .audit_log
+        .log_delete_on(
+            &mut *txn,
+            "worker_link",
+            link.id,
+            audit_values(&EdgeDetail::of(row))?,
+            &self::actor(ctx),
+        )
+        .await?;
+    txn.commit().await?;
+    if transport == EventTransport::Memory {
+        publish_in_memory(state, &link, EventKind::Unlinked);
+    }
+    Ok(Some(link))
 }
 
 /// Create / upsert an outbound edge from a worker.
@@ -389,9 +426,9 @@ async fn soft_delete_and_emit(
 ///
 /// Loads the worker (`404` if unknown), authorises at the worker-write
 /// level, validates the edge (`422` otherwise), idempotently upserts the
-/// `entity_links` row, emits its `linked` event (LNK-1; durably under the
-/// `outbox` transport), writes a best-effort audit row, and responds `200`
-/// with the stored [`LinkView`].
+/// `entity_links` row with its audit row, emits its `linked` event (LNK-1;
+/// durably under the `outbox` transport), and responds `200` with the stored
+/// [`LinkView`].
 pub async fn create_link(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -434,22 +471,13 @@ pub async fn create_link(
     // transport (durably + atomically under `outbox`; in-memory under
     // `memory`).
     let actor_sub = caller.claims().map(|c| c.sub.as_str());
-    let link = match upsert_and_emit(&state, &worker, &edge, actor_sub).await {
+    let ctx = audit_context_of(&caller, client);
+    let link = match upsert_and_emit(&state, &edge, actor_sub, &ctx).await {
         Ok(row) => row,
+        Err(crate::Error::WorkerNotFound(_)) => return not_found(id),
         Err(e) => return db_error(&e),
     };
-    // Best-effort audit: a link write is a mutation of a worker record.
-    let view = LinkView::of(&link);
-    let ctx = audit_context_of(&caller, client);
-    if let Ok(new_values) = serde_json::to_value(&view)
-        && let Err(e) = state
-            .audit_log
-            .log_create("worker_link", link.id, new_values, &actor(&ctx))
-            .await
-    {
-        tracing::warn!("failed to audit worker link create: {e}");
-    }
-    ok(StatusCode::OK, view).into_response()
+    ok(StatusCode::OK, LinkView::of(&link)).into_response()
 }
 
 /// List a worker's active outbound edges. `GET /api/workers/{id}/links`.
@@ -484,9 +512,9 @@ pub async fn list_links(
 ///
 /// Loads the worker (`404` if unknown), authorises at the worker-delete
 /// level, finds the worker-scoped active edge (`404` if
-/// unknown/withdrawn/other worker), soft-deletes it, emits its `unlinked`
-/// event (LNK-1; durably under the `outbox` transport), writes a
-/// best-effort audit row, and responds `200` with an empty JSON body.
+/// unknown/withdrawn/other worker), soft-deletes it with its audit row,
+/// emits its `unlinked` event (LNK-1; durably under the `outbox` transport),
+/// and responds `200` with an empty JSON body.
 pub async fn delete_link(
     State(state): State<AppState>,
     Path((id, link_id)): Path<(Uuid, Uuid)>,
@@ -503,30 +531,17 @@ pub async fn delete_link(
     }
     let row = match entity_links::find_active(&state.db, worker.id, link_id).await {
         Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiProblem::new("not_found", format!("link '{link_id}' not found"))
-                .respond(StatusCode::NOT_FOUND)
-                .into_response();
-        }
+        Ok(None) => return link_not_found(link_id),
         Err(e) => return db_error(&e),
     };
-    let old_values = serde_json::to_value(EdgeDetail::of(&row)).ok();
     // LNK-1: soft-delete the edge and emit its `unlinked` event on the
     // active transport (durably + atomically under `outbox`).
     let actor_sub = caller.claims().map(|c| c.sub.as_str());
-    match soft_delete_and_emit(&state, &worker, row, actor_sub).await {
-        Ok(deleted) => {
-            let ctx = audit_context_of(&caller, client);
-            if let Some(old_values) = old_values
-                && let Err(e) = state
-                    .audit_log
-                    .log_delete("worker_link", deleted.id, old_values, &actor(&ctx))
-                    .await
-            {
-                tracing::warn!("failed to audit worker link delete: {e}");
-            }
-            ok(StatusCode::OK, json!({})).into_response()
-        }
+    let ctx = audit_context_of(&caller, client);
+    match soft_delete_and_emit(&state, &row, actor_sub, &ctx).await {
+        Ok(Some(_)) => ok(StatusCode::OK, json!({})).into_response(),
+        Ok(None) => link_not_found(link_id),
+        Err(crate::Error::WorkerNotFound(_)) => not_found(id),
         Err(e) => db_error(&e),
     }
 }
@@ -814,7 +829,14 @@ mod tests {
             .await
             .expect("find")
             .expect("active");
-        entity_links::soft_delete(&db, found).await.expect("delete");
+        let withdrawn = entity_links::soft_delete(&db, &found)
+            .await
+            .expect("delete");
+        assert!(withdrawn.is_some());
+        let again = entity_links::soft_delete(&db, &found)
+            .await
+            .expect("repeat");
+        assert!(again.is_none(), "an edge is withdrawn once");
         let after = entity_links::list_all_active(&db, None)
             .await
             .expect("bulk2");
