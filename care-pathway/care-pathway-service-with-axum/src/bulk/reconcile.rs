@@ -143,13 +143,13 @@ mod db_tests {
         job.id
     }
 
-    /// Put a job in `status`, last changed `minutes` ago.
+    /// Put a job in `status`, last changed `minutes` ago on this process's
+    /// clock, which is the one the service stamps and measures with.
     async fn age_job(db: &PgPool, id: Uuid, status: &str, minutes: i32) {
         sqlx::query!(
-            "UPDATE bulk_jobs SET status = $1, updated_at = now() - make_interval(mins => $2)
-             WHERE id = $3",
+            "UPDATE bulk_jobs SET status = $1, updated_at = $2 WHERE id = $3",
             status,
-            minutes,
+            chrono::Utc::now() - chrono::Duration::minutes(i64::from(minutes)),
             id,
         )
         .execute(db)
