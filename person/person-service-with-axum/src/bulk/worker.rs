@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::rest::AppState;
+use crate::api::rest::auth::MaybeAuthUser;
 use crate::bulk::pipeline::{
     ExportParams, ImportOutcome, ImportParams, process_export_job, process_import_stream,
 };
@@ -119,7 +120,10 @@ async fn run_import(state: &AppState, job: &bulk_jobs::Model) -> crate::Result<(
         state.matcher.as_ref(),
         input,
         format,
-        &ImportParams { dry_run },
+        &ImportParams {
+            dry_run,
+            caller: MaybeAuthUser::from_job_param(job.params.get("caller")),
+        },
         &ctx,
     )
     .await?;
@@ -217,6 +221,7 @@ fn export_params_from_json(params: &serde_json::Value, job_format: &str) -> Expo
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(defaults.include_soft_deleted),
         format: BulkFormat::parse(job_format).unwrap_or(defaults.format),
+        caller: MaybeAuthUser::from_job_param(params.get("caller")),
     }
 }
 

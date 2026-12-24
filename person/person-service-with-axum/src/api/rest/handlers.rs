@@ -23,8 +23,8 @@ use uuid::Uuid;
 use authentication_verifier::{Action, MaskPlan};
 
 use super::auth::{
-    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, person_resource_attrs,
-    read_visibility, require_auth,
+    AuthUser, MaybeAuthUser, audit_context_of, authorize_record, authorize_replacement,
+    person_resource_attrs, read_visibility, require_auth,
 };
 use super::links;
 use super::state::AppState;
@@ -392,6 +392,33 @@ pub async fn get_person(
     }
 }
 
+/// Replace the stored person `person.id` names, once `caller` may
+/// ([`authorize_replacement`]). The decision is on the row this locks and
+/// then writes, so an edit committing in between cannot change what it was
+/// about. The inner error is the refusal.
+///
+/// # Errors
+///
+/// [`crate::Error::PersonNotFound`] if the person is not live, or a database
+/// error. Nothing is written then, nor on a refusal.
+pub(crate) async fn replace_person(
+    state: &AppState,
+    caller: &MaybeAuthUser,
+    person: &Person,
+    ctx: &crate::db::AuditContext,
+) -> crate::Result<Result<Person, (StatusCode, String)>> {
+    let mut txn = state.db.begin().await?;
+    let stored = crate::db::repositories::lock_live(&mut txn, person.id).await?;
+    if let Err(refusal) = authorize_replacement(caller, &stored) {
+        return Ok(Err(refusal));
+    }
+    let repo = &state.person_repository;
+    let (saved, after) = repo.update_on(&mut txn, person, ctx).await?;
+    txn.commit().await?;
+    repo.after_commit(after).await;
+    Ok(Ok(saved))
+}
+
 /// Update a person
 #[utoipa::path(
     put,
@@ -403,6 +430,8 @@ pub async fn get_person(
     request_body = Person,
     responses(
         (status = 200, description = "Person updated successfully"),
+        (status = 403, description = "Policy denied writing this record, or masks any of it for the caller"),
+        (status = 404, description = "Person not found"),
         (status = 422, description = "Validation error"),
         (status = 500, description = "Internal server error")
     )
@@ -434,30 +463,10 @@ pub async fn update_person(
     // Ensure ID in path matches payload
     payload.id = id;
 
-    // Record-level ABAC on the *stored* record (e.g. deny modifying a
-    // deceased person's record). Load it first for the resource attrs.
-    match state.person_repository.get_by_id(&id).await {
-        Ok(Some(existing)) => {
-            if let Err((status, reason)) =
-                authorize_record(&caller, Action::Write, &person_resource_attrs(&existing))
-            {
-                return ApiProblem::new("forbidden", reason).respond(status);
-            }
-        }
-        Ok(None) => {
-            let error = ApiProblem::new("not_found", format!("Person with id '{id}' not found"));
-            return error.respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            let error =
-                ApiProblem::new("database_error", format!("Failed to retrieve person: {e}"));
-            return error.respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    }
-
     let ctx = audit_context_of(&caller, client);
-    match state.person_repository.update(&payload, &ctx).await {
-        Ok(person) => {
+    match replace_person(&state, &caller, &payload, &ctx).await {
+        Ok(Err((status, reason))) => ApiProblem::new("forbidden", reason).respond(status),
+        Ok(Ok(person)) => {
             // Update search index
             if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &person).await {
                 crate::metrics::METRICS
@@ -470,6 +479,11 @@ pub async fn update_person(
         }
         Err(crate::Error::Conflict(why)) => {
             ApiProblem::new("conflict", why).respond(StatusCode::CONFLICT)
+        }
+        // Never stored, or deleted or erased by now.
+        Err(crate::Error::PersonNotFound(_)) => {
+            ApiProblem::new("not_found", format!("Person with id '{id}' not found"))
+                .respond(StatusCode::NOT_FOUND)
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to update person: {e}"));
@@ -531,6 +545,11 @@ pub async fn delete_person(
             }
 
             StatusCode::NO_CONTENT.into_response()
+        }
+        // Deleted or erased between the read above and the row lock.
+        Err(crate::Error::PersonNotFound(_)) => {
+            let error = ApiProblem::new("not_found", format!("Person with id '{id}' not found"));
+            error.respond(StatusCode::NOT_FOUND)
         }
         Err(e) => {
             let error = ApiProblem::new("database_error", format!("Failed to delete person: {e}"));
@@ -1159,6 +1178,68 @@ fn merge_duplicate_into_main(
     (merged, transferred)
 }
 
+/// What [`merge_under_lock`] committed.
+struct MergedUnderLock {
+    /// The survivor as stored.
+    merged: Person,
+    /// The duplicate as it stood under the lock.
+    duplicate: Person,
+    /// What the fold took from the duplicate.
+    transferred: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Lock both records, decide on and fold them as they stand under the lock,
+/// and commit the merge. An edit or a policy-relevant change committed before
+/// the lock was granted is therefore folded and decided on, never overwritten
+/// (UPD-3). An early return drops the transaction, which rolls it back.
+async fn merge_under_lock(
+    state: &AppState,
+    caller: &MaybeAuthUser,
+    req: &crate::models::MergeRequest,
+    ctx: &crate::db::AuditContext,
+) -> Result<MergedUnderLock, Response> {
+    let failed = |e: &dyn std::fmt::Display| {
+        ApiProblem::new("database_error", format!("Failed to merge persons: {e}"))
+            .respond(StatusCode::INTERNAL_SERVER_ERROR)
+    };
+    let missing = |which: &str, id: Uuid| {
+        ApiProblem::new("not_found", format!("{which} person {id} not found"))
+            .respond(StatusCode::NOT_FOUND)
+    };
+    let mut txn = state.db.begin().await.map_err(|e| failed(&e))?;
+    let (main, duplicate) = state
+        .person_repository
+        .lock_for_merge(&mut txn, &req.main_person_id, &req.duplicate_person_id)
+        .await
+        .map_err(|e| failed(&e))?;
+    let main = main.ok_or_else(|| missing("Main", req.main_person_id))?;
+    let duplicate = duplicate.ok_or_else(|| missing("Duplicate", req.duplicate_person_id))?;
+
+    // Both records are changed, so the policy must allow it on each.
+    for record in [&main, &duplicate] {
+        authorize_record(caller, Action::Destructive, &person_resource_attrs(record))
+            .map_err(|(status, reason)| ApiProblem::new("forbidden", reason).respond(status))?;
+    }
+
+    let (merged, transferred) = merge_duplicate_into_main(&main, &duplicate);
+    let write = crate::db::repositories::MergeWrite {
+        survivor: &main,
+        duplicate: &duplicate,
+        merged: &merged,
+    };
+    let merged = state
+        .person_repository
+        .merge_on(&mut txn, write, ctx)
+        .await
+        .map_err(|e| failed(&e))?;
+    txn.commit().await.map_err(|e| failed(&e))?;
+    Ok(MergedUnderLock {
+        merged,
+        duplicate,
+        transferred,
+    })
+}
+
 /// Merge two person records
 #[utoipa::path(
     post,
@@ -1179,7 +1260,11 @@ fn merge_duplicate_into_main(
 /// emergency contacts, and tax id; adds a `Replaces` link; updates and
 /// re-indexes main; soft-deletes and de-indexes the duplicate; publishes
 /// a `Merged` event; and returns a [`MergeRecord`](crate::models::MergeRecord)
-/// snapshot of what was transferred. `404` if either id is missing.
+/// snapshot of what was transferred. `404` if either id is missing or no
+/// longer live. The returned survivor is masked as `GET` masks it for this
+/// caller, and is `null` where the policy denies the read; the transferred
+/// values are `null` where the caller's read of either record is masked or
+/// denied.
 pub async fn merge_persons(
     State(state): State<AppState>,
     caller: MaybeAuthUser,
@@ -1198,73 +1283,22 @@ pub async fn merge_persons(
         .respond(StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    // Fetch both persons
-    let main = match state.person_repository.get_by_id(&req.main_person_id).await {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new(
-                "not_found",
-                format!("Main person {} not found", req.main_person_id),
-            )
-            .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new(
-                "database_error",
-                format!("Failed to fetch main person: {e}"),
-            )
-            .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-
-    let duplicate = match state
-        .person_repository
-        .get_by_id(&req.duplicate_person_id)
-        .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => {
-            return ApiProblem::new(
-                "not_found",
-                format!("Duplicate person {} not found", req.duplicate_person_id),
-            )
-            .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new(
-                "database_error",
-                format!("Failed to fetch duplicate person: {e}"),
-            )
-            .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-
-    // Both records are changed, so the policy must allow it on each.
-    for record in [&main, &duplicate] {
-        if let Err((status, reason)) =
-            authorize_record(&caller, Action::Destructive, &person_resource_attrs(record))
-        {
-            return ApiProblem::new("forbidden", reason).respond(status);
-        }
-    }
-
-    // Merge data from duplicate into main
-    let (merged, transferred) = merge_duplicate_into_main(&main, &duplicate);
-
-    // Apply the merge atomically: the survivor's row updates and the
-    // duplicate's soft-delete commit in one transaction, and (under the
-    // outbox transport) a `Merged` + `Deleted` outbox row are enqueued on
-    // that same transaction. The repository also publishes the in-memory
-    // `Merged`/`Deleted` events, so the handler no longer publishes them.
+    // Apply the merge atomically: the survivor's row updates, the
+    // duplicate's soft-delete, the audit rows and (under the outbox
+    // transport) a `Merged` + `Deleted` outbox row commit in one
+    // transaction. The in-memory events follow the commit.
     let ctx = audit_context_of(&caller, client);
-    if let Err(e) = state
+    let MergedUnderLock {
+        merged,
+        duplicate,
+        transferred,
+    } = match merge_under_lock(&state, &caller, &req, &ctx).await {
+        Ok(done) => done,
+        Err(refusal) => return refusal,
+    };
+    state
         .person_repository
-        .merge(&merged, &duplicate.id, &ctx)
-        .await
-    {
-        return ApiProblem::new("database_error", format!("Failed to merge persons: {e}"))
-            .respond(StatusCode::INTERNAL_SERVER_ERROR);
-    }
+        .merge_committed(merged.id, duplicate.id);
 
     // Remove duplicate from search index
     if let Err(e) =
@@ -1284,6 +1318,17 @@ pub async fn merge_persons(
         tracing::warn!("Failed to update search index for merged person: {}", e);
     }
 
+    // The response shows what `GET` would show this caller of the survivor.
+    // The transferred values are the duplicate's as well, so they are
+    // withheld unless both records are open to the caller.
+    let shown = read_visibility(&caller, &merged);
+    let open = |visibility: Option<&Vec<String>>| {
+        visibility.is_some_and(|o| MaskPlan::from_obligations(o).is_empty())
+    };
+    let transferred_data = (open(shown.as_ref())
+        && open(read_visibility(&caller, &duplicate).as_ref()))
+    .then_some(serde_json::Value::Object(transferred));
+
     // Create merge record
     let merge_record = crate::models::MergeRecord {
         id: Uuid::new_v4(),
@@ -1293,13 +1338,15 @@ pub async fn merge_persons(
         merged_by: req.merged_by,
         merge_reason: req.merge_reason,
         match_score: None,
-        transferred_data: Some(serde_json::Value::Object(transferred)),
+        transferred_data,
         merged_at: Utc::now(),
     };
 
     let response = crate::models::MergeResponse {
         merge_record,
-        main_person: merged,
+        main_person: shown.map(|obligations| {
+            crate::privacy::mask_person_with_obligations(&merged, &obligations, false)
+        }),
     };
 
     ok(StatusCode::OK, response)
@@ -2097,6 +2144,12 @@ pub async fn get_person_audit_logs(
 /// verifying, because redaction preserves each row's stored hash and
 /// linkage (see [`crate::compliance::erasure`]).
 ///
+/// It also deletes the published `event_outbox` rows about the person and
+/// blanks the name in the unpublished ones, which still ship. It does
+/// **not** cascade to merged records: `also_held_by` in the outcome lists
+/// every other record connected to this one by merges that is not erased,
+/// and the erasure is complete only when the caller has erased each.
+///
 /// This is **not** the soft delete. `DELETE /{id}` retires a record and
 /// keeps its data; this destroys the data and is irreversible — which is
 /// why it is a **destructive** action under ABAC
@@ -2164,6 +2217,8 @@ pub async fn erase_person(
         .respond(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
+    outcome.announce(id, state.event_publisher.as_ref());
+
     // The search index holds a copy of the personal data, so an erasure
     // that leaves it indexed has not erased anything a search can reach.
     // A failure here is logged rather than fatal: the durable data is
@@ -2189,7 +2244,10 @@ pub async fn erase_person(
 /// Gated by the same record-level authorization as reading the record:
 /// learning who a record was disclosed to reveals that the record
 /// exists, so the accounting cannot be more open than the record it
-/// describes.
+/// describes. Like the per-person audit trail, it answers for a
+/// soft-deleted or erased person, decides an id with no stored row as a
+/// destructive action, and withholds `old_values` / `new_values` under any
+/// `mask` obligation.
 ///
 /// The response states whether read-auditing is switched on. Without
 /// that caveat the endpoint is actively misleading: with
@@ -2207,7 +2265,6 @@ pub async fn erase_person(
     responses(
         (status = 200, description = "Accounting of disclosures"),
         (status = 403, description = "Policy denied reading this record"),
-        (status = 404, description = "Person not found"),
         (status = 500, description = "Database error")
     )
 )]
@@ -2220,30 +2277,26 @@ pub async fn get_person_disclosures(
     let limit = params.limit.min(500);
 
     // Concealment first: an unauthorised caller must not learn the record
-    // exists by asking for its disclosure history.
-    let record = match state.person_repository.get_by_id(&id).await {
-        Ok(Some(record)) => record,
-        Ok(None) => {
-            return ApiProblem::new("not_found", format!("Person with id '{id}' not found"))
-                .respond(StatusCode::NOT_FOUND);
-        }
-        Err(e) => {
-            return ApiProblem::new("database_error", format!("Failed to retrieve person: {e}"))
-                .respond(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+    // exists by asking for its disclosure history. The decision is on the
+    // stored row, so the accounting outlives a soft delete (UPD-6).
+    let obligations = match authorize_stored(&state, &caller, Action::Read, id).await {
+        Ok(obligations) => obligations,
+        Err(refusal) => return refusal,
     };
-    if let Err((status, reason)) =
-        authorize_record(&caller, Action::Read, &person_resource_attrs(&record))
-    {
-        return ApiProblem::new("forbidden", reason).respond(status);
-    }
+    let withhold = !MaskPlan::from_obligations(&obligations).is_empty();
 
     match state
         .audit_log
         .disclosures_for_entity(id, u64::try_from(limit).unwrap_or(0))
         .await
     {
-        Ok(rows) => {
+        Ok(mut rows) => {
+            if withhold {
+                for row in &mut rows {
+                    row.old_values = None;
+                    row.new_values = None;
+                }
+            }
             let auditing = crate::compliance::audit_reads();
             ok(
                 StatusCode::OK,

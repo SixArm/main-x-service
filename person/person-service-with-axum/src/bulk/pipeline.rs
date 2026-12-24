@@ -33,10 +33,10 @@
 //! **Export**: honour the person list/search filter, streaming matching
 //! records to a JSONL or CSV buffer per the job's [`BulkFormat`]. By
 //! default (the [`MaskingProfile::Masked`] profile) every record is run
-//! through [`crate::privacy::mask_person`] before encoding, so a bulk
-//! export never reveals more than the masked read view (§8); the
-//! privileged [`MaskingProfile::Full`] profile leaves records unmasked
-//! and is gated at the handler.
+//! through the masked read view before encoding (§8); the privileged
+//! [`MaskingProfile::Full`] profile adds no masking and is gated at the
+//! handler. Under either, a record its submitter may not read is left out
+//! and one masked for it is masked.
 //!
 //! Deferred (noted, not built): Parquet; a real soft-deleted-record
 //! export query (`include_soft_deleted = true` is rejected as
@@ -46,11 +46,13 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::Result;
+use crate::api::rest::auth::{MaybeAuthUser, authorize_replacement, read_visibility};
 use crate::db::PersonRepository;
+use crate::db::repositories::lock_live;
 use crate::db::review_queue::{self, NewReviewItem};
 use crate::matching::PersonMatcher;
 use crate::models::Person;
-use crate::privacy::mask_person;
+use crate::privacy::mask_person_with_obligations;
 use crate::search::{SearchEngine, index_off_runtime};
 use std::sync::Arc;
 
@@ -66,6 +68,10 @@ pub struct ImportParams {
     /// Validate + classify but commit nothing (§4). Counts reflect the
     /// would-be result; no records are written.
     pub dry_run: bool,
+    /// Who submitted the job, for the record-level decision on each person
+    /// a row would replace. With `PERSON_REQUIRE_AUTH` on, no caller means
+    /// every such row is refused.
+    pub caller: MaybeAuthUser,
 }
 
 /// The reconciled outcome of an import run. Invariant:
@@ -117,6 +123,10 @@ pub struct ExportParams {
     /// (the operator/spreadsheet format). Defaults to
     /// [`BulkFormat::Jsonl`].
     pub format: BulkFormat,
+    /// Who submitted the job, for the record-level read decision on each
+    /// person. With `PERSON_REQUIRE_AUTH` on, no caller means nothing is
+    /// exported.
+    pub caller: MaybeAuthUser,
 }
 
 impl Default for ExportParams {
@@ -128,6 +138,7 @@ impl Default for ExportParams {
             masking_profile: MaskingProfile::Masked,
             format: BulkFormat::Jsonl,
             include_soft_deleted: false,
+            caller: MaybeAuthUser::default(),
         }
     }
 }
@@ -153,16 +164,31 @@ pub fn clamp_export_limit(requested: u64) -> u64 {
     requested.min(crate::bulk::MAX_EXPORT_ROWS)
 }
 
-/// Apply the export masking profile to a batch of records (§8): the
-/// default [`MaskingProfile::Masked`] runs each record through
-/// [`mask_person`]; [`MaskingProfile::Full`] returns them unchanged. Pure
-/// and DB-free so it is unit-testable without a database.
+/// Reduce a batch of records to what `caller` may export (§8). A record its
+/// `GET /{id}` would refuse is left out, and one masked for it is masked,
+/// whatever the profile. The default [`MaskingProfile::Masked`] masks every
+/// record; [`MaskingProfile::Full`] adds no masking of its own.
 #[must_use]
-pub fn apply_masking(records: Vec<Person>, masking_profile: MaskingProfile) -> Vec<Person> {
-    match masking_profile {
-        MaskingProfile::Full => records,
-        MaskingProfile::Masked => records.iter().map(mask_person).collect(),
-    }
+pub fn apply_masking(
+    records: &[Person],
+    masking_profile: MaskingProfile,
+    caller: &MaybeAuthUser,
+) -> Vec<Person> {
+    let mask_all = !masking_profile.is_full();
+    records
+        .iter()
+        .filter_map(|person| {
+            let obligations = read_visibility(caller, person)?;
+            Some(mask_person_with_obligations(person, &obligations, mask_all))
+        })
+        .collect()
+}
+
+/// Whether `caller` may replace the stored person `existing`: the decision
+/// `PUT /{id}` takes, which refuses a caller the record is masked for too.
+/// Always, while `PERSON_REQUIRE_AUTH` is off.
+fn may_replace(caller: &MaybeAuthUser, existing: &Person) -> bool {
+    authorize_replacement(caller, existing).is_ok()
 }
 
 /// Look up the non-deleted person owning an identifier `(system, value)`,
@@ -229,29 +255,39 @@ fn stable_key_lock_string(key: &StableKey) -> String {
 ///
 /// One transaction takes `pg_advisory_xact_lock(hashtext(key))`, then the
 /// lookup and the create/update run **on it** ([`PersonRepository::create_on`]
-/// / [`PersonRepository::update_on`]), so the row, its digests and its
-/// outbox row commit together with the lock still held, and a second
-/// importer of the same key blocks until then and upserts the row it
-/// finds. The in-memory event and the audit row follow the commit
+/// / [`PersonRepository::update_on`]), so the row, its digests, its
+/// outbox row and its audit row commit together with the lock still held,
+/// and a second importer of the same key blocks until then and upserts the
+/// row it finds. The in-memory event follows the commit
 /// ([`PersonRepository::after_commit`]).
 ///
 /// PE-B1: the write used to run through `repo.create` / `repo.update`,
 /// each taking a pooled connection of its own while this one held the
 /// lock, so an import needed a pool of at least two and deadlocked on
-/// one. Now one upsert uses one connection. Returns `(saved, was_upsert)`.
+/// one. Now one upsert uses one connection.
+///
+/// Returns `(saved, was_upsert)`, or `None` when `caller` may not write the
+/// stored record the row would replace ([`may_replace`]); nothing is written
+/// then. The decision is on the locked row, so an edit committing in between
+/// cannot change what it was about.
 async fn import_upsert_locked(
     db: &PgPool,
     repo: &dyn PersonRepository,
     person: &mut Person,
+    caller: &MaybeAuthUser,
     ctx: &crate::db::AuditContext,
-) -> Result<(Person, bool)> {
+) -> Result<Option<(Person, bool)>> {
     let key = resolve_stable_key(person);
     let mut txn = db.begin().await?;
     crate::db::bulk_jobs::lock_stable_key(&mut txn, &stable_key_lock_string(&key)).await?;
 
     // On an error the transaction drops and rolls back, releasing the lock.
     let (saved, was_upsert, after) =
-        if let Some(existing) = find_existing(&mut txn, repo, person).await? {
+        if let Some(found) = find_existing(&mut txn, repo, person).await? {
+            let existing = lock_live(&mut txn, found.id).await?;
+            if !may_replace(caller, &existing) {
+                return Ok(None);
+            }
             // Upsert in place: keep the existing record's pid so the stable
             // key maps to one record across re-imports and concurrent
             // importers.
@@ -267,7 +303,7 @@ async fn import_upsert_locked(
         };
     txn.commit().await?;
     repo.after_commit(after).await;
-    Ok((saved, was_upsert))
+    Ok(Some((saved, was_upsert)))
 }
 
 /// One decoded import row, format-agnostic — the shape [`decode_import_rows`]
@@ -581,6 +617,10 @@ pub async fn process_import_stream(
                 Err(e) => Err(e.into()),
             };
             match existing {
+                Ok(Some(existing)) if !may_replace(&params.caller, &existing) => {
+                    outcome.errors.push(ErrorRow::forbidden(row_number));
+                    outcome.rows_errored += 1;
+                }
                 Ok(existing) => {
                     if existing.is_some() {
                         outcome.rows_upserted += 1;
@@ -600,8 +640,12 @@ pub async fn process_import_stream(
 
         // SEC-B3: find + create/update under a stable-key advisory lock so
         // concurrent importers of the same key produce exactly one record.
-        match import_upsert_locked(db, repo, &mut person, ctx).await {
-            Ok((saved, was_upsert)) => {
+        match import_upsert_locked(db, repo, &mut person, &params.caller, ctx).await {
+            Ok(None) => {
+                outcome.errors.push(ErrorRow::forbidden(row_number));
+                outcome.rows_errored += 1;
+            }
+            Ok(Some((saved, was_upsert))) => {
                 if let Err(e) = index_off_runtime(search, &saved).await {
                     tracing::warn!("bulk import: failed to index person {}: {}", saved.id, e);
                 }
@@ -678,7 +722,7 @@ pub async fn process_export_job(
         repo.list_active(clamp_export_limit(params.limit), params.offset)
             .await?
     };
-    let records = apply_masking(records, params.masking_profile);
+    let records = apply_masking(&records, params.masking_profile, &params.caller);
     let rows = u64::try_from(records.len()).unwrap_or(u64::MAX);
     let bytes = match params.format {
         BulkFormat::Jsonl => jsonl::encode(&records)?,
@@ -962,7 +1006,10 @@ mod db_tests {
             &matcher(),
             &input,
             BulkFormat::Jsonl,
-            &ImportParams { dry_run: true },
+            &ImportParams {
+                dry_run: true,
+                ..ImportParams::default()
+            },
             &AuditContext::default(),
         )
         .await
@@ -1430,6 +1477,7 @@ mod db_tests {
 #[cfg(test)]
 mod unit_tests {
     use super::{ExportParams, MaskingProfile, apply_masking, export_requires_elevation};
+    use crate::api::rest::auth::MaybeAuthUser;
     use crate::models::{Gender, HumanName, Person};
 
     fn person_with_tax(tax: &str) -> Person {
@@ -1452,14 +1500,14 @@ mod unit_tests {
     fn masking_applies_for_masked_and_skips_for_full() {
         let people = vec![person_with_tax("123-45-6789")];
 
-        let masked = apply_masking(people.clone(), MaskingProfile::Masked);
+        let masked = apply_masking(&people, MaskingProfile::Masked, &MaybeAuthUser::default());
         assert_eq!(
             masked[0].tax_id.as_deref(),
             Some("***-**-6789"),
             "Masked profile redacts the tax id"
         );
 
-        let full = apply_masking(people, MaskingProfile::Full);
+        let full = apply_masking(&people, MaskingProfile::Full, &MaybeAuthUser::default());
         assert_eq!(
             full[0].tax_id.as_deref(),
             Some("123-45-6789"),

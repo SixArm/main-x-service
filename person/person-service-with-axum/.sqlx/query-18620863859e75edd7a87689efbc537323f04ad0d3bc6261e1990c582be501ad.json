@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE review_queue SET score_breakdown = NULL, evidence = NULL\n         WHERE (record_id_a = $1 OR record_id_b = $1)\n           AND (score_breakdown IS NOT NULL OR evidence IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "18620863859e75edd7a87689efbc537323f04ad0d3bc6261e1990c582be501ad"
+}

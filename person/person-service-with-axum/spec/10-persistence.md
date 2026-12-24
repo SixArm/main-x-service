@@ -28,7 +28,9 @@ rules, from the family's `spec/tech-stack/index.md` §5.2:
 - **Transactions.** A helper that runs several statements takes
   `&mut PgConnection` or an `axa::sqlx::Db`, so it runs inside the
   caller's transaction. A create's or update's child rows, its digest
-  stamp and its `event_outbox` row commit with the `persons` row; a
+  stamp, its `event_outbox` row and its audit row commit with the
+  `persons` row, as a soft delete's do; a link write's edge, outbox row and
+  audit row commit together, under the person's row lock; a
   merge's row locks, survivor update, duplicate soft delete, both outbox
   rows and both audit rows commit together; an erasure commits whole.
   The audit chain's advisory lock, head read and insert run on one
@@ -124,7 +126,7 @@ never read by the matcher (the partition rule, §5.1).
 
 A person merge moves the merged record's live edges to the survivor in the
 merge transaction ([cross-service linking §5.3](../../../agents/share/cross-service-linking.md)).
-Each move or withdrawal is audited, and emits `linked` or `unlinked`
+Each move or withdrawal is audited in that transaction, and emits `linked` or `unlinked`
 under the `outbox` transport.
 
 ### 10.5 Bulk import / export — `bulk_jobs`
@@ -152,6 +154,8 @@ is queued). See
 
 Person-specific notes:
 
+- `params.caller` holds the submitter's claims, for the record-level
+  decisions of §9.2.
 - **Idempotency** is anchored on the §9.2 stable keys (scheme-scoped
   national/health identifier or `pid`): re-submitting a file re-upserts the
   same rows to the same state.

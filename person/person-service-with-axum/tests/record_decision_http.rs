@@ -63,12 +63,15 @@ fn mint(kid: &str, attrs: &Value) -> String {
 }
 
 /// An inactive person is closed to everyone but the records office; a
-/// deceased one is masked for everyone else, its name included.
+/// deceased one is masked for everyone else, its name included. The merge
+/// desk may merge what it may not read.
 fn policy() -> Value {
     json!({
         "rules": [
             { "effect": "allow", "actions": ["*"], "when": { "dept": ["records"] } },
             { "effect": "deny", "actions": ["*"], "when": { "resource.active": ["false"] } },
+            { "effect": "deny", "actions": ["read"], "when": { "dept": ["merging"] } },
+            { "effect": "allow", "actions": ["destructive"], "when": { "dept": ["merging"] } },
             { "effect": "allow", "actions": ["read"],
               "when": { "resource.deceased": ["true"] },
               "obligations": ["mask", "mask:identity"] },
@@ -159,6 +162,105 @@ impl Checks {
     }
 }
 
+/// The merge response shows the caller what `GET` would, and no more; and the
+/// decision is on the records as they stand when the merge writes them.
+async fn check_merges(checks: &mut Checks, state: &AppState, app: &Router, kid: &str) {
+    let admin = mint(kid, &json!({ "access": ["admin"] }));
+    let desk = mint(kid, &json!({ "dept": ["merging"] }));
+    let uri = "/api/persons/merge";
+    let main = seed(state, true, false).await;
+    let deceased = seed(state, true, true).await;
+    let mut spares = Vec::new();
+    for _ in 0..4 {
+        spares.push(seed(state, true, false).await);
+    }
+    let merge = |main: Uuid, duplicate: Uuid| {
+        Some(json!({ "main_person_id": main, "duplicate_person_id": duplicate }))
+    };
+
+    let (status, got) = call(app, &admin, "POST", uri, merge(main, spares[0])).await;
+    checks.holds("an open merge", status == StatusCode::OK);
+    checks.holds("is shown whole", got["main_person"]["tax_id"] == TAX_ID);
+    checks.holds(
+        "with what it moved",
+        got["merge_record"]["transferred_data"].is_object(),
+    );
+
+    let (status, got) = call(app, &admin, "POST", uri, merge(deceased, spares[1])).await;
+    checks.holds("a merge into a masked record", status == StatusCode::OK);
+    checks.holds("is masked", !got.to_string().contains(TAX_ID));
+    checks.holds(
+        "by group too",
+        got["main_person"]["name"]["family"] == "***",
+    );
+    checks.holds(
+        "without what it moved",
+        got["merge_record"]["transferred_data"].is_null(),
+    );
+
+    let (status, got) = call(app, &admin, "POST", uri, merge(main, deceased)).await;
+    checks.holds("a merge of a masked duplicate", status == StatusCode::OK);
+    checks.holds(
+        "withholds what it moved",
+        got["merge_record"]["transferred_data"].is_null(),
+    );
+
+    let (status, got) = call(app, &desk, "POST", uri, merge(main, spares[2])).await;
+    checks.holds(
+        "a merge by a caller who may not read",
+        status == StatusCode::OK,
+    );
+    checks.holds("shows no record", got["main_person"].is_null());
+    checks.holds(
+        "nor what it moved",
+        got["merge_record"]["transferred_data"].is_null(),
+    );
+    checks.holds(
+        "but says what was merged",
+        got["merge_record"]["main_person_id"] == main.to_string(),
+    );
+
+    // The duplicate is closed to the caller while the merge waits for it.
+    let mut closing = state.db.begin().await.unwrap();
+    sqlx::query("UPDATE persons SET active = FALSE WHERE id = $1")
+        .bind(spares[3])
+        .execute(&mut *closing)
+        .await
+        .unwrap();
+    let merging = tokio::spawn({
+        let app = app.clone();
+        let body = merge(main, spares[3]);
+        async move { call(&app, &admin, "POST", uri, body).await }
+    });
+    let mut blocked = 0_i64;
+    for _ in 0..500 {
+        blocked = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    checks.holds("the merge waited for the change", blocked > 0);
+    closing.commit().await.unwrap();
+    let got = merging.await.unwrap();
+    checks.status(
+        "merge of a duplicate closed meanwhile",
+        &got,
+        StatusCode::FORBIDDEN,
+    );
+
+    let conn = common::db().await;
+    for id in spares.into_iter().chain([main, deceased]) {
+        common::purge_record(&conn, id).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires PostgreSQL (DB_URL); run with `cargo test --test record_decision_http -- --ignored`"]
 async fn every_route_about_a_record_takes_its_decision() {
@@ -198,7 +300,7 @@ async fn every_route_about_a_record_takes_its_decision() {
         checks.status("GET", &got, wanted);
     }
 
-    for route in ["export", "masked", "audit"] {
+    for route in ["export", "masked", "audit", "audit/disclosures"] {
         for (name, id, wanted) in [
             ("open", open, OK),
             ("closed", closed, FORBIDDEN),
@@ -250,6 +352,18 @@ async fn every_route_about_a_record_takes_its_decision() {
     let got = call(&app, &admin, "GET", &uri, None).await;
     checks.status("audit of an unknown id, admin", &got, OK);
 
+    // So does the accounting of disclosures.
+    for (who, token, id, wanted) in [
+        ("deleted closed, admin", &admin, retired, FORBIDDEN),
+        ("deleted closed, allowed", &office, retired, OK),
+        ("unknown, reader", &reader, unknown, FORBIDDEN),
+        ("unknown, admin", &admin, unknown, OK),
+    ] {
+        let uri = format!("/api/persons/{id}/audit/disclosures");
+        let got = call(&app, token, "GET", &uri, None).await;
+        checks.status(&format!("disclosures, {who}"), &got, wanted);
+    }
+
     // The lists that span records.
     for uri in ["/api/audit/recent", "/api/audit/user?user_id=nobody"] {
         let got = call(&app, &reader, "GET", uri, None).await;
@@ -269,6 +383,8 @@ async fn every_route_about_a_record_takes_its_decision() {
     checks.status("merge into a closed record", &got, FORBIDDEN);
     let got = call(&app, &admin, "POST", uri, merge(open, other)).await;
     checks.status("merge two open records", &got, OK);
+
+    check_merges(&mut checks, &state, &app, &kid).await;
 
     // Erasure decides on the stored row, deleted or not.
     for (name, id) in [("closed", closed), ("deleted closed", retired)] {

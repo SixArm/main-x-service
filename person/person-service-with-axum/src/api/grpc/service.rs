@@ -471,7 +471,12 @@ impl proto::person_service_server::PersonService for PersonGrpcService {
             .person_repository
             .delete(&id, &ctx)
             .await
-            .map_err(|e| Status::internal(format!("failed to delete person: {e}")))?;
+            .map_err(|e| match e {
+                crate::Error::PersonNotFound(_) => {
+                    Status::not_found(format!("person '{id}' not found"))
+                }
+                e => Status::internal(format!("failed to delete person: {e}")),
+            })?;
         if let Err(e) =
             crate::search::delete_off_runtime(&self.state.search_engine, &id.to_string()).await
         {

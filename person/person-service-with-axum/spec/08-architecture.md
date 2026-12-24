@@ -92,13 +92,14 @@ through `App::boot_test`.
 ### 8.5 Data flow
 
 **Create:** HTTP POST → Validation → Duplicate detection → Repository
-INSERT → Search Index → Event Publish → Audit Log → Response.
+INSERT and audit row → commit → Event Publish → Search Index → Response.
 
 **Match:** HTTP POST → Search engine (blocking candidates) → Repository
 GET → `Matcher::find_matches` → score + classify → Response.
 
-**Merge:** HTTP POST → fetch both → transfer data → update main →
-soft-delete duplicate → update index → publish `Merged` → Response.
+**Merge:** HTTP POST → lock both, then read them → authorize → transfer data
+→ update main → soft-delete duplicate → audit → commit → publish `Merged` →
+update index → Response, masked for the caller.
 
 **Multi-replica search catch-up (`SEARCH-1`):** Inline handlers update the
 receiving replica's local Tantivy index synchronously (serialized via

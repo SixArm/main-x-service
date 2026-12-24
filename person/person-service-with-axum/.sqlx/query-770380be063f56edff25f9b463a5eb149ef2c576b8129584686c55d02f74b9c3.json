@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM person_links\n                 WHERE person_id = $1 AND link_type NOT IN ('replaces', 'replaced_by')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "770380be063f56edff25f9b463a5eb149ef2c576b8129584686c55d02f74b9c3"
+}

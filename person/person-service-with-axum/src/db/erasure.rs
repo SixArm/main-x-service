@@ -7,10 +7,12 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::models::{EntityLinkRaw, entity_links};
 use crate::Result;
 
-/// Whether `persons` holds `id`, and if so whether it is active, **locking
-/// the row** until the caller's transaction ends.
+/// Whether `persons` holds `id`, and if so whether it is active and whether
+/// it is live (not deleted), **locking the row** until the caller's
+/// transaction ends.
 ///
 /// An erasure calls this first. It then waits for any update in flight, so the
 /// rows that update inserts are there to be deleted, and no later writer can
@@ -19,11 +21,14 @@ use crate::Result;
 /// # Errors
 ///
 /// When the query fails.
-pub async fn person_activity(conn: &mut PgConnection, id: Uuid) -> Result<Option<bool>> {
-    let active = sqlx::query_scalar!("SELECT active FROM persons WHERE id = $1 FOR UPDATE", id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    Ok(active)
+pub async fn person_activity(conn: &mut PgConnection, id: Uuid) -> Result<Option<(bool, bool)>> {
+    let row = sqlx::query!(
+        r#"SELECT active, deleted_at IS NULL AS "live!" FROM persons WHERE id = $1 FOR UPDATE"#,
+        id,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|r| (r.active, r.live)))
 }
 
 /// Delete every row of one person-owned child `table` (each keyed by
@@ -67,9 +72,15 @@ pub async fn delete_child_rows(conn: &mut PgConnection, table: &str, id: Uuid) -
                 .await?
         }
         "person_links" => {
-            sqlx::query!("DELETE FROM person_links WHERE person_id = $1", id)
-                .execute(&mut *conn)
-                .await?
+            // The merge links stay: they name record ids only, and they are
+            // how a later erasure finds the other records of the merge.
+            sqlx::query!(
+                "DELETE FROM person_links
+                 WHERE person_id = $1 AND link_type NOT IN ('replaces', 'replaced_by')",
+                id
+            )
+            .execute(&mut *conn)
+            .await?
         }
         "person_match_scores" => {
             sqlx::query!("DELETE FROM person_match_scores WHERE person_id = $1", id)
@@ -170,20 +181,117 @@ pub async fn insert_tombstone_name(conn: &mut PgConnection, id: Uuid, family: &s
     Ok(())
 }
 
-/// Withdraw every live cross-service link from `id`, returning how many.
+/// Every other record connected to `id` by merges, at any distance and in
+/// both directions, that is not itself erased. Each may hold data copied
+/// from `id`. An erased record between two others is walked through.
 ///
 /// # Errors
 ///
-/// When the update fails.
-pub async fn withdraw_links(conn: &mut PgConnection, id: Uuid) -> Result<u64> {
-    let done = sqlx::query!(
-        "UPDATE entity_links SET deleted_at = NOW()
-         WHERE from_pid = $1 AND deleted_at IS NULL",
+/// When the query fails.
+pub async fn also_held_by(conn: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
+    let ids = sqlx::query_scalar!(
+        "WITH RECURSIVE held(id) AS (
+             SELECT $1::uuid
+             UNION
+             SELECT CASE WHEN l.person_id = h.id THEN l.other_person_id ELSE l.person_id END
+             FROM held h
+             JOIN person_links l ON l.person_id = h.id OR l.other_person_id = h.id
+             WHERE l.link_type IN ('replaces', 'replaced_by')
+         )
+         SELECT p.id FROM held JOIN persons p ON p.id = held.id
+         WHERE p.id <> $1 AND p.erased_at IS NULL
+         ORDER BY p.id",
+        id,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids)
+}
+
+/// Clear `event_outbox` of the person `id`, returning how many rows were
+/// changed or deleted. An unpublished event still ships, with `name` for the
+/// person's name and without the free-text `role` of a link event; a
+/// published one is deleted.
+///
+/// The unpublished rows go first. A row the relay publishes meanwhile is then
+/// caught by the delete.
+///
+/// # Errors
+///
+/// When a statement fails.
+pub async fn clear_outbox(conn: &mut PgConnection, id: Uuid, name: &str) -> Result<u64> {
+    let blanked = sqlx::query!(
+        "UPDATE event_outbox
+         SET payload = jsonb_set(jsonb_set(payload, '{data,role}', 'null', false),
+                                 '{name}', to_jsonb($2::text))
+         WHERE entity_pid = $1 AND published_at IS NULL",
+        id,
+        name,
+    )
+    .execute(&mut *conn)
+    .await?;
+    let deleted = sqlx::query!(
+        "DELETE FROM event_outbox WHERE entity_pid = $1 AND published_at IS NOT NULL",
         id,
     )
     .execute(&mut *conn)
     .await?;
-    Ok(done.rows_affected())
+    Ok(blanked.rows_affected() + deleted.rows_affected())
+}
+
+/// Drop what the review queue recorded about how the person `id` compares
+/// with others. The pair, its score and its decision stay.
+///
+/// # Errors
+///
+/// When the update fails.
+pub async fn clear_review_evidence(conn: &mut PgConnection, id: Uuid) -> Result<()> {
+    sqlx::query!(
+        "UPDATE review_queue SET score_breakdown = NULL, evidence = NULL
+         WHERE (record_id_a = $1 OR record_id_b = $1)
+           AND (score_breakdown IS NOT NULL OR evidence IS NOT NULL)",
+        id,
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Blank the free-text `role` of every cross-service link from `id`, live or
+/// withdrawn, and return the links' ids, under which their audit rows are
+/// filed.
+///
+/// # Errors
+///
+/// When the update fails.
+pub async fn blank_link_roles(conn: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
+    let ids = sqlx::query_scalar!(
+        "UPDATE entity_links SET role = NULL WHERE from_pid = $1 RETURNING id",
+        id,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids)
+}
+
+/// Withdraw every live cross-service link from `id` and blank its free-text
+/// `role`, returning those withdrawn.
+///
+/// # Errors
+///
+/// When the update fails.
+pub async fn withdraw_links(conn: &mut PgConnection, id: Uuid) -> Result<Vec<entity_links::Model>> {
+    let rows = sqlx::query_as!(
+        EntityLinkRaw,
+        "UPDATE entity_links SET deleted_at = NOW(), role = NULL
+         WHERE from_pid = $1 AND deleted_at IS NULL
+         RETURNING id, from_pid, kind, to_ref, role, confidence, provenance,
+                   valid_from, valid_to, created_at, deleted_at",
+        id,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 /// Each `find_*` below takes `only`: `None` selects candidates, and `Some`

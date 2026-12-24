@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE entity_links SET deleted_at = $2\n         WHERE id = $1\n         RETURNING id, from_pid, kind, to_ref, role, confidence, provenance, valid_from,\n                   valid_to, created_at, deleted_at",
+  "query": "UPDATE entity_links SET deleted_at = NOW(), role = NULL\n         WHERE from_pid = $1 AND deleted_at IS NULL\n         RETURNING id, from_pid, kind, to_ref, role, confidence, provenance,\n                   valid_from, valid_to, created_at, deleted_at",
   "describe": {
     "columns": [
       {
@@ -127,8 +127,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -145,5 +144,5 @@
       true
     ]
   },
-  "hash": "93f978f1b49d6bdb5efa4996e91ea6573c7a50fc2146174bdd2211722d3944aa"
+  "hash": "16360766b40792a71f5c16bd93fc9d1ca9ddaf24fd92efefdebcf695dc04fa59"
 }

@@ -132,6 +132,11 @@ pub trait EventProducer: Send + Sync {
     /// Returns an error if the underlying transport fails to accept the
     /// event.
     fn publish(&self, event: PersonEvent) -> Result<()>;
+
+    /// Drop the personal data of the erased person `id` from whatever this
+    /// producer still holds. A producer that keeps no event has nothing to
+    /// do.
+    fn forget(&self, _id: Uuid) {}
 }
 
 pub use producer::InMemoryEventPublisher;

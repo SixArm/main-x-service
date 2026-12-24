@@ -36,6 +36,7 @@ use crate::api::rest::AppState;
 use crate::api::rest::auth::{
     MaybeAuthUser, audit_context_of, authorize_record, person_resource_attrs, read_visibility,
 };
+use crate::api::rest::handlers::replace_person;
 use crate::compliance::disclosure::{self, AccessContext};
 use authentication_verifier::Action;
 
@@ -240,27 +241,31 @@ fn validation_refusal(person: &crate::models::Person) -> Option<Response> {
     })
 }
 
-/// The record-level decision a write takes before it touches the row, as
-/// `PUT` / `DELETE /api/persons/{id}` take it (SEC-G10): load the stored
-/// person (`404` if there is none) and authorise `action` on its
+/// A refused record-level decision, as an `OperationOutcome`.
+fn refusal((status, reason): (StatusCode, String)) -> Response {
+    let code = if status == StatusCode::UNAUTHORIZED {
+        "login"
+    } else {
+        "forbidden"
+    };
+    fhir_error(status, code, &reason)
+}
+
+/// The record-level decision a delete takes before it touches the row, as
+/// `DELETE /api/persons/{id}` takes it (SEC-G10): load the stored
+/// person (`404` if there is none) and authorise the delete on its
 /// attributes, so a `resource.*` policy holds on the FHIR surface too.
-async fn authorize_stored_write(
+async fn authorize_stored_delete(
     state: &AppState,
     id: Uuid,
     caller: &MaybeAuthUser,
-    action: Action,
 ) -> Result<(), Box<Response>> {
     let decision: Result<(), Response> = match state.person_repository.get_by_id(&id).await {
-        Ok(Some(existing)) => authorize_record(caller, action, &person_resource_attrs(&existing))
-            .map(|_| ())
-            .map_err(|(status, reason)| {
-                let code = if status == StatusCode::UNAUTHORIZED {
-                    "login"
-                } else {
-                    "forbidden"
-                };
-                fhir_error(status, code, &reason)
-            }),
+        Ok(Some(existing)) => {
+            authorize_record(caller, Action::Delete, &person_resource_attrs(&existing))
+                .map(|_| ())
+                .map_err(refusal)
+        }
         Ok(None) => Err(fhir_json(
             StatusCode::NOT_FOUND,
             &FhirOperationOutcome::not_found("Patient", &id.to_string()),
@@ -363,13 +368,11 @@ pub async fn update_fhir_patient(
     if let Some(refused) = validation_refusal(&person) {
         return refused;
     }
-    if let Err(refused) = authorize_stored_write(&state, id, &caller, Action::Write).await {
-        return *refused;
-    }
     person.id = id;
     let ctx = audit_context_of(&caller, client);
-    match state.person_repository.update(&person, &ctx).await {
-        Ok(updated) => {
+    match replace_person(&state, &caller, &person, &ctx).await {
+        Ok(Err(refused)) => refusal(refused),
+        Ok(Ok(updated)) => {
             if let Err(e) = crate::search::index_off_runtime(&state.search_engine, &updated).await {
                 crate::metrics::METRICS
                     .person_search_index_failures_total
@@ -379,6 +382,11 @@ pub async fn update_fhir_patient(
             let resource = to_fhir_patient(&updated);
             fhir_json(StatusCode::OK, &resource)
         }
+        // Never stored, or deleted or erased by now.
+        Err(crate::Error::PersonNotFound(_)) => fhir_json(
+            StatusCode::NOT_FOUND,
+            &FhirOperationOutcome::not_found("Patient", &id.to_string()),
+        ),
         Err(e) => fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "exception",
@@ -398,12 +406,17 @@ pub async fn delete_fhir_patient(
     let Some(id) = parse_id(&id) else {
         return bad_id();
     };
-    if let Err(refused) = authorize_stored_write(&state, id, &caller, Action::Delete).await {
+    if let Err(refused) = authorize_stored_delete(&state, id, &caller).await {
         return *refused;
     }
     let ctx = audit_context_of(&caller, client);
     match state.person_repository.delete(&id, &ctx).await {
         Ok(()) => fhir_response(StatusCode::NO_CONTENT, Vec::new(), None),
+        // Deleted or erased between the decision above and the row lock.
+        Err(crate::Error::PersonNotFound(_)) => fhir_json(
+            StatusCode::NOT_FOUND,
+            &FhirOperationOutcome::not_found("Patient", &id.to_string()),
+        ),
         Err(e) => fhir_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "exception",

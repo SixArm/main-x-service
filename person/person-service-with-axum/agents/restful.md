@@ -181,7 +181,7 @@ database directly and cannot see this class of drift. See
 |--------|------|-------------|
 | POST | `/api/persons/match` | Match person against existing records |
 | POST | `/api/persons/check-duplicates` | Check for duplicates without creating |
-| POST | `/api/persons/merge` | Merge two person records |
+| POST | `/api/persons/merge` | Merge two person records; the survivor comes back masked as `GET` masks it, `null` where the read is denied |
 | POST | `/api/persons/deduplicate` | Batch deduplication scan |
 | GET | `/api/persons/review-queue` | Stored review queue (filter `status`, `limit`) |
 | POST | `/api/persons/review-queue/{id}/decision` | Decide a pending review item (`confirmed` / `rejected`) |
@@ -238,14 +238,14 @@ destructive POST.
 |--------|------|-------------|
 | GET | `/api/persons/{id}/export` | GDPR data export; masked under a `mask` obligation |
 | GET | `/api/persons/{id}/masked` | Masked person view |
-| POST | `/api/persons/{id}/erase` | GDPR erasure — destroys personal data, keeps the audit chain linkage (irreversible; destructive, `access=admin`) |
+| POST | `/api/persons/{id}/erase` | GDPR erasure — destroys personal data, keeps the audit chain linkage (irreversible; destructive, `access=admin`). `also_held_by` names the merged records the caller must erase too |
 
 ### Audit & compliance
 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/persons/{id}/audit` | Person audit logs; no value snapshots under a `mask` obligation |
-| GET | `/api/persons/{id}/audit/disclosures` | HIPAA §164.528 accounting of disclosures for this person |
+| GET | `/api/persons/{id}/audit/disclosures` | HIPAA §164.528 accounting of disclosures for this person, deleted or not |
 | GET | `/api/audit/recent` | Recent audit activity (`access=admin`) |
 | GET | `/api/audit/user` | User-specific audit logs (`access=admin`) |
 | GET | `/api/audit/verify` | Recompute the audit hash chain, report any linkage/content break (HIPAA §164.312(c)) |

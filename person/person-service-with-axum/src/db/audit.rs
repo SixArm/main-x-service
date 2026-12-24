@@ -610,6 +610,33 @@ impl AuditLogRepository {
         Ok(audit_chain::verify(&self.chain_tail(limit).await?))
     }
 
+    /// Transaction-scoped `CREATE` audit: like `log_create`, but inserted on
+    /// `conn` (e.g. an open transaction) so it commits atomically with the
+    /// entity change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::Database`] if the audit row insert fails.
+    pub async fn log_create_on(
+        &self,
+        conn: impl Into<Db<'_>>,
+        entity_type: &str,
+        entity_id: Uuid,
+        new_values: JsonValue,
+        ctx: &AuditContext,
+    ) -> Result<()> {
+        self.log_action_on(
+            conn,
+            "CREATE",
+            entity_type,
+            entity_id,
+            None,
+            Some(new_values),
+            ctx,
+        )
+        .await
+    }
+
     /// SEC-B10: transaction-scoped `UPDATE` audit — like `log_update`, but
     /// inserted on `conn` (e.g. an open transaction) so it commits
     /// atomically with the entity change.

@@ -10,7 +10,7 @@
 | FR-6 | Edit page MUST PUT the full Person record. |
 | FR-7 | Soft-delete MUST be confirmed via `confirm()` before issuing DELETE. |
 | FR-8 | Match page MUST POST to `/api/persons/match`, take the candidates from the service's `{ matches, total }`, and render each one's quality + `score_breakdown`. |
-| FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/persons/merge`. |
+| FR-9 | Merge page MUST issue a per-ID GET to render preview before POST `/api/persons/merge`. After a merge it MUST link to the survivor by `merge_record.main_person_id`: `main_person` is `null` when the caller may not read the survivor. |
 | FR-10 | All pages MUST render the layout shell even when the API is unreachable; API errors render as inline banners. |
 | FR-11 | The layout shell MUST render a Lily `ThemePicker` whose selection persists to `localStorage` (`lily-theme`) across reloads. |
 | FR-12 | The layout shell MUST render a Lily `LocalePicker` whose selection persists to `localStorage` (`mxi.person.locale`, owned by `src/lib/i18n.svelte.ts`); it detects from the navigator on first load. |

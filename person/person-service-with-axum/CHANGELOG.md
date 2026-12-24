@@ -8,6 +8,75 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html). See also:
 
 ## [Unreleased]
 
+### Fixed — a merge kept an old copy of both records (UPD-3)
+
+- A merge read both records before it locked them, so an edit committed in
+  between was overwritten. It now locks both first, then decides on and folds
+  what it reads.
+- A merge whose record a concurrent delete or merge took first answers `404`,
+  not `500`.
+- A delete that waited for an erasure or another delete answers `404` and
+  changes nothing, on REST, FHIR and gRPC. It used to rewrite the deletion
+  time and the digests.
+- An update that waited for an erasure or a delete answers `404` on REST and
+  FHIR, not `500`.
+- The duplicate gets a `replaced_by` link to the survivor.
+
+### Fixed — an erasure left copies behind (UPD-4)
+
+- Erasing a person now also clears its rows in `event_outbox`, the `role` and
+  the audit rows of its cross-service links, the review queue's
+  evidence about it, and the events buffered in memory. The retention sweep
+  does the same.
+- An erasure, and each one the retention sweep makes, now emits `unlinked` for
+  every cross-service link it withdraws and `deleted` if the person was live.
+  It emitted nothing, so the link graph kept the edges.
+- A cross-service link created or withdrawn while its person is erased or
+  deleted answers `404` and writes nothing. Withdrawing an edge that another
+  request just withdrew is `404` too.
+- **Changed:** the audit row of a create, update, delete or link write commits
+  with it, so an erasure cannot run between the two. A write whose audit row
+  fails now fails too; it used to succeed with only a log line.
+- **Added:** the erase response has `outbox_rows_cleared` and
+  `also_held_by`. Records merged with the erased one may hold data copied
+  from it and are not erased with it: erase each one `also_held_by` names to
+  complete the erasure.
+
+### Fixed — the merge response ignored masking (UPD-6)
+
+- `POST /api/persons/merge` returned the whole survivor to a caller whose reads
+  are masked. `main_person` is now masked as `GET` masks it, and `null` where
+  the policy denies the read. `transferred_data` is `null` unless the caller
+  may read both records unmasked.
+- `GET /api/persons/{id}/audit/disclosures` answers for a deleted person. It was
+  `404`. An unknown id gives an empty accounting, not `404`, as its audit trail
+  does.
+
+### Fixed — bulk jobs skipped the record-level decision (UPD-2)
+
+- With `PERSON_REQUIRE_AUTH` on, a bulk import could replace a person whose
+  `PUT` the policy refuses, and an export returned people the caller may not
+  read, unmasked under the `full` profile. An import row that names such a
+  person is now a `forbidden` row in the error report, in a dry run too. An
+  export leaves out what the caller may not read and masks what is masked for
+  it.
+- The job keeps its submitter's verified claims, without the session id or
+  display name, and no response shows them. **Changed:** a job queued before
+  this release has none, so with `PERSON_REQUIRE_AUTH` on it replaces and
+  exports no one. Submit it again.
+
+### Fixed — a masked caller could overwrite what it was not shown (UPD-2)
+
+- With `PERSON_REQUIRE_AUTH` on, a caller who sees a person masked could `PUT` the
+  masked view back and store the redacted values over the real ones.
+  **Changed:** `PUT /api/persons/{id}` and `PUT /fhir/Patient/{id}` now answer
+  `403` when any of the record is masked for the caller, on the write or on the
+  read. An import row that would replace such a person is a `forbidden` row in
+  the error report.
+- Both take the record-level decision on the row they have locked. It was
+  taken on an earlier read, so an edit in between could change what it was
+  about.
+
 ### Fixed — routes that skipped the record-level decision
 
 - With `PERSON_REQUIRE_AUTH` on, `GET /api/persons/{id}/export`, `/masked` and

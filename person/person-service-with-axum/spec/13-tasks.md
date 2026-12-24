@@ -1450,3 +1450,27 @@ PR; split larger tasks (`T-12a`, `T-12b`).
       audit lists were open to any reader. See §6.6 and §6.7.
       `tests/record_decision_http.rs` (DB, its own binary) names each
       route that skips it, and fails on all of them without the fix.
+
+- [x] **Merge under the lock, erasure of copies, masked merge response
+      (2026-12-24; repo `tasks.md` UPD-3, UPD-4, UPD-6).** See §6.4, §6.6
+      and §6.7. DB tests: `tests/merge_races.rs`, `tests/erasure_copies.rs`
+      and `tests/record_decision_http.rs`; each fails with its fix undone.
+      An update or a link write takes the same row lock, and the audit row
+      of every record and link write commits with it.
+      An erasure announces the edges it withdraws and the person it deletes:
+      `tests/erasure_events.rs` (outbox, its own binary) and
+      `tests/erasure_copies.rs` (memory).
+      Open: an in-memory event is published after its write commits, so one
+      racing an erasure can enter the buffer after it was cleared. Publishing
+      earlier would announce writes that roll back.
+
+- [x] **Bulk jobs take the record-level decision (2026-12-24; repo
+      `tasks.md` UPD-2).** See §9.2. `tests/bulk_record_decision.rs` (DB, its
+      own binary) fails with the import, dry-run, export or masking decision
+      removed.
+
+- [x] **A masked caller cannot replace the record (2026-12-24; repo
+      `tasks.md` UPD-2).** See §6.6. `tests/masked_replacement.rs` (DB, its own
+      binary) and `tests/bulk_record_decision.rs` cover `PUT` on REST and FHIR and
+      the import row, and fails without the check or with it
+      taken before the lock.

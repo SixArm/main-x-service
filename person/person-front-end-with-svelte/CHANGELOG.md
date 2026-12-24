@@ -9,6 +9,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed — a merge whose survivor the caller may not read (UPD-6)
+
+- The merge page failed after such a merge, because the service then sends
+  `main_person: null`. It now links to the survivor by the merge record's
+  `main_person_id`, and `MergeResponse.main_person` is typed as nullable.
+
 ### Fixed — Load more on the review queue and list (UPD-9)
 
 - A page asked for before the filter changed no longer joins the new list,

@@ -135,7 +135,7 @@ Enum: `Male`, `Female`, `Other`, `Unknown`
 
 **MergeRecord:** `id`, `main_person_id`, `duplicate_person_id`, `status` (Completed/Reversed), `merged_by`, `merge_reason`, `match_score`, `transferred_data` (JSON), `merged_at`
 
-**MergeResponse:** `merge_record`, `main_person` (merged result)
+**MergeResponse:** `merge_record`, `main_person` (merged result as the caller may read it, or `null`)
 
 ## ReviewQueueItem
 

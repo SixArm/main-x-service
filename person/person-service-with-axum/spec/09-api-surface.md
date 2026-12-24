@@ -129,6 +129,22 @@ profile, timestamp — written even for a zero-row export). The existing
 single-record GDPR export is the single-subject special case of this
 machinery (filter = one `pid`).
 
+**Record-level decisions** (UPD-2). With `PERSON_REQUIRE_AUTH` on, a job has
+its submitter's rights on each record, no more:
+
+- An import row that would replace a stored person takes the decision `PUT`
+  takes, masking included (§6.6), on the locked stored row and never on what
+  the row claims. A refusal
+  writes nothing, counts in `rows_errored` and is a `forbidden` row in the
+  error report. A dry run reports the same.
+- An export leaves out a person the submitter may not read, and masks one that
+  is masked for it, even under the `full` profile. `rows_total` counts what
+  was exported, so a job may hold fewer rows than its page.
+- The submitter's verified claims are kept in `bulk_jobs.params.caller`,
+  without the session id or display name. No job response returns `params`. A
+  job stored without them has no rights: it may create people, but replaces
+  and exports none.
+
 
 > **2026-07-19 — stored review queue + decision endpoints.** The batch
 > scan now **persists** its candidate pairs in a `review_queue` table

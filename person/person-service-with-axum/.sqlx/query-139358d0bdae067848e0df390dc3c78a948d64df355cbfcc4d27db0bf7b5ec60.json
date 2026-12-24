@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM persons WHERE id = $1 AND deleted_at IS NULL LIMIT 1",
+  "query": "UPDATE entity_links SET role = NULL WHERE from_pid = $1 RETURNING id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "persons",
+            "table": "entity_links",
             "name": "id"
           }
         }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "54c61fb0cc4d39d453bec5e52d23fac60a282ad5593cb0a99f303dd1c05f3194"
+  "hash": "139358d0bdae067848e0df390dc3c78a948d64df355cbfcc4d27db0bf7b5ec60"
 }

@@ -46,7 +46,7 @@ use axa::client::ClientAddr;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use authentication_verifier::{Action, Claims, Policy, ReloadablePolicy};
+use authentication_verifier::{Action, Claims, MaskPlan, Policy, ReloadablePolicy};
 #[cfg(feature = "paseto")]
 use authentication_verifier::{ReloadableVerifier, Verifier};
 use axum::Json;
@@ -430,6 +430,7 @@ where
 /// valid bearer, `None` otherwise. Never rejects, so a handler can run a
 /// **record-level** authorization pass ([`authorize_record`]) only when
 /// enforcement is on (behind the blanket guard a token is guaranteed).
+#[derive(Debug, Clone, Default)]
 pub struct MaybeAuthUser(pub Option<Claims>);
 
 impl MaybeAuthUser {
@@ -437,6 +438,28 @@ impl MaybeAuthUser {
     #[must_use]
     pub fn claims(&self) -> Option<&Claims> {
         self.0.as_ref()
+    }
+
+    /// The caller as a bulk job's `params` keep it, so the worker takes
+    /// the record-level decisions the caller's own requests would get;
+    /// `null` with no token. The session id and the display name decide
+    /// nothing and are left out.
+    #[must_use]
+    pub fn to_job_param(&self) -> serde_json::Value {
+        let claims = self.0.as_ref().map(|c| Claims {
+            sid: String::new(),
+            name: String::new(),
+            ..c.clone()
+        });
+        serde_json::to_value(claims).unwrap_or_default()
+    }
+
+    /// The caller [`Self::to_job_param`] stored. Absent or unreadable is
+    /// no caller, which every record-level decision refuses while
+    /// `PERSON_REQUIRE_AUTH` is on.
+    #[must_use]
+    pub fn from_job_param(stored: Option<&serde_json::Value>) -> Self {
+        Self(stored.and_then(|v| serde_json::from_value(v.clone()).ok()))
     }
 }
 
@@ -755,6 +778,31 @@ pub fn authorize_record(
     } else {
         Err((StatusCode::FORBIDDEN, decision.reason))
     }
+}
+
+/// Authorize replacing the whole stored `person` (UPD-2): `write` on its
+/// attributes, for a caller from whom no field the replacement writes is
+/// masked, on the write or on the read. A no-op when `PERSON_REQUIRE_AUTH`
+/// is off, like [`authorize_record`].
+///
+/// # Errors
+///
+/// `401` with no verified claims; `403` when the policy denies the write or
+/// masks the record for the caller.
+pub fn authorize_replacement(
+    caller: &MaybeAuthUser,
+    person: &Person,
+) -> Result<(), (StatusCode, String)> {
+    let attrs = person_resource_attrs(person);
+    let mut obligations = authorize_record(caller, Action::Write, &attrs)?;
+    obligations.extend(authorize_record(caller, Action::Read, &attrs).unwrap_or_default());
+    if crate::privacy::hides_replaced_fields(&MaskPlan::from_obligations(&obligations)) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "this person is masked for the caller, so it may not be replaced".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// SEC-G3 — **read visibility** of one person for an aggregate read

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE held(id) AS (\n             SELECT $1::uuid\n             UNION\n             SELECT CASE WHEN l.person_id = h.id THEN l.other_person_id ELSE l.person_id END\n             FROM held h\n             JOIN person_links l ON l.person_id = h.id OR l.other_person_id = h.id\n             WHERE l.link_type IN ('replaces', 'replaced_by')\n         )\n         SELECT p.id FROM held JOIN persons p ON p.id = held.id\n         WHERE p.id <> $1 AND p.erased_at IS NULL\n         ORDER BY p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "persons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4f12fe0a69c87d2b16da747c433a5d302752523047bd23a60fcff8d311f826f5"
+}

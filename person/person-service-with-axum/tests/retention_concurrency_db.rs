@@ -123,7 +123,7 @@ async fn a_sweep_leaves_a_record_that_requalified_after_selection() {
     };
     let sweeping = tokio::spawn({
         let db = db.clone();
-        async move { retention::sweep(&db, None, &policy, false).await }
+        async move { retention::sweep(&db, None, None, &policy, false).await }
     });
     wait_for_a_blocked_backend(&db).await;
     reactivation.commit().await.unwrap();
@@ -160,7 +160,7 @@ async fn a_sweep_removes_the_purged_record_from_the_search_index() {
         deleted_days: Some(365),
         ..RetentionPolicy::default()
     };
-    let report = retention::sweep(&db, Some(&search), &policy, false)
+    let report = retention::sweep(&db, Some(&search), None, &policy, false)
         .await
         .unwrap();
 
@@ -182,7 +182,7 @@ async fn an_erasure_removes_what_an_in_flight_update_wrote() {
     person.name.given = vec!["Renamed".to_string()];
 
     let mut update = db.begin().await.unwrap();
-    // The post-commit event and audit row are not what is under test.
+    // The post-commit event is not what is under test.
     let (_, _unpublished) = repo.update_on(&mut update, &person, &ctx).await.unwrap();
     let erasing = tokio::spawn(erase(db.clone(), person.id));
     wait_for_a_blocked_backend(&db).await;
@@ -204,7 +204,13 @@ async fn an_erased_record_takes_no_update_and_survives_no_merge() {
     erase(db.clone(), survivor.id).await;
 
     assert!(repo.update(&survivor, &ctx).await.is_err());
-    assert!(repo.merge(&survivor, &duplicate.id, &ctx).await.is_err());
+    let mut merge = db.begin().await.unwrap();
+    let (found, _) = repo
+        .lock_for_merge(&mut merge, &survivor.id, &duplicate.id)
+        .await
+        .unwrap();
+    assert!(found.is_none(), "a tombstone is no survivor");
+    drop(merge);
 
     assert_eq!(
         surviving_names(&db, survivor.id).await,

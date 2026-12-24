@@ -362,7 +362,7 @@ pub async fn import_person(
         format,
         &spool,
         dry_run,
-        actor_of(&caller),
+        &caller,
         idempotency_key,
     )
     .await
@@ -385,13 +385,17 @@ async fn enqueue_import(
     format: BulkFormat,
     spool: &SpooledUpload,
     dry_run: bool,
-    actor: Option<String>,
+    caller: &MaybeAuthUser,
     idempotency_key: Option<String>,
 ) -> Result<Uuid, String> {
     let (job, reused) = bulk_jobs::create_or_get_idempotent(
         &state.db,
-        NewBulkJob::import(format, serde_json::json!({ "dry_run": dry_run }), actor)
-            .with_idempotency_key(idempotency_key),
+        NewBulkJob::import(
+            format,
+            serde_json::json!({ "dry_run": dry_run, "caller": caller.to_job_param() }),
+            actor_of(caller),
+        )
+        .with_idempotency_key(idempotency_key),
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -503,6 +507,8 @@ pub async fn export_person(
         "include_soft_deleted".to_string(),
         serde_json::json!(include_soft_deleted),
     );
+
+    params.insert("caller".to_string(), caller.to_job_param());
 
     let created = bulk_jobs::create_or_get_idempotent(
         &state.db,

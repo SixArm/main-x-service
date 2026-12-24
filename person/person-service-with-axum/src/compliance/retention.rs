@@ -21,6 +21,7 @@ use crate::compliance::disclosure::AccessContext;
 use crate::compliance::erasure;
 use crate::db::{audit as audit_repo, erasure as erasure_repo};
 use crate::search::{SearchEngine, delete_off_runtime};
+use crate::streaming::EventProducer;
 
 /// Purge inactive (non-soft-deleted) persons whose `updated_at` is older than N days.
 pub const INACTIVE_DAYS_ENV: &str = "PERSON_RETENTION_INACTIVE_DAYS";
@@ -306,7 +307,11 @@ async fn still_qualifies(
 /// records and unredacted expired audit rows.
 ///
 /// Each purged record's document is removed from `search`. Pass `None` only
-/// for a dry run.
+/// for a dry run. `events` is the process's event publisher, which is told
+/// of each purge as of any erasure; a process that publishes nothing passes `None`.
+///
+/// Like any erasure, a purge does not cascade to the records merged with the
+/// one purged. Each of those is purged when it qualifies itself.
 ///
 /// # Errors
 ///
@@ -314,6 +319,7 @@ async fn still_qualifies(
 pub async fn sweep(
     db: &PgPool,
     search: Option<&Arc<SearchEngine>>,
+    events: Option<&Arc<dyn EventProducer>>,
     policy: &RetentionPolicy,
     dry_run: bool,
 ) -> crate::Result<RetentionSweepReport> {
@@ -345,7 +351,7 @@ pub async fn sweep(
             report.records_requalified += 1;
             continue;
         }
-        erasure::erase_with_basis(
+        let outcome = erasure::erase_with_basis(
             &mut tx,
             id,
             Some("system:retention"),
@@ -357,6 +363,9 @@ pub async fn sweep(
         .await?;
         tx.commit().await?;
         report.records_purged += 1;
+        if let Some(events) = events {
+            outcome.announce(id, events.as_ref());
+        }
         if let Some(search) = search
             && let Err(error) = delete_off_runtime(search, &id.to_string()).await
         {
@@ -376,11 +385,16 @@ pub async fn sweep(
     Ok(report)
 }
 
-async fn run(db: PgPool, search: Arc<SearchEngine>, policy: RetentionPolicy) {
+async fn run(
+    db: PgPool,
+    search: Arc<SearchEngine>,
+    events: Arc<dyn EventProducer>,
+    policy: RetentionPolicy,
+) {
     let mut ticker = tokio::time::interval(policy.sweep_interval);
     loop {
         ticker.tick().await;
-        match sweep(&db, Some(&search), &policy, false).await {
+        match sweep(&db, Some(&search), Some(&events), &policy, false).await {
             Ok(report) if report.records_purged == 0 && report.audit_rows_redacted == 0 => {}
             Ok(report) => {
                 tracing::info!(
@@ -401,7 +415,11 @@ async fn run(db: PgPool, search: Arc<SearchEngine>, policy: RetentionPolicy) {
 /// # Errors
 ///
 /// Returns an error if any retention environment setting is malformed.
-pub fn spawn(db: PgPool, search: Arc<SearchEngine>) -> axa::Result<()> {
+pub fn spawn(
+    db: PgPool,
+    search: Arc<SearchEngine>,
+    events: Arc<dyn EventProducer>,
+) -> axa::Result<()> {
     let policy = policy_from_env().map_err(|msg| axa::Error::string(&msg))?;
     if !policy.is_enabled() {
         return Ok(());
@@ -413,7 +431,7 @@ pub fn spawn(db: PgPool, search: Arc<SearchEngine>) -> axa::Result<()> {
         audit_days = ?policy.audit_days,
         "starting person retention sweep loop"
     );
-    tokio::spawn(run(db, search, policy));
+    tokio::spawn(run(db, search, events, policy));
     Ok(())
 }
 
@@ -548,13 +566,13 @@ mod tests {
             batch_size: 100,
         };
 
-        let dry = sweep(&db, None, &policy, true).await.unwrap();
+        let dry = sweep(&db, None, None, &policy, true).await.unwrap();
         assert!(dry.dry_run);
         assert_eq!(dry.inactive_candidates, 1);
         assert_eq!(dry.records_purged, 0);
         assert_eq!(dry.audit_rows_redacted, 1);
 
-        let applied = sweep(&db, None, &policy, false).await.unwrap();
+        let applied = sweep(&db, None, None, &policy, false).await.unwrap();
         assert!(!applied.dry_run);
         assert_eq!(applied.records_purged, 1);
 
@@ -580,7 +598,7 @@ mod tests {
         assert!(report.verified, "{:?}", report.breaks);
         assert!(report.redacted >= 1);
 
-        let second = sweep(&db, None, &policy, false).await.unwrap();
+        let second = sweep(&db, None, None, &policy, false).await.unwrap();
         assert_eq!(second.records_purged, 0);
         assert_eq!(second.audit_rows_redacted, 0);
     }

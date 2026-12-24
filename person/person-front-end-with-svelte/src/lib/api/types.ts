@@ -355,8 +355,11 @@ export interface MergeRecord {
 export interface MergeResponse {
   /** The created merge audit record. */
   merge_record: MergeRecord;
-  /** The surviving main person after the merge. */
-  main_person: Person;
+  /**
+   * The surviving person after the merge, or `null` when the policy denies
+   * the caller the read. The survivor's id is always in `merge_record`.
+   */
+  main_person: Person | null;
 }
 
 // ─── Batch dedup ─────────────────────────────────────────────────────
