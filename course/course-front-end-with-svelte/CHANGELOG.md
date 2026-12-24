@@ -15,6 +15,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   rows, and no longer brings back **Load more** for the old one.
 - **Load more** no longer shows a row twice when a course is created between
   two pages.
+- On `/courses`, changing the toggle no longer replaces a typed search with the
+  one in the URL (UPD-9).
 
 ### Fixed — sign-out when the authentication service is down
 

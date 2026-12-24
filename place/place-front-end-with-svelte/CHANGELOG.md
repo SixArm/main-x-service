@@ -22,6 +22,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   weaker candidates were shown.
 - The review queue has **Load more**. It used to show the first page as if
   it were the whole queue.
+- An older answer that arrives late no longer replaces the list of a newer
+  filter, and **Load more** goes as soon as the list reloads (UPD-9).
+- On `/places`, an answer that arrives after a newer search no longer joins or
+  replaces its rows, and **Load more** no longer comes back for the old
+  search. A place created between two pages no longer repeats a row (UPD-9).
+- Turning masking on keeps the search typed in the box, and an unmasked page
+  still on its way is no longer added to the masked list (UPD-9).
 - Signing out works when the authentication service cannot be reached. It
   used to answer a 500 and leave you signed in. The local cookies now
   always go, and the failed revocation is logged without any credential.

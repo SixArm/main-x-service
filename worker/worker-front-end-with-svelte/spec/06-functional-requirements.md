@@ -2,7 +2,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| FR-1 | List page MUST issue `GET /api/workers?limit=50` when query is empty and `GET /api/workers/search?q=…` when non-empty, following `Link: rel="next"` cursors via **Load more**. |
+| FR-1 | List page MUST issue `GET /api/workers?limit=50` when query is empty and `GET /api/workers/search?q=…` when non-empty, following `Link: rel="next"` cursors via **Load more**. An answer to a search since replaced MUST be discarded, and each record listed once. Changing a toggle MUST NOT replace a typed search with the one in the URL. |
 | FR-2 | List page MUST expose toggles for `fuzzy` and `phonetic`. |
 | FR-3 | Create page MUST capture HTTP 409 from `POST /api/workers` and render the match candidates from the problem's `errors`. |
 | FR-4 | Create page MUST surface inline field-level validation (family + given required, birth date not in future). |

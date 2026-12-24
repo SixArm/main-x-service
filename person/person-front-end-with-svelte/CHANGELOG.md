@@ -9,7 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Fixed — Load more on the review queue (UPD-9)
+### Fixed — Load more on the review queue and list (UPD-9)
 
 - A page asked for before the filter changed no longer joins the new list,
   and no longer brings back **Load more** for the old filter. The button goes
@@ -17,6 +17,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   one wins.
 - A pair queued between two pages no longer repeats a row, which stopped the
   table with an error.
+- On `/persons`, an answer that arrives after a newer search no longer joins or
+  replaces its rows, and **Load more** no longer comes back for the old
+  search. A person created between two pages no longer repeats a row (UPD-9).
+- On `/persons`, changing a toggle no longer replaces a typed search with the
+  one in the URL (UPD-9).
 
 ### Fixed — hidden results and sign-out
 

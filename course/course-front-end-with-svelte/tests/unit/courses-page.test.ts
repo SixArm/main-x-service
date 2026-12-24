@@ -106,4 +106,21 @@ describe("/courses paging", () => {
     expect(rows()).toEqual(["r9"]);
     expect(more()).toBeNull();
   });
+
+  it("keeps the typed search when a toggle changes", async () => {
+    page.url.search = "?url";
+    const { getByLabelText, getByRole } = open((url) =>
+      hits([/q=([a-z]+)/.exec(url)?.[1] ?? "all"]),
+    );
+    await waitFor(() => expect(rows()).toEqual(["url"]));
+    const box = getByRole("searchbox") as HTMLInputElement;
+    await fireEvent.input(box, { target: { value: "typed" } });
+    await fireEvent.submit(getByRole("search"));
+    await waitFor(() => expect(rows()).toEqual(["typed"]));
+
+    await fireEvent.click(getByLabelText(/fuzzy/i));
+    await settle();
+    expect(rows()).toEqual(["typed"]);
+    expect(box.value).toBe("typed");
+  });
 });

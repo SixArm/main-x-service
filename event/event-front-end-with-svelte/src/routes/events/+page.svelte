@@ -6,6 +6,7 @@
   and the date/status/type filter values.
 -->
 <script lang="ts">
+    import { untrack } from "svelte";
     import { page } from "$app/state";
     import { goto } from "$app/navigation";
     import SearchBox from "#lib/components/SearchBox.svelte";
@@ -95,7 +96,9 @@
         // Site-wide search (PickerBar) navigates here as `?<terms>`.
         const q = decodeURIComponent(page.url.search.slice(1));
         query = q;
-        void runSearch(q);
+        // The toggle and filters are not dependencies: running again for one
+        // would put back these terms over a search typed since.
+        untrack(() => void runSearch(q));
     });
 </script>
 

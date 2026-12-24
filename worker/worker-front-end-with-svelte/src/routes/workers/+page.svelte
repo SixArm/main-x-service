@@ -9,6 +9,7 @@
     - fuzzy / phonetic — search-mode toggles passed to the API.
 -->
 <script lang="ts">
+    import { untrack } from "svelte";
     import { page } from "$app/state";
     import { goto } from "$app/navigation";
     import SearchBox from "#lib/components/SearchBox.svelte";
@@ -28,12 +29,17 @@
 
     const repo = WorkerRepository.withFetch();
 
+    // Counts searches, to discard an answer a later one has replaced.
+    let latest = 0;
+
     // Run a search (or list all when empty). Resets results on failure so
     // stale rows aren't shown alongside an error.
     async function runSearch(q: string) {
+        const mine = ++latest;
         loading = true;
         error = null;
         next = null;
+        loadingMore = false;
         try {
             const trimmed = q.trim();
             const res = trimmed
@@ -44,29 +50,37 @@
                       phonetic,
                   })
                 : await repo.list({ limit: 50 });
+            if (mine !== latest) return;
             workers = res.items;
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
             workers = [];
             next = null;
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
     }
 
     async function loadMore() {
         if (!next || loadingMore) return;
+        const mine = latest;
         loadingMore = true;
         error = null;
         try {
             const res = await repo.nextPage(next);
-            workers = [...workers, ...res.items];
+            if (mine !== latest) return;
+            // One created between the two fetches moves a row we already
+            // hold onto this page; the grid needs each id once.
+            const held = new Set(workers.map((r) => r.id));
+            workers = [...workers, ...res.items.filter((r) => !held.has(r.id))];
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
         } finally {
-            loadingMore = false;
+            if (mine === latest) loadingMore = false;
         }
     }
 
@@ -75,13 +89,15 @@
         if (worker.id) goto(`/workers/${worker.id}`);
     }
 
-    // Initial load: list all workers once the component is set up. (Uses a
-    // bare query so it doesn't re-run when fuzzy/phonetic toggles change.)
+    // Initial load: list all workers once the component is set up. Runs again
+    // only when the URL's terms change.
     $effect(() => {
         // Site-wide search (PickerBar) navigates here as `?<terms>`.
         const q = decodeURIComponent(page.url.search.slice(1));
         query = q;
-        void runSearch(q);
+        // The toggles are not dependencies: running again for one would put
+        // back these terms over a search typed since.
+        untrack(() => void runSearch(q));
     });
 </script>
 

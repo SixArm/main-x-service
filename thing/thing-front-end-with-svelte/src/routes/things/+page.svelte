@@ -31,6 +31,7 @@
   the cursor it carries is signed for that query alone.
 -->
 <script lang="ts">
+    import { untrack } from "svelte";
     import { page } from "$app/state";
     import { goto } from "$app/navigation";
     import SearchBox from "#lib/components/SearchBox.svelte";
@@ -57,6 +58,9 @@
         next ? `${things.length}+` : String(things.length),
     );
 
+    // Counts searches, to discard an answer a later one has replaced.
+    let latest = 0;
+
     // Execute a search, or — when the input is empty — enumerate the
     // collection directly via `repo.list` (T-15: `/things/search` has
     // no way to mean "everything"; a bare `q="*"` tokenises to nothing
@@ -64,8 +68,10 @@
     // records exist). Always the first page: a new query or toggle
     // change starts over.
     async function runSearch(q: string) {
+        const mine = ++latest;
         loading = true;
         error = null;
+        next = null;
         try {
             const trimmed = q.trim();
             const res = trimmed
@@ -80,30 +86,38 @@
                       limit: PAGE_SIZE,
                       mask_sensitive: maskSensitive,
                   });
+            if (mine !== latest) return;
             things = res.items;
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = describeApiError(err);
             things = [];
             next = null;
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
     }
 
     // Append the page `next` names to the rows already shown.
     async function loadMore() {
         if (!next) return;
+        const mine = latest;
         loading = true;
         error = null;
         try {
             const res = await repo.list({ next });
-            things = [...things, ...res.items];
+            if (mine !== latest) return;
+            // One created between the two fetches moves a row we already
+            // hold onto this page; the grid needs each id once.
+            const held = new Set(things.map((r) => r.id));
+            things = [...things, ...res.items.filter((r) => !held.has(r.id))];
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = describeApiError(err);
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
     }
 
@@ -118,7 +132,9 @@
         // Site-wide search (PickerBar) navigates here as `?<terms>`.
         const q = decodeURIComponent(page.url.search.slice(1));
         query = q;
-        void runSearch(q);
+        // The toggles are not dependencies: running again for one would put
+        // back these terms over a search typed since.
+        untrack(() => void runSearch(q));
     });
 </script>
 

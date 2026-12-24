@@ -16,6 +16,7 @@
   Selecting a grid row navigates to that place's detail page.
 -->
 <script lang="ts">
+    import { untrack } from "svelte";
     import { page } from "$app/state";
     import { goto } from "$app/navigation";
     import SearchBox from "#lib/components/SearchBox.svelte";
@@ -37,14 +38,20 @@
     // One repository instance for this page (no global HTTP store).
     const repo = PlaceRepository.withFetch();
 
+    // Counts searches, to discard an answer a later one has replaced.
+    let latest = 0;
+
     // Fetch a page of results, or — when the input is empty — enumerate
     // the collection directly via `repo.list` (mirrors thing-front-end's
     // T-15/T-31 fix: `/places/search` has no way to mean "everything";
     // a bare `q="*"` tokenises to nothing server-side and always
     // returns zero hits, regardless of how many records exist).
     async function runSearch(q: string) {
+        const mine = ++latest;
         loading = true;
         error = null;
+        next = null;
+        loadingMore = false;
         try {
             const trimmed = q.trim();
             const res = trimmed
@@ -56,29 +63,37 @@
                       mask_sensitive: maskSensitive,
                   })
                 : await repo.list({ limit: 50, mask_sensitive: maskSensitive });
+            if (mine !== latest) return;
             places = res.items;
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
             places = [];
             next = null;
         } finally {
-            loading = false;
+            if (mine === latest) loading = false;
         }
     }
 
     // Append the next page; its path carries the query and signed cursor.
     async function loadMore() {
         if (!next || loadingMore) return;
+        const mine = latest;
         loadingMore = true;
         try {
             const res = await repo.nextPage(next);
-            places = [...places, ...res.items];
+            if (mine !== latest) return;
+            // One created between the two fetches moves a row we already
+            // hold onto this page; the grid needs each id once.
+            const held = new Set(places.map((r) => r.id));
+            places = [...places, ...res.items.filter((r) => !held.has(r.id))];
             next = res.next;
         } catch (err) {
+            if (mine !== latest) return;
             error = err instanceof Error ? err.message : String(err);
         } finally {
-            loadingMore = false;
+            if (mine === latest) loadingMore = false;
         }
     }
 
@@ -98,13 +113,15 @@
     }
 
     // Initial load: list everything once on mount, via `repo.list`
-    // inside runSearch (not a wildcard search). The effect has no
-    // reactive deps inside the call, so it runs a single time.
+    // inside runSearch (not a wildcard search), and again whenever the
+    // terms in the URL change.
     $effect(() => {
         // Site-wide search (PickerBar) navigates here as `?<terms>`.
         const q = decodeURIComponent(page.url.search.slice(1));
         query = q;
-        void runSearch(q);
+        // The toggles are not dependencies: running again for one would put
+        // back these terms over a search typed since.
+        untrack(() => void runSearch(q));
     });
 </script>
 
