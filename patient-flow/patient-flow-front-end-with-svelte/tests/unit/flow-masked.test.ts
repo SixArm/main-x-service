@@ -3,7 +3,7 @@
 // so initial loads and ETag polls receive server-redacted payloads.
 
 import { describe, expect, it, vi } from "vitest";
-import { getWhiteboard, pollWhiteboard } from "$lib/api/flow";
+import { getWhiteboard, pollWhiteboard } from "#lib/api/flow.js";
 
 describe("whiteboard masked query propagation", () => {
   it("appends ?masked=1 when masked=true and omits it when masked=false", async () => {

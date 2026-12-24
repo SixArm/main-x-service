@@ -20,7 +20,7 @@
     <p class="banner">{t("signup.sent")}</p>
     <p><a href="/signin">{t("signup.backToSignin")}</a></p>
 {:else}
-    <form class="stack" method="POST" use:enhance>
+    <form class="stack" method="POST" {@attach enhance()}>
         <label>
             {t("signup.email")}
             <input type="email" name="email" required autocomplete="email" />

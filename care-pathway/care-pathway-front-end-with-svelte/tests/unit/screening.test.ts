@@ -1,13 +1,13 @@
 // Unit tests for pure screening and measure-validation helpers (TI-5).
 
 import { describe, expect, it } from "vitest";
-import type { Instrument, RunChartData } from "$lib/api/tba";
+import type { Instrument, RunChartData } from "#lib/api/tba.js";
 import {
   designLabelText,
   runChartGeometry,
   validateMeasureDraft,
   type MeasureDraft,
-} from "$lib/screening";
+} from "#lib/screening.js";
 
 const IPAT: Instrument = {
   id: "ipat",

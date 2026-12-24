@@ -132,8 +132,7 @@
 
     <nav
       id="primary-nav"
-      class="primary-nav"
-      class:open={menuOpen}
+      class={["primary-nav", { open: menuOpen }]}
     >
       <ul>
         {#each navItems as item (item.href)}
@@ -160,7 +159,7 @@
       {#if data.user}
         <!-- Sign-out posts to the root page's `signout` action
                      (BFF: revokes server-side + clears the cookie). -->
-                <form method="POST" action="/?/signout" use:enhance>
+                <form method="POST" action="/?/signout" {@attach enhance()}>
                     <button type="submit" class="session-button"
                         >{t("auth.signout")}</button
                     >
@@ -171,7 +170,7 @@
                 >
             {/if}
             <PickerBar
-                labels={{
+                messages={{
                     search: t("nav.search"),
                     searchInput: t("nav.search_input"),
                     searchSubmit: t("nav.search_submit"),

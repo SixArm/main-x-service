@@ -128,8 +128,7 @@
 
       <nav
         id="primary-nav"
-        class="primary-nav"
-        class:open={menuOpen}
+        class={["primary-nav", { open: menuOpen }]}
       >
         <ul>
           {#each navItems as item (item.href)}
@@ -157,7 +156,7 @@
                 >
         {/if}
         <PickerBar
-          labels={{
+          messages={{
             search: t("nav.search"),
             searchInput: t("nav.search_input"),
             searchSubmit: t("nav.search_submit"),

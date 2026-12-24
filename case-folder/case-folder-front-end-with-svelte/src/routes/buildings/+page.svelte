@@ -44,19 +44,19 @@
         <DataTableBody>
             {#each rows as b (b.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/buildings/{b.id}">{b.name}</a></DataTableTD
-                    >
+                    <DataTableTD>
+                        <a href="/buildings/{b.id}">{b.name}</a>
+                    </DataTableTD>
                     <DataTableTD>{b.roomCount}</DataTableTD>
                     <DataTableTD>{b.description ?? ''}</DataTableTD>
                 </DataTableRow>
             {/each}
             {#if rows.length === 0}
-                <DataTableRow
-                    ><DataTableTD colspan={3}
-                        >{t('buildings.noBuildings')}</DataTableTD
-                    ></DataTableRow
-                >
+                <DataTableRow>
+                    <DataTableTD colspan={3}>
+                        {t('buildings.noBuildings')}
+                    </DataTableTD>
+                </DataTableRow>
             {/if}
         </DataTableBody>
     </DataTable>

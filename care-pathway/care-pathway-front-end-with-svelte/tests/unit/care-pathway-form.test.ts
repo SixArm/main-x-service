@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, cleanup, fireEvent } from "@testing-library/svelte";
-import CarePathwayForm from "$lib/components/CarePathwayForm.svelte";
-import type { CarePathway } from "$lib/api/types";
+import CarePathwayForm from "#lib/components/CarePathwayForm.svelte";
+import type { CarePathway } from "#lib/api/types.js";
 
 afterEach(cleanup);
 

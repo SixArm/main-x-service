@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { ApiClient, ApiError, nextLink } from "$lib/api/client";
+import { ApiClient, ApiError, nextLink } from "#lib/api/client.js";
 
 // Pins the ApiClient transport: JSON parsing, URL joining, body
 // serialization, the optional explicit bearer token, and ApiError

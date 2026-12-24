@@ -24,7 +24,7 @@ sha3 = { version = "0.12" }
 axa = { version = "0.27", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "rt-multi-thread",
   "sync",
 ] }
@@ -130,7 +130,7 @@ sha2 = { version = "0.11" }
 base64 = { version = "0.23" }
 # `macros` + `net` power the boot-time key-set fetch tests in src/auth.rs
 # (#[tokio::test] + an ephemeral-port TcpListener serving the key set).
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "macros",
   "net",
   "rt-multi-thread",

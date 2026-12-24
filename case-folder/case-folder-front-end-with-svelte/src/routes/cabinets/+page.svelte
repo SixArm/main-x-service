@@ -68,19 +68,18 @@
         <DataTableBody>
             {#each rows as cab (cab.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/cabinets/{cab.id}">{cab.label}</a
-                        ></DataTableTD
-                    >
+                    <DataTableTD>
+                        <a href="/cabinets/{cab.id}">{cab.label}</a>
+                    </DataTableTD>
                     <DataTableTD>{cab.buildingName}</DataTableTD>
                     <DataTableTD>{cab.roomName}</DataTableTD>
                     <DataTableTD>{cab.capacity ?? '—'}</DataTableTD>
                     <DataTableTD>{cab.folderCount}</DataTableTD>
                     <DataTableTD>
                         {#if cab.capacity}
-                            <Badge type={utilType(cab.percent)}
-                                >{cab.percent}%</Badge
-                            >
+                            <Badge type={utilType(cab.percent)}>
+                                {cab.percent}%
+                            </Badge>
                         {:else}
                             <Badge type="default">—</Badge>
                         {/if}

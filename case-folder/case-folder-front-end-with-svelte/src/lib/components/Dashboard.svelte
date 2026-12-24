@@ -79,9 +79,9 @@
     <div class="toolbar">
         <h2 id="folders-heading">{t('dashboard.folderRegister')}</h2>
         <div>
-            <a href="/folders" class="button secondary"
-                >{t('dashboard.viewAll')}</a
-            >
+            <a href="/folders" class="button secondary">
+                {t('dashboard.viewAll')}
+            </a>
             <a href="/folders/new" class="button">{t('dashboard.addFolder')}</a>
         </div>
     </div>
@@ -122,9 +122,10 @@
             {#each cabinets as c (c.id)}
                 <!-- Capacity may be null (uncapped); treat as 0 so the
                      percentage maths is skipped and we show ∞ / — instead. -->
-                {@const cap = c.capacity ?? 0}
-                {@const percent =
-                    cap > 0 ? Math.round((c.folderCount / cap) * 100) : 0}
+                {const cap = $derived(c.capacity ?? 0)}
+                {const percent = $derived(
+                    cap > 0 ? Math.round((c.folderCount / cap) * 100) : 0,
+                )}
                 <SummaryListItem term={c.label}>
                     <span>{c.folderCount} / {cap || '∞'}</span>
                     <!-- Traffic-light fill: red >85%, amber >60%, else green. -->

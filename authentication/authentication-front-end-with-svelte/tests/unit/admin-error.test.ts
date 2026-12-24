@@ -1,7 +1,7 @@
 // Pins how a failed admin call becomes a message: the auth service answers
 // errors as RFC 9457 problems (axa 0.6), so `detail` wins, then `title`.
 import { describe, it, expect } from "vitest";
-import { errorMessage } from "$lib/server/admin";
+import { errorMessage } from "#lib/server/admin.js";
 
 function problem(body: unknown, statusText = "Forbidden"): Response {
   return new Response(JSON.stringify(body), {

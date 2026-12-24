@@ -149,7 +149,7 @@ test.describe("Thing front-end smoke", () => {
 
   // Pins: the merge page seeds both ids from the query string, which is
   // what the review board's post-confirmation deep link relies on
-  // (`$lib/review`'s `mergeHref`).
+  // (`#lib/review`'s `mergeHref`).
   test("merge form pre-fills both IDs from the query string", async ({
     page,
   }) => {
@@ -255,7 +255,7 @@ test.describe("Thing front-end smoke", () => {
     // The status filter must exist and default to every status.
     await expect(page.getByLabel("Status")).toHaveValue("all");
 
-    // Thing has no provenance column on the wire (see `$lib/review`'s
+    // Thing has no provenance column on the wire (see `#lib/review`'s
     // module doc) — the detection method is what the queue shows at a
     // glance instead.
     const list = page.getByTestId("review-list");
@@ -272,7 +272,7 @@ test.describe("Thing front-end smoke", () => {
     await expect(panel.getByText("Acme Widget", { exact: true })).toBeVisible();
     await expect(panel.getByText("Acme Widgett")).toBeVisible();
     // Thing-service never populates `score_breakdown` on the wire
-    // today (see `$lib/review`'s module doc), so the breakdown
+    // today (see `#lib/review`'s module doc), so the breakdown
     // section always renders its documented empty state.
     await expect(panel.getByTestId("review-no-breakdown")).toBeVisible();
     // Both decisions are offered as real buttons for a pending item.

@@ -99,9 +99,9 @@
                     bind:value={search}
                 />
                 <Button type="button" onclick={find}>{t('labels.find')}</Button>
-                <Button type="button" onclick={clear}
-                    >{t('labels.clear')}</Button
-                >
+                <Button type="button" onclick={clear}>
+                    {t('labels.clear')}
+                </Button>
             </div>
 
             <ul
@@ -141,12 +141,12 @@
                     />
                 </label>
                 <div class="labels-dialog-actions">
-                    <Button type="button" onclick={print}
-                        >{t('labels.print')}</Button
-                    >
-                    <Button type="button" onclick={close}
-                        >{t('labels.close')}</Button
-                    >
+                    <Button type="button" onclick={print}>
+                        {t('labels.print')}
+                    </Button>
+                    <Button type="button" onclick={close}>
+                        {t('labels.close')}
+                    </Button>
                 </div>
             </footer>
         </div>

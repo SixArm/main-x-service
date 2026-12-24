@@ -2,7 +2,7 @@
 // T-14l): the process-map layered layout, the variants sunburst/Sankey
 // (both with the synthetic Stopped terminal), the attrition tree
 // layout, and dotted-chart points. No DOM, no fetch — see
-// `$lib/analytics-transforms` for the functions under test.
+// `#lib/analytics-transforms` for the functions under test.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -16,8 +16,8 @@ import {
   withheldLabel,
   type AttritionStep,
   type EventLogRow,
-} from "$lib/analytics-transforms";
-import type { VariantSummary } from "$lib/api/tba";
+} from "#lib/analytics-transforms.js";
+import type { VariantSummary } from "#lib/api/tba.js";
 
 describe("layoutProcessMap", () => {
   it("ranks nodes by BFS distance from start and scales node size by instance_count", () => {

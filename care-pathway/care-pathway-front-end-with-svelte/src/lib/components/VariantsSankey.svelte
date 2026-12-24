@@ -99,8 +99,8 @@
     aria-label="Journey variants Sankey diagram"
   >
     {#each graph.links as link (link.source + "->" + link.target)}
-      {@const source = placed.get(link.source)}
-      {@const target = placed.get(link.target)}
+      {const source = $derived(placed.get(link.source))}
+      {const target = $derived(placed.get(link.target))}
       {#if source && target}
         <path
           d={linkPath(source, target)}
@@ -115,8 +115,7 @@
         y={node.y}
         width={NODE_WIDTH}
         height={node.height}
-        class="node"
-        class:stopped={node.label === STOPPED}
+        class={["node", { stopped: node.label === STOPPED }]}
       >
         <title
           >{node.label} — {node.value} instance{node.value === 1

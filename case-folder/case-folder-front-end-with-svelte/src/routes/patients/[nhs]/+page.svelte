@@ -104,19 +104,18 @@
                         </DataTableTD>
                         <DataTableTD>
                             {#if folder.volumeId}
-                                <a href="/volumes/{folder.volumeId}"
-                                    >{folder.volumeTitle ??
-                                        t('common.volume')}</a
-                                >
+                                <a href="/volumes/{folder.volumeId}">
+                                    {folder.volumeTitle ?? t('common.volume')}
+                                </a>
                             {:else}
                                 —
                             {/if}
                         </DataTableTD>
                         <DataTableTD>{folder.cabinetLabel}</DataTableTD>
                         <DataTableTD>
-                            <Badge type={badgeType(folder.status)}
-                                >{statusLabel(folder.status)}</Badge
-                            >
+                            <Badge type={badgeType(folder.status)}>
+                                {statusLabel(folder.status)}
+                            </Badge>
                         </DataTableTD>
                         <DataTableTD>
                             {folder.lastMovedAt
@@ -126,9 +125,9 @@
                                 : '—'}
                         </DataTableTD>
                         <DataTableTD>
-                            <a href="/move?folder={folder.id}"
-                                >{t('common.move')}</a
-                            >
+                            <a href="/move?folder={folder.id}">
+                                {t('common.move')}
+                            </a>
                         </DataTableTD>
                     </DataTableRow>
                 {/each}
@@ -138,9 +137,9 @@
         <p>{t('patientDetail.noFoldersYet')}</p>
     {/if}
     <p style="margin-top: var(--nhs-space-3);">
-        <a href="/folders/new" class="button"
-            >{t('patientDetail.addFolderForPatient')}</a
-        >
+        <a href="/folders/new" class="button">
+            {t('patientDetail.addFolderForPatient')}
+        </a>
     </p>
 </div>
 

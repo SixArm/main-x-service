@@ -4,9 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 // Unit + component tests. Pure-logic tests (nhs.ts, client mappers) and
 // component tests (@testing-library/svelte) both run under jsdom; the svelte
-// plugin compiles .svelte imports. We provide the `$lib` alias ourselves
-// (the plain svelte plugin, unlike SvelteKit, doesn't), and the browser
-// resolve condition is guarded by VITEST so it can't affect the app build.
+// plugin compiles .svelte imports. The browser resolve condition is guarded by VITEST so it can't affect the app build.
 export default defineConfig({
     plugins: [svelte({ hot: false })],
     test: {
@@ -16,7 +14,6 @@ export default defineConfig({
     },
     resolve: {
         alias: {
-            $lib: fileURLToPath(new URL('./src/lib', import.meta.url)),
             // The plain svelte plugin resolves neither SvelteKit's `$app/*`
             // virtual modules nor the Lily helper packages, so point them at
             // test stubs (used only when a test imports a route/layout).

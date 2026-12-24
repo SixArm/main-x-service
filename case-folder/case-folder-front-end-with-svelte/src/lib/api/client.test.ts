@@ -215,27 +215,72 @@ describe('truncated move history', () => {
         moves: [],
     };
     const volume = { id: 'v1', folders: [], history: [] };
-    const reads: [string, string, object, (f: typeof fetch) => Promise<boolean>][] = [
-        ['moves', 'truncated', { items: [] },
-            async (fetch) => (await api.moves.list({}, { fetch })).truncated],
-        ['alerts', 'truncated', { items: [] },
-            async (fetch) => (await api.alerts.list({ fetch })).truncated],
-        ['folder history', 'truncated', { items: [] },
-            async (fetch) => (await api.folders.history('f1', { fetch })).truncated],
-        ['stats', 'history_truncated', stats,
-            async (fetch) => (await api.stats({ fetch })).historyTruncated],
-        ['patient', 'history_truncated', patient,
-            async (fetch) => (await api.patients.show('1', { fetch })).historyTruncated],
-        ['worker', 'history_truncated', worker,
-            async (fetch) => (await api.workers.show('w1', { fetch })).historyTruncated],
-        ['place history', 'history_truncated', presences,
-            async (fetch) => (await api.places.history('c1', { fetch })).historyTruncated],
-        ['volume', 'history_truncated', volume,
-            async (fetch) => (await api.volumes.show('v1', { fetch })).historyTruncated],
+    const reads: [
+        string,
+        string,
+        object,
+        (f: typeof fetch) => Promise<boolean>,
+    ][] = [
+        [
+            'moves',
+            'truncated',
+            { items: [] },
+            async (fetch) => (await api.moves.list({}, { fetch })).truncated,
+        ],
+        [
+            'alerts',
+            'truncated',
+            { items: [] },
+            async (fetch) => (await api.alerts.list({ fetch })).truncated,
+        ],
+        [
+            'folder history',
+            'truncated',
+            { items: [] },
+            async (fetch) =>
+                (await api.folders.history('f1', { fetch })).truncated,
+        ],
+        [
+            'stats',
+            'history_truncated',
+            stats,
+            async (fetch) => (await api.stats({ fetch })).historyTruncated,
+        ],
+        [
+            'patient',
+            'history_truncated',
+            patient,
+            async (fetch) =>
+                (await api.patients.show('1', { fetch })).historyTruncated,
+        ],
+        [
+            'worker',
+            'history_truncated',
+            worker,
+            async (fetch) =>
+                (await api.workers.show('w1', { fetch })).historyTruncated,
+        ],
+        [
+            'place history',
+            'history_truncated',
+            presences,
+            async (fetch) =>
+                (await api.places.history('c1', { fetch })).historyTruncated,
+        ],
+        [
+            'volume',
+            'history_truncated',
+            volume,
+            async (fetch) =>
+                (await api.volumes.show('v1', { fetch })).historyTruncated,
+        ],
     ];
 
-    it.each(reads)('%s: reports %s, and false when omitted', async (_, flag, body, read) => {
-        expect(await read(answering({ ...body, [flag]: true }))).toBe(true);
-        expect(await read(answering(body))).toBe(false);
-    });
+    it.each(reads)(
+        '%s: reports %s, and false when omitted',
+        async (_, flag, body, read) => {
+            expect(await read(answering({ ...body, [flag]: true }))).toBe(true);
+            expect(await read(answering(body))).toBe(false);
+        },
+    );
 });

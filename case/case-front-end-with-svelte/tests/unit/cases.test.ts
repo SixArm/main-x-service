@@ -2,9 +2,9 @@
 // method emits (the repository is the single source of endpoint paths), via
 // a fake fetch that records calls and returns an empty JSON array.
 import { describe, it, expect, vi } from "vitest";
-import { ApiClient } from "$lib/api/client";
-import { CaseRepository } from "$lib/api/cases";
-import type { Case } from "$lib/api/types";
+import { ApiClient } from "#lib/api/client.js";
+import { CaseRepository } from "#lib/api/cases.js";
+import type { Case } from "#lib/api/types.js";
 
 /** Capture the (method, path, body) the repository sends to the client. */
 function spyClient() {

@@ -396,7 +396,7 @@ test("review board compares a pair on demand with a live score breakdown", async
   await expect(panel.getByText("Acme Inc", { exact: true })).toBeVisible();
 
   // The stored review item never carries `score_breakdown` on the wire
-  // (see `$lib/review`'s doc comment) — the panel fetches a live one from
+  // (see `#lib/review`'s doc comment) — the panel fetches a live one from
   // `POST /api/organizations/match` instead.
   await expect(matchCalls).toHaveLength(1);
   const breakdown = page.getByTestId("review-breakdown");
@@ -440,7 +440,7 @@ test("merge page pre-fills both IDs from the query string", async ({
   page,
 }) => {
   // What the review board's confirmed-item deep link relies on
-  // (`$lib/review`'s `mergeHref`).
+  // (`#lib/review`'s `mergeHref`).
   await page.goto(`/merge?main=${PID}&duplicate=${DUP_PID}`, {
     waitUntil: "networkidle",
   });

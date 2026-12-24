@@ -66,9 +66,9 @@
 {#if def}
     <!-- FontAwesome packs each glyph as [width, height, ligatures, unicode,
          pathData]; pull out the viewBox dimensions and the path string. -->
-    {@const width = def.icon[0]}
-    {@const height = def.icon[1]}
-    {@const path = def.icon[4]}
+    {const width = $derived(def.icon[0])}
+    {const height = $derived(def.icon[1])}
+    {const path = $derived(def.icon[4])}
     <svg
         class={`icon ${className}`}
         viewBox={`0 0 ${width} ${height}`}

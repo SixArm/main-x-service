@@ -1,4 +1,4 @@
-// Unit tests for the pure duplicate-review rules in `$lib/review` — the
+// Unit tests for the pure duplicate-review rules in `#lib/review` — the
 // decidable-status guard, the score-breakdown mapper, and the merge deep
 // link. All pure, so no Svelte component and no network.
 import { describe, expect, it } from "vitest";

@@ -13,8 +13,7 @@ export default defineConfig({
         sveltekit({
             preprocess: vitePreprocess(),
             adapter: adapter(),
-            csp: contentSecurityPolicy(),
-            alias: { $lib: "src/lib" }
+            csp: contentSecurityPolicy()
         }),
         svelteTesting()
     ],

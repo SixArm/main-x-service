@@ -8,8 +8,8 @@
 
 ```ts
 // src/routes/patients/+page.ts
-import { api } from '$lib/api/client';
-import { cache } from '$lib/store/cache.svelte';
+import { api } from '#lib/api/client.js';
+import { cache } from '#lib/store/cache.svelte.js';
 import { error } from '@sveltejs/kit';
 
 export async function load({ fetch }) {
@@ -27,7 +27,7 @@ export async function load({ fetch }) {
 
 ```svelte
 <script lang="ts">
-    import { cache } from '$lib/store/cache.svelte';
+    import { cache } from '#lib/store/cache.svelte.js';
     const patients = $derived(cache.patients);
 </script>
 
@@ -39,8 +39,8 @@ export async function load({ fetch }) {
 ## Mutate and handle validation errors
 
 ```ts
-import { ApiError } from '$lib/api/client';
-import { cache } from '$lib/store/cache.svelte';
+import { ApiError } from '#lib/api/client.js';
+import { cache } from '#lib/store/cache.svelte.js';
 
 try {
     await cache.addFolder({ nhsNumber, title, cabinetId });
@@ -62,7 +62,7 @@ holds its own `VolumeDetail` and re-renders from each call's return
 value). All four mutators return the refreshed `VolumeDetail`:
 
 ```ts
-import { api, ApiError } from '$lib/api/client';
+import { api, ApiError } from '#lib/api/client.js';
 
 // UC-V1 — create then rename
 const vol = await api.volumes.create({ nhsNumber, title, cabinetId });

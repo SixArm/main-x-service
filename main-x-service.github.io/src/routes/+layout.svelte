@@ -122,7 +122,7 @@
         </nav>
         <div class="chrome">
             <PickerBar
-                labels={{
+                messages={{
                     search: "Search",
                     searchInput: "Search terms",
                     searchSubmit: "Search",

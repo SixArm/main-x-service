@@ -3,8 +3,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/svelte";
-import BedCard from "$lib/components/BedCard.svelte";
-import type { BedCard as Card } from "$lib/api/types";
+import BedCard from "#lib/components/BedCard.svelte";
+import type { BedCard as Card } from "#lib/api/types.js";
 
 /** A card factory: an available, empty, unremarkable bed. */
 function card(overrides: Partial<Card> = {}): Card {

@@ -1,5 +1,5 @@
 // Unit tests for the native bulk import/export surface (T-10): the pure
-// client-side rules in `$lib/bulk`, and that each CarePathwayRepository
+// client-side rules in `#lib/bulk`, and that each CarePathwayRepository
 // method hits the right endpoint/verb/headers with the right body
 // encoding. Uses an injected fake fetch (no network).
 import { describe, expect, it } from "vitest";

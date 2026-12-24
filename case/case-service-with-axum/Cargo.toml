@@ -27,7 +27,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precisio
 # person reference implementation uses, for one family-wide RFC 4180
 # reader/writer.
 csv = "1"
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "rt-multi-thread",
 ] }
 async-trait = { version = "0.1" }
@@ -138,7 +138,7 @@ axa = { version = "0.27", features = ["postgres-sqlx", "queue", "openapi", "open
 # `#[tokio::test]` + a local ephemeral-port HTTP listener for the boot-time key-set fetch tests.
 # `time` also lets tests/otlp_collector's `wait_for` poll with
 # `tokio::time::sleep` instead of busy-waiting.
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "rt-multi-thread",
   "macros",
   "net",

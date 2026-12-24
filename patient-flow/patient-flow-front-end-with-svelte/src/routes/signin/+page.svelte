@@ -29,7 +29,7 @@
 {:else}
   <div class="panel">
     {#if emailEnabled}
-      <form class="row" method="POST" use:enhance>
+      <form class="row" method="POST" {@attach enhance()}>
         <label>
           Email
           <input type="email" name="email" required autocomplete="email" />

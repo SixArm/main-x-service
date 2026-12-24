@@ -50,29 +50,30 @@
         <DataTableBody>
             {#each data.presences as p (p.cabinetId + p.folderId + p.enteredAt)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/folders/{p.folderId}">{p.folderTitle}</a
-                        ></DataTableTD
-                    >
                     <DataTableTD>
-                        <a href="/patients/{nhsSlug(p.nhsNumber)}"
-                            >{p.patientName}</a
-                        >
+                        <a href="/folders/{p.folderId}">{p.folderTitle}</a>
+                    </DataTableTD>
+                    <DataTableTD>
+                        <a href="/patients/{nhsSlug(p.nhsNumber)}">
+                            {p.patientName}
+                        </a>
                     </DataTableTD>
                     <DataTableTD>{p.cabinetLabel}</DataTableTD>
                     <DataTableTD>{when(p.enteredAt)}</DataTableTD>
                     <DataTableTD>
                         {#if p.leftAt}{when(p.leftAt)}{:else}<Badge
-                                type="success">{t('common.stillHere')}</Badge
-                            >{/if}
+                                type="success"
+                            >
+                                {t('common.stillHere')}
+                            </Badge>{/if}
                     </DataTableTD>
                 </DataTableRow>
             {/each}
             {#if data.presences.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={5}
-                        >{t('roomDetail.noPresence')}</DataTableTD
-                    >
+                    <DataTableTD colspan={5}>
+                        {t('roomDetail.noPresence')}
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

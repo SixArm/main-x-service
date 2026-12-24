@@ -84,7 +84,7 @@ describe("generateCsrfToken", () => {
 
 describe("CSRF cookie configuration", () => {
   // Pins: the cookie name matches the family convention and the
-  // hardcoded duplicate in `$lib/api/client.ts`.
+  // hardcoded duplicate in `#lib/api/client.ts`.
   it("uses the __Host-mxi_csrf cookie name", () => {
     expect(CSRF_COOKIE).toBe("__Host-mxi_csrf");
   });

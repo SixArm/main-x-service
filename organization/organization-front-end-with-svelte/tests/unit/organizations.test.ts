@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { ApiClient } from "$lib/api/client";
-import { OrganizationRepository } from "$lib/api/organizations";
-import type { Organization } from "$lib/api/types";
+import { ApiClient } from "#lib/api/client.js";
+import { OrganizationRepository } from "#lib/api/organizations.js";
+import type { Organization } from "#lib/api/types.js";
 
 // Pins the repository->HTTP contract: every method maps to the correct
 // verb + path (with pid encoding) and body. The fetch is faked, so these

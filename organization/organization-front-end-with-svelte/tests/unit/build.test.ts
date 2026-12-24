@@ -4,14 +4,14 @@ import {
   splitList,
   blankToUndef,
   excludeSelf,
-} from "$lib/api/build";
-import type { OrganizationFormInputs } from "$lib/api/build";
-import type { ScoredRef } from "$lib/api/types";
+} from "#lib/api/build.js";
+import type { OrganizationFormInputs } from "#lib/api/build.js";
+import type { ScoredRef } from "#lib/api/types.js";
 
 // Pins the spec §8 form->payload core (comma-list splitting, blank->null
 // clearing, all-or-nothing address assembly, dropping empty identifier
 // rows) and the §6.6 self-match exclusion. These are the most
-// logic-heavy units in the project; they live in $lib/api/build.ts so
+// logic-heavy units in the project; they live in #lib/api/build.ts so
 // they are testable without mounting the Svelte component.
 
 /** A fully-blank set of form inputs; spread + override per case. */

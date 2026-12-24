@@ -31,7 +31,7 @@ sha3 = { version = "0.12" }
 axa = { version = "0.27", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "rt-multi-thread",
 ] }
 axum = { version = "0.8" }
@@ -134,7 +134,7 @@ required-features = []
 # A throwaway certificate for the local TLS server that records which key
 # exchange group a client negotiates (`src/tls_probe.rs`).
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
-tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1.55", default-features = false, features = ["rt-multi-thread", "macros", "net", "time"] }
 # `tests/otlp_export.rs`: an in-process OTLP/gRPC collector, so the export
 # wiring is proved against a real gRPC listener with nothing `#[ignore]`d.
 opentelemetry-proto = { version = "0.33", default-features = false, features = [

@@ -54,7 +54,7 @@ Conventions:
 
 ```ts
 import { describe, it, expect, vi } from "vitest";
-import { ApiClient } from "$lib/api/client";
+import { ApiClient } from "#lib/api/client.js";
 
 describe("ApiClient", () => {
   it("returns the bare body on success", async () => {

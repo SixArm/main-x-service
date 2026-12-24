@@ -9,7 +9,7 @@ import {
   STRINGS_BY_LOCALE,
   translate,
   type StringKey,
-} from "$lib/i18n.svelte";
+} from "#lib/i18n.svelte.js";
 
 afterEach(cleanup);
 

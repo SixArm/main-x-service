@@ -298,10 +298,10 @@
         {panel.job ? statusLabel(panel.job.status) : t("bulk.job.polling")}
       </dd>
       {#if panel.job}
-        {@const pct = progressPercent(
+        {const pct = $derived(progressPercent(
           panel.job.rows_processed,
           panel.job.rows_total,
-        )}
+        ))}
         <dt>{t("bulk.job.progress")}</dt>
         <dd>
           {panel.job.rows_processed}

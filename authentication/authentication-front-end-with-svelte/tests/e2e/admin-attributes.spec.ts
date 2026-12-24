@@ -66,7 +66,7 @@ test("a signed-in, non-admin caller sees the 403 the service returns", async ({
 
 // AFE-1: this page's entire purpose is submitting a PUT, so an anonymous
 // visit redirects to /signin (the family's page-visit guard,
-// `$lib/server/session.ts::requireSignedIn`) rather than rendering an
+// `#lib/server/session.ts::requireSignedIn`) rather than rendering an
 // in-page "sign in" message the visitor could dismiss and never act on.
 test("an unauthenticated visitor is redirected to /signin, not shown the target", async ({
   page,

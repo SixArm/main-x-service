@@ -38,7 +38,7 @@
     <p class="banner">{t("signin.sent")}</p>
 {:else}
   {#if emailEnabled}
-  <form class="stack" method="POST" use:enhance>
+  <form class="stack" method="POST" {@attach enhance()}>
     <label>
       {t("signin.email")} 
             <input type="email" name="email" required autocomplete="email" />

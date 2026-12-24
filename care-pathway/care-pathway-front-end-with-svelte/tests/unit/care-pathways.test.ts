@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { ApiClient, ApiError } from "$lib/api/client";
-import { CarePathwayRepository } from "$lib/api/care-pathways";
-import type { CarePathway } from "$lib/api/types";
+import { ApiClient, ApiError } from "#lib/api/client.js";
+import { CarePathwayRepository } from "#lib/api/care-pathways.js";
+import type { CarePathway } from "#lib/api/types.js";
 
 /** Capture the (method, path, body) the repository sends to the client. */
 function spyClient() {

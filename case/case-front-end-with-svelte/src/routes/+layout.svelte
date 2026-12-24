@@ -124,7 +124,7 @@
     ><span class="hamburger-box" aria-hidden="true"></span></button>
 
     <a href="/" class="brand">{t("brand.name")}</a>
-    <nav id="primary-nav" class="primary-nav" class:open={menuOpen}>
+    <nav id="primary-nav" class={["primary-nav", { open: menuOpen }]}>
       <ul>
         {#each navItems as item (item.href)}
           <li>
@@ -141,7 +141,7 @@
       {#if signedIn}
         <!-- Sign-out posts to the root page's `signout` action
              (BFF: revokes server-side + clears the cookie). -->
-        <form method="POST" action="/?/signout" use:enhance>
+        <form method="POST" action="/?/signout" {@attach enhance()}>
           <button type="submit" class="session-button">{t("auth.signout")}</button>
         </form>
       {:else}
@@ -149,7 +149,7 @@
         <a class="session-button signin" href="/signin">{t("auth.signin")}</a>
       {/if}
       <PickerBar
-        labels={{
+        messages={{
           search: t("chrome.search"),
           searchInput: t("chrome.searchInput"),
           searchSubmit: t("chrome.searchSubmit"),

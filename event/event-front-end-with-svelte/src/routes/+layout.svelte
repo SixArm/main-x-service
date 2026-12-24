@@ -153,7 +153,7 @@
             <span class="muted small tagline">{t("brand.tagline")}</span>
         </a>
 
-        <nav id="primary-nav" class="primary-nav" class:open={menuOpen}>
+        <nav id="primary-nav" class={["primary-nav", { open: menuOpen }]}>
             <ul>
                 {#each navItems as item}
                     <li>
@@ -174,7 +174,7 @@
             {#if signedIn}
                 <!-- Sign-out posts to the root page's `signout` action
                      (BFF: revokes server-side + clears the cookie). -->
-                <form method="POST" action="/?/signout" use:enhance>
+                <form method="POST" action="/?/signout" {@attach enhance()}>
                     <button type="submit" class="session-button">
                         {t("auth.signout")}
                     </button>
@@ -186,7 +186,7 @@
                 </a>
             {/if}
             <PickerBar
-                labels={{
+                messages={{
                     search: t("chrome.search"),
                     searchInput: t("chrome.searchInput"),
                     searchSubmit: t("chrome.searchSubmit"),

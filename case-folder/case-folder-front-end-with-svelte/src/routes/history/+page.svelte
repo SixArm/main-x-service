@@ -74,9 +74,9 @@
             {#each cache.moves as move (move.id)}
                 <DataTableRow>
                     <DataTableTD>
-                        <a href="/history/{move.id}"
-                            >{new Date(move.movedAt).toLocaleString('en-GB')}</a
-                        >
+                        <a href="/history/{move.id}">
+                            {new Date(move.movedAt).toLocaleString('en-GB')}
+                        </a>
                     </DataTableTD>
                     <DataTableTD>
                         <a
@@ -101,8 +101,9 @@
             {/each}
             {#if cache.moves.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={7}>{t('history.noMatch')}</DataTableTD
-                    >
+                    <DataTableTD colspan={7}>
+                        {t('history.noMatch')}
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

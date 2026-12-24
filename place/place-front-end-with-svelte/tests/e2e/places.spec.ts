@@ -259,7 +259,7 @@ test.describe("Place front-end smoke", () => {
     await expect(page.getByLabel("Status")).toHaveValue("all");
 
     // The detection method is visible at a glance in the queue (place
-    // has no provenance column — see `$lib/review`'s module doc).
+    // has no provenance column — see `#lib/review`'s module doc).
     const list = page.getByTestId("review-list");
     await expect(list).toBeVisible();
     await expect(list.getByText("batch_deduplication")).toBeVisible();

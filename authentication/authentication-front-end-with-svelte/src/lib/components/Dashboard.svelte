@@ -30,7 +30,7 @@
     <p>
         <small><a href="/admin/attributes">Manage user attributes (admin)</a></small>
     </p>
-    <form method="POST" action="?/signout" use:enhance>
+    <form method="POST" action="?/signout" {@attach enhance()}>
         <button class="button" type="submit">{t("account.signout")}</button>
     </form>
 </div>

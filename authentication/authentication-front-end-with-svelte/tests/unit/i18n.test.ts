@@ -17,7 +17,7 @@ import {
   RTL_LOCALES,
   DEFAULT_LOCALE,
   type StringKey,
-} from "$lib/i18n.svelte";
+} from "#lib/i18n.svelte.js";
 
 describe("i18n catalog", () => {
   beforeEach(() => {

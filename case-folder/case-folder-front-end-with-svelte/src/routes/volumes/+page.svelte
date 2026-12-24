@@ -105,29 +105,28 @@
         <DataTableBody>
             {#each data.volumes as volume (volume.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/volumes/{volume.id}">{volume.title}</a
-                        ></DataTableTD
-                    >
                     <DataTableTD>
-                        <a href="/patients/{nhsSlug(volume.nhsNumber)}"
-                            >{volume.patientName}</a
-                        >
+                        <a href="/volumes/{volume.id}">{volume.title}</a>
+                    </DataTableTD>
+                    <DataTableTD>
+                        <a href="/patients/{nhsSlug(volume.nhsNumber)}">
+                            {volume.patientName}
+                        </a>
                     </DataTableTD>
                     <DataTableTD>{volume.folderCount}</DataTableTD>
                     <DataTableTD>{volume.cabinetLabel}</DataTableTD>
                     <DataTableTD>
-                        <Badge type={badgeType(volume.status)}
-                            >{statusLabel(volume.status)}</Badge
-                        >
+                        <Badge type={badgeType(volume.status)}>
+                            {statusLabel(volume.status)}
+                        </Badge>
                     </DataTableTD>
                 </DataTableRow>
             {/each}
             {#if data.volumes.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={5}
-                        >{t('volumes.noVolumes')}</DataTableTD
-                    >
+                    <DataTableTD colspan={5}>
+                        {t('volumes.noVolumes')}
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

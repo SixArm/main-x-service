@@ -159,7 +159,7 @@
         <!-- Keyed by index `i`: rows have no stable id and are only
              appended/removed at the end, so positional keys are fine. -->
         {#each identifiers as identifier, i (i)}
-            {@const hint = identifierFormatHint(identifier.scheme, identifier.value)}
+            {const hint = $derived(identifierFormatHint(identifier.scheme, identifier.value))}
             <div class="row">
                 <select bind:value={identifier.scheme}>
                     {#each ALL_SCHEMES as scheme (String(scheme))}

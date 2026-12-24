@@ -28,7 +28,7 @@
     <p class="banner">Check your email for a sign-in link.</p>
 {:else}
     {#if emailEnabled}
-        <form class="stack" method="POST" use:enhance>
+        <form class="stack" method="POST" {@attach enhance()}>
             <label>
                 Email
                 <input

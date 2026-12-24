@@ -77,18 +77,18 @@
                     <DataTableTD>{patient.folderCount}</DataTableTD>
                     <DataTableTD>{patient.source}</DataTableTD>
                     <DataTableTD>
-                        <a href="/patients/{nhsSlug(patient.nhsNumber)}"
-                            >{t('common.view')}</a
-                        >
+                        <a href="/patients/{nhsSlug(patient.nhsNumber)}">
+                            {t('common.view')}
+                        </a>
                     </DataTableTD>
                 </DataTableRow>
             {/each}
             {#if filtered.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={6}
-                        >{t('patients.noMatch')}
-                        <strong>{query}</strong>.</DataTableTD
-                    >
+                    <DataTableTD colspan={6}>
+                        {t('patients.noMatch')}
+                        <strong>{query}</strong>.
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

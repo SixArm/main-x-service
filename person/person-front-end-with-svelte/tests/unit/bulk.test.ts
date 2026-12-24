@@ -1,5 +1,5 @@
 // Unit tests for the bulk import/export surface: the pure client-side
-// rules in `$lib/bulk`, and that each PersonRepository method hits the
+// rules in `#lib/bulk`, and that each PersonRepository method hits the
 // right endpoint/verb/headers with the right body encoding. Uses an
 // injected fake fetch (no network).
 import { describe, expect, it } from "vitest";

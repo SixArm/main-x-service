@@ -90,7 +90,7 @@
     >
       <!-- Horizontal percentage grid lines and Y-axis labels -->
       {#each Y_TICKS as tick (tick)}
-        {@const ty = geom.margin.top + (1 - tick) * geom.plotHeight}
+        {const ty = $derived(geom.margin.top + (1 - tick) * geom.plotHeight)}
         <line
           x1={geom.margin.left}
           y1={ty}

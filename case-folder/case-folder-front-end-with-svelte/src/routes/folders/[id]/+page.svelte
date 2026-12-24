@@ -51,28 +51,28 @@
 
 <div class="panel">
     <SummaryList label={t('folderDetail.detailsLabel')}>
-        <SummaryListItem term={t('folderDetail.folderTitle')}
-            >{folder.title}</SummaryListItem
-        >
-        <SummaryListItem term={t('common.patient')}>
-            <a href="/patients/{nhsSlug(folder.nhsNumber)}"
-                >{folder.patientName}</a
-            >
+        <SummaryListItem term={t('folderDetail.folderTitle')}>
+            {folder.title}
         </SummaryListItem>
-        <SummaryListItem term={t('folderDetail.currentCabinet')}
-            >{folder.cabinetLabel}</SummaryListItem
-        >
+        <SummaryListItem term={t('common.patient')}>
+            <a href="/patients/{nhsSlug(folder.nhsNumber)}">
+                {folder.patientName}
+            </a>
+        </SummaryListItem>
+        <SummaryListItem term={t('folderDetail.currentCabinet')}>
+            {folder.cabinetLabel}
+        </SummaryListItem>
         {#if folder.volumeId}
             <SummaryListItem term={t('common.volume')}>
-                <a href="/volumes/{folder.volumeId}"
-                    >{folder.volumeTitle ?? t('common.volume')}</a
-                >
+                <a href="/volumes/{folder.volumeId}">
+                    {folder.volumeTitle ?? t('common.volume')}
+                </a>
             </SummaryListItem>
         {/if}
         <SummaryListItem term={t('common.status')}>
-            <Badge type={badgeType(folder.status)}
-                >{statusLabel(folder.status)}</Badge
-            >
+            <Badge type={badgeType(folder.status)}>
+                {statusLabel(folder.status)}
+            </Badge>
         </SummaryListItem>
         <SummaryListItem term={t('common.lastMoved')}>
             {folder.lastMovedAt
@@ -80,17 +80,17 @@
                 : '—'}
         </SummaryListItem>
         {#if folder.notes}
-            <SummaryListItem term={t('common.notes')}
-                >{folder.notes}</SummaryListItem
-            >
+            <SummaryListItem term={t('common.notes')}>
+                {folder.notes}
+            </SummaryListItem>
         {/if}
     </SummaryList>
     <div
         style="margin-top: var(--nhs-space-3); display:flex; gap: var(--nhs-space-2);"
     >
-        <a href="/move?folder={folder.id}" class="button"
-            >{t('folderDetail.moveThisFolder')}</a
-        >
+        <a href="/move?folder={folder.id}" class="button">
+            {t('folderDetail.moveThisFolder')}
+        </a>
     </div>
 </div>
 

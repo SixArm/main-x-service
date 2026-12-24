@@ -175,12 +175,14 @@
 {/if}
 
 {#if result}
-    {@const parts = translate("merge.recordCreated")
-        .replace(
-            "{at}",
-            new Date(result.merge_record.merged_at).toLocaleString(),
-        )
-        .split("{id}")}
+    {const parts = $derived(
+        translate("merge.recordCreated")
+            .replace(
+                "{at}",
+                new Date(result.merge_record.merged_at).toLocaleString(),
+            )
+            .split("{id}"),
+    )}
     <section class="surface stack">
         <h2>{t("merge.completed")}</h2>
         <p>{parts[0]}<code>{result.merge_record.id}</code>{parts[1] ?? ""}</p>

@@ -88,15 +88,14 @@
     {#each arcs as arc (arc.depth + ":" + arc.startAngle)}
       <path
         d={arcPath(arc.depth, arc.startAngle, arc.endAngle)}
-        class="arc"
-        class:stopped={arc.name === STOPPED}
+        class={["arc", { stopped: arc.name === STOPPED }]}
       >
         <title
           >{arc.name} — {arc.value} instance{arc.value === 1 ? "" : "s"}</title
         >
       </path>
       {#if labelFits(arc.startAngle, arc.endAngle)}
-        {@const [lx, ly] = labelPoint(arc.depth, arc.startAngle, arc.endAngle)}
+        {const [lx, ly] = $derived(labelPoint(arc.depth, arc.startAngle, arc.endAngle))}
         <text x={lx} y={ly} class="arc-label">{arc.name}</text>
       {/if}
     {/each}

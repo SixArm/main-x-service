@@ -462,7 +462,7 @@
             </thead>
             <tbody>
                 {#each items as item (item.id)}
-                    <tr class:selected={selectedItem?.id === item.id}>
+                    <tr class={{ selected: selectedItem?.id === item.id }}>
                         <td><code>{pairLabel(item)}</code></td>
                         <td>{item.match_score.toFixed(2)}</td>
                         <td>{item.match_quality}</td>
@@ -487,7 +487,7 @@
 {/if}
 
 {#if selectedItem}
-    {@const item = selectedItem}
+    {const item = $derived(selectedItem)}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <section
         class="surface stack panel"

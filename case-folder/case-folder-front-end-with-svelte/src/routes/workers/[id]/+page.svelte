@@ -46,20 +46,19 @@
         <DataTableBody>
             {#each folders as folder (folder.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/folders/{folder.id}">{folder.title}</a
-                        ></DataTableTD
-                    >
                     <DataTableTD>
-                        <a href="/patients/{nhsSlug(folder.nhsNumber)}"
-                            >{folder.patientName}</a
-                        >
+                        <a href="/folders/{folder.id}">{folder.title}</a>
+                    </DataTableTD>
+                    <DataTableTD>
+                        <a href="/patients/{nhsSlug(folder.nhsNumber)}">
+                            {folder.patientName}
+                        </a>
                     </DataTableTD>
                     <DataTableTD>{folder.cabinetLabel}</DataTableTD>
                     <DataTableTD>
-                        <Badge type={badgeType(folder.status)}
-                            >{statusLabel(folder.status)}</Badge
-                        >
+                        <Badge type={badgeType(folder.status)}>
+                            {statusLabel(folder.status)}
+                        </Badge>
                     </DataTableTD>
                 </DataTableRow>
             {/each}
@@ -106,9 +105,9 @@
     {#each data.moves as move (move.id)}
         <article class="move-card">
             <div class="move-route">
-                <a href="/history/{move.id}"
-                    ><strong>{move.folderTitle}</strong></a
-                >:
+                <a href="/history/{move.id}">
+                    <strong>{move.folderTitle}</strong>
+                </a>:
                 <span>{move.fromCabinetLabel}</span>
                 <span class="move-arrow" aria-hidden="true">→</span>
                 <span>{move.toCabinetLabel}</span>

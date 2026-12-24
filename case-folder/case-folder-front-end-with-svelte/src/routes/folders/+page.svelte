@@ -108,9 +108,9 @@
                     </DataTableTD>
                     <DataTableTD>{folder.cabinetLabel}</DataTableTD>
                     <DataTableTD>
-                        <Badge type={badgeType(folder.status)}
-                            >{statusLabel(folder.status)}</Badge
-                        >
+                        <Badge type={badgeType(folder.status)}>
+                            {statusLabel(folder.status)}
+                        </Badge>
                     </DataTableTD>
                     <DataTableTD>
                         {folder.lastMovedAt
@@ -120,8 +120,9 @@
                             : '—'}
                     </DataTableTD>
                     <DataTableTD>
-                        <a href="/move?folder={folder.id}">{t('common.move')}</a
-                        >
+                        <a href="/move?folder={folder.id}">
+                            {t('common.move')}
+                        </a>
                     </DataTableTD>
                 </DataTableRow>
             {/each}

@@ -8,7 +8,7 @@ import {
   parseSessionId,
   requireSignedIn,
   sessionIdFromResponse,
-} from "$lib/server/session";
+} from "#lib/server/session.js";
 
 /** A response whose `getSetCookie()` yields the given Set-Cookie lines. */
 function resWithSetCookie(lines: string[]): Response {

@@ -9,7 +9,7 @@ import {
   isPersonRef,
   validateLink,
   PERSON_REF_PATTERN,
-} from "$lib/components/link-validation";
+} from "#lib/components/link-validation.js";
 
 const PERSON = "person:0c4f1e2a-0000-4000-8000-000000000000";
 

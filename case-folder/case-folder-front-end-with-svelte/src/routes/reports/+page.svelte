@@ -107,18 +107,14 @@
         <DataTableBody>
             {#each data.cabinets as cab (cab.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/cabinets/{cab.id}">{cab.label}</a
-                        ></DataTableTD
-                    >
+                    <DataTableTD>
+                        <a href="/cabinets/{cab.id}">{cab.label}</a>
+                    </DataTableTD>
                     <DataTableTD>{cab.folderCount}</DataTableTD>
                     <DataTableTD>{cab.capacity ?? '—'}</DataTableTD>
-                    <DataTableTD
-                        >{utilisation(
-                            cab.folderCount,
-                            cab.capacity,
-                        )}</DataTableTD
-                    >
+                    <DataTableTD>
+                        {utilisation(cab.folderCount, cab.capacity)}
+                    </DataTableTD>
                 </DataTableRow>
             {/each}
         </DataTableBody>

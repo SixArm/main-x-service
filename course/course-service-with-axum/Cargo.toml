@@ -26,7 +26,7 @@ integrity-mac = { path = "../../integrity/integrity-mac-rust-crate" }
 sha2 = { version = "0.11" }
 sha3 = { version = "0.12" }
 # Async runtime
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 
 axa = { version = "0.27", features = ["postgres-sqlx", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # Signs page cursors with a random key when `CURSOR_KEY` is unset.

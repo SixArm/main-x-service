@@ -72,7 +72,7 @@
     </defs>
     {#each positions as { node, x, y } (node.index)}
       {#if node.parentIndex !== null}
-        {@const parentPos = byIndex.get(node.parentIndex)}
+        {const parentPos = $derived(byIndex.get(node.parentIndex))}
         {#if parentPos}
           <line
             x1={parentPos.x + BOX_WIDTH}
@@ -88,8 +88,7 @@
         {y}
         width={BOX_WIDTH}
         height={BOX_HEIGHT}
-        class="box"
-        class:unenforced={isUnenforced(node)}
+        class={["box", { unenforced: isUnenforced(node) }]}
       />
       <text x={x + 8} y={y + 18} class="box-label">{node.label}</text>
       <text x={x + 8} y={y + 36} class="box-count">{node.instances}</text>

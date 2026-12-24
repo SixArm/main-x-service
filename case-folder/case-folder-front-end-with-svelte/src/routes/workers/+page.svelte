@@ -34,18 +34,17 @@
         <DataTableBody>
             {#each data.workers as worker (worker.id)}
                 <DataTableRow>
-                    <DataTableTD
-                        ><a href="/workers/{worker.id}">{worker.name}</a
-                        ></DataTableTD
-                    >
+                    <DataTableTD>
+                        <a href="/workers/{worker.id}">{worker.name}</a>
+                    </DataTableTD>
                     <DataTableTD>{worker.role ?? '—'}</DataTableTD>
                 </DataTableRow>
             {/each}
             {#if data.workers.length === 0}
                 <DataTableRow>
-                    <DataTableTD colspan={2}
-                        >{t('workers.noWorkers')}</DataTableTD
-                    >
+                    <DataTableTD colspan={2}>
+                        {t('workers.noWorkers')}
+                    </DataTableTD>
                 </DataTableRow>
             {/if}
         </DataTableBody>

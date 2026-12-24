@@ -16,7 +16,7 @@ path = "src/bin/main.rs"
 
 [dependencies]
 # Async Runtime
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 
 # Web Framework & HTTP (axum 0.8, matching axa)
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }

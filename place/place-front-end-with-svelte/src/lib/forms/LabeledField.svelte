@@ -35,7 +35,7 @@
     } = $props();
 </script>
 
-<div class="field" class:has-error={Boolean(error)}>
+<div class={["field", { "has-error": Boolean(error) }]}>
     <label for={htmlFor}>
         <!-- Required marker is decorative; `*` is hidden from assistive tech. -->
         {label}{#if required}<span class="required" aria-hidden="true">

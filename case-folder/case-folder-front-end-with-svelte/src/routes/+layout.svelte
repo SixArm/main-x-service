@@ -181,8 +181,9 @@
                 aria-controls="primary-navigation"
                 aria-label={t('nav.toggle')}
                 onclick={() => (menuOpen = !menuOpen)}
-                ><span class="nav-toggle-box" aria-hidden="true"></span></button
             >
+                <span class="nav-toggle-box" aria-hidden="true"></span>
+            </button>
         {/if}
         <div class="brand">
             <h1>{t('brand.name')}</h1>
@@ -198,8 +199,10 @@
                     <a
                         href={link.href}
                         aria-current={isCurrent(link.href) ? 'page' : undefined}
-                        onclick={() => (menuOpen = false)}>{t(link.key)}</a
+                        onclick={() => (menuOpen = false)}
                     >
+                        {t(link.key)}
+                    </a>
                 {/each}
             </NavigationMenu>
         {/if}
@@ -209,16 +212,16 @@
                     <strong>{user.name}</strong>{#if user.role}
                         ({user.role}){/if}
                 </span>
-                <button type="button" class="session-button" onclick={signOut}
-                    >{t('auth.signout')}</button
-                >
+                <button type="button" class="session-button" onclick={signOut}>
+                    {t('auth.signout')}
+                </button>
             {:else if !isBareRoute}
-                <a class="session-button signin" href="/login"
-                    >{t('auth.signin')}</a
-                >
+                <a class="session-button signin" href="/login">
+                    {t('auth.signin')}
+                </a>
             {/if}
             <PickerBar
-                labels={{
+                messages={{
                     search: t('nav.search'),
                     searchInput: t('nav.search_input'),
                     searchSubmit: t('nav.search_submit'),
@@ -227,7 +230,10 @@
                     textSize: t('nav.text_size'),
                     share: t('nav.share'),
                 }}
-                searchProps={{ action: '/folders', navigate: (href: string) => goto(href) }}
+                searchProps={{
+                    action: '/folders',
+                    navigate: (href: string) => goto(href),
+                }}
                 themesUrl="/assets/themes/"
                 themeProps={{
                     storageKey: 'lily-theme',

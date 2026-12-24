@@ -8,14 +8,14 @@
 // hop that would otherwise need a real authentication service).
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("$lib/server/auth", () => ({
+vi.mock("#lib/server/auth.js", () => ({
   exchangeToken: vi.fn(),
 }));
-vi.mock("$lib/server/config", () => ({
+vi.mock("#lib/server/config.js", () => ({
   PATIENT_FLOW_API_URL: "http://upstream.test",
 }));
 
-import { exchangeToken } from "$lib/server/auth";
+import { exchangeToken } from "#lib/server/auth.js";
 import { GET, POST } from "../../src/routes/api/proxy/[...path]/+server";
 
 function makeEvent(opts: {

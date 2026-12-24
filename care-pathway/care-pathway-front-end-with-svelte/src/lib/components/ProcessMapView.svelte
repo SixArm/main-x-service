@@ -52,8 +52,7 @@
       {#if edge.isSelfLoop}
         <path
           d={loopPath(edge.fromNode.x, edge.fromNode.y, edge.fromNode.radius)}
-          class="edge"
-          class:suppressed={edge.suppressed}
+          class={["edge", { suppressed: edge.suppressed }]}
           fill="none"
         />
       {:else if edge.isBackEdge}
@@ -64,8 +63,7 @@
             edge.toNode.x,
             edge.toNode.y,
           )}
-          class="edge"
-          class:suppressed={edge.suppressed}
+          class={["edge", { suppressed: edge.suppressed }]}
           fill="none"
         />
       {:else}
@@ -74,8 +72,7 @@
           y1={edge.fromNode.y}
           x2={edge.toNode.x}
           y2={edge.toNode.y}
-          class="edge"
-          class:suppressed={edge.suppressed}
+          class={["edge", { suppressed: edge.suppressed }]}
         />
       {/if}
       {#if !edge.suppressed}
@@ -93,8 +90,7 @@
         cx={node.x}
         cy={node.y}
         r={node.radius}
-        class="node"
-        class:suppressed={node.suppressed}
+        class={["node", { suppressed: node.suppressed }]}
       />
       <text x={node.x} y={node.y - node.radius - 8} class="node-label">
         {node.activity}

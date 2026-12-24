@@ -69,7 +69,7 @@
         class="stack"
         method="POST"
         action={`?pid=${encodeURIComponent(data.target.pid)}&/save`}
-        use:enhance
+        {@attach enhance()}
     >
         <input type="hidden" name="pid" value={data.target.pid} />
         <label>

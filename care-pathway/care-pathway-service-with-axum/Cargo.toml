@@ -16,7 +16,7 @@ license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR 
 axa = { version = "0.27", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "rt-multi-thread",
 ] }
 async-trait = { version = "0.1" }
@@ -188,7 +188,7 @@ base64 = { version = "0.23" }
 # (#[tokio::test] + an ephemeral-port TcpListener serving the key set).
 # `time` lets tests/otlp_collector's `wait_for` poll with `tokio::time::sleep`
 # instead of busy-waiting.
-tokio = { version = "1.54", default-features = false, features = [
+tokio = { version = "1.55", default-features = false, features = [
   "macros",
   "net",
   "rt-multi-thread",
