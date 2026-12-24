@@ -54,17 +54,17 @@ Starting with the two advisories flagged open on 2026-11-20 (`RUSTSEC-2026-0543`
 | `RUSTSEC-2026-0555` | `chrono-tz` | unmaintained | 180 d | 2026-11-20 | 2026-11-29 | 9 d | 2027-05-28 | `c4732a569` | **waived** — informational unmaintained notice (published 2026-09-14, no CVE/patch); dev-dependency only in `event-service-with-axum`. |
 | `RUSTSEC-2026-0592` | `url` | medium | 90 d | 2026-11-20 | 2026-11-29 | 9 d | — | `c4732a569` | **patched** — upgraded `url` to `2.5.9` across 13 service lockfiles. |
 | `RUSTSEC-2026-0594` | `cookie` | medium | 90 d | 2026-11-23 | 2026-11-29 | 6 d | — | `c4732a569` | **patched** — upgraded `cookie` to `0.18.3` across 13 service lockfiles. |
-| `RUSTSEC-2026-0620` | `curve25519-dalek` | high | 30 d | 2026-11-29 | 2026-11-29 | 0 d | 2026-12-29 | `c4732a569`, `d38f265ed` | **waived** — AVX-512 backend bug with no upstream patch yet; backend is opt-in via cfg/target-feature and disabled in all builds here. |
+| `RUSTSEC-2026-0620` | `curve25519-dalek` | high | 30 d | 2026-11-29 | 2026-11-29 | 0 d | 2026-12-29 | `c4732a569`, `d38f265ed` | **waived** — fixed only in `5.1.0`; `rusty_paseto` 0.10.2 still needs the 4.x line. The backend is opt-in and no build here enables it. |
 | `RUSTSEC-2026-0382` | `rustls-webpki` | high | 30 d | 2026-10-20 | 2026-10-21 | 1 d | — | `39843368b` | **patched** — upgraded `rustls-webpki` to `0.103.16`. |
 | `RUSTSEC-2026-0285` | `rustls` | medium | 90 d | 2026-09-14 | 2026-09-17 | 3 d | — | `a78db78bc`, `449d276d0` | **patched** — bumped `rustls` to `0.23.45`. |
 | `RUSTSEC-2026-0258` | `h2` | high | 30 d | 2026-08-17 | 2026-08-21 | 4 d | — | `2c9205651` | **patched** — upgraded `h2` to `0.4.16`. |
 | `RUSTSEC-2023-0071` | `rsa` | medium | 90 d | 2026-07-13 | 2026-08-21 | 39 d | — | `23aa227f4` | **removed** — eliminated transitive `rsa` dependency by removing unused `axa` JWT feature rather than suppressing. |
-| `RUSTSEC-2026-0195` | `quick-xml` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived (stale)** — carried in legacy `deny.toml` list (`advisory-not-detected` in sampled current lockfiles; queued for cleanup). |
-| `RUSTSEC-2024-0449` | `unsafe-libyaml` | unmaintained | 180 d | 2026-11-03 | 2026-11-03 | 0 d | 2027-05-02 | `3a8cf36ad` | **waived (stale)** — legacy transitive `serde_yaml` ignore (`advisory-not-detected` in sampled current lockfiles). |
-| `RUSTSEC-2024-0437` | `protobuf` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived (stale)** — legacy `deny.toml` ignore (`advisory-not-detected`; services use `prost 0.14`). |
-| `RUSTSEC-2024-0436` | `paste` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived (stale)** — legacy `deny.toml` ignore (`advisory-not-detected`). |
-| `RUSTSEC-2024-0384` | `instant` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived (stale)** — legacy `deny.toml` ignore (`advisory-not-detected`). |
-| `RUSTSEC-2024-0370` | `proc-macro-error` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived (stale)** — legacy `deny.toml` ignore (`advisory-not-detected`). |
+| `RUSTSEC-2026-0195` | `quick-xml` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **removed** — left every lockfile on 2026-11-05 with the move to axa; ignore deleted 2026-12-24. |
+| `RUSTSEC-2024-0449` | `unsafe-libyaml` | unmaintained | 180 d | 2026-11-03 | 2026-11-03 | 0 d | 2027-05-02 | `3a8cf36ad` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
+| `RUSTSEC-2024-0437` | `protobuf` | high | 30 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **patched** — every lockfile that holds it has `3.7.2`; ignore deleted 2026-12-24. |
+| `RUSTSEC-2024-0436` | `paste` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
+| `RUSTSEC-2024-0384` | `instant` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | 2027-01-01 | `79a7f59b4` | **waived** — reached only through the optional `fluvio` feature, which no published image enables. |
+| `RUSTSEC-2024-0370` | `proc-macro-error` | unmaintained | 180 d | 2026-07-13 | 2026-07-13 | 0 d | — | `79a7f59b4` | **removed** — in no lockfile; ignore deleted 2026-12-24. |
 
 ## 5. Verification
 

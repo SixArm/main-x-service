@@ -13,6 +13,9 @@
 #                                   # (combinable with --json)
 #   scripts/ci-crates.sh --docker   # only crates carrying a Dockerfile
 #                                   # (combinable with --json)
+#   scripts/ci-crates.sh --msrv     # all but the nightly-only fuzz/ sub-crates,
+#                                   # which the msrv stage exempts
+#                                   # (combinable with --json)
 #
 # Change-aware mode (repo tasks.md WEB-8). When CI_CHANGED_SINCE names a
 # git ref — a pull request's base — only the crates *affected* by the diff
@@ -68,11 +71,13 @@ fi
 json=0
 db_only=0
 docker_only=0
+msrv_only=0
 for arg in "$@"; do
   case "${arg}" in
     --json)   json=1 ;;
     --db)     db_only=1 ;;
     --docker) docker_only=1 ;;
+    --msrv)   msrv_only=1 ;;
     *) echo "ci-crates.sh: unknown argument '${arg}'" >&2; exit 2 ;;
   esac
 done
@@ -196,6 +201,11 @@ if [ "${docker_only}" = 1 ]; then
 ${crates}
 EOF_DOCKER
   )"
+fi
+
+if [ "${msrv_only}" = 1 ]; then
+  # The same exemption as ci-check.sh's msrv stage. An empty list is fine.
+  crates="$(printf '%s\n' "${crates}" | sed '/\/fuzz$/d')"
 fi
 
 if [ "${json}" = 1 ]; then

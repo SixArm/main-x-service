@@ -41,7 +41,7 @@ family moved off SeaORM, which no crate uses since 2026-11-08.
 
 | Concern | Technology | Purpose |
 |---|---|---|
-| Language | Rust, 2024 edition; MSRV **1.97** | Systems performance + memory safety |
+| Language | Rust, 2024 edition; MSRV **1.98** | Systems performance + memory safety |
 | Async runtime | Tokio | Async I/O and concurrency (NOT async_std) |
 | Web framework | Axum 0.8 + axa | HTTP server, routing, config/hooks/CLI (backend-only) |
 | Shared service plumbing | axa | Routes, middleware, errors, configuration, CLI, jobs (library, not framework) |
@@ -272,8 +272,8 @@ dependencies get no debug info at all.
 | Aspect | Value |
 |---|---|
 | Rust edition (target) | 2024 |
-| MSRV | **Rust 1.97** — current stable minus two, declared per crate and enforced in CI ([`../rust-msrv-n-minus-2/index.md`](../rust-msrv-n-minus-2/index.md)) |
-| axa | 0.11, from crates.io (test helpers from `axa-test` 0.2) |
+| MSRV | **Rust 1.98** — current stable minus two, declared per crate and enforced in CI ([`../rust-msrv-n-minus-2/index.md`](../rust-msrv-n-minus-2/index.md)) |
+| axa | 0.27, from crates.io (test helpers from `axa-test` 0.18) |
 | Axum | 0.8 |
 | sqlx | 0.9 |
 | PostgreSQL | 18+ |
@@ -285,8 +285,8 @@ Crate versions are independent: each service, matcher, library, and
 front-end carries its own SemVer in its manifest.
 
 **MSRV is no longer a README claim.** It is the current stable minus
-two — **1.97** today, derived from stable 1.99.1 — declared as
-`rust-version` in all 46 non-`fuzz` manifests, sourced from
+two — **1.98** today, derived from stable 1.100 — declared as
+`rust-version` in all 25 non-`fuzz` manifests, sourced from
 [`ci/msrv.txt`](../../ci/msrv.txt), and checked by
 `scripts/ci-check.sh msrv`, which compiles every crate against that
 toolchain. The policy, including why N-2 and how to bump it, is

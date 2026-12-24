@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = REPO_ROOT / "scripts" / "check-patch-sla.py"
@@ -38,6 +39,31 @@ class PatchSlaTests(unittest.TestCase):
         self.assertEqual(by_id["RUSTSEC-2026-0258"].time_to_patch_days, 4)
         self.assertIn("RUSTSEC-2026-0543", by_id)
         self.assertIn("RUSTSEC-2026-0555", by_id)
+
+    def test_deny_files_are_found_without_entering_build_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in ("b/deny.toml", "a/inner/deny.toml", "a/target/x/deny.toml",
+                         "c/node_modules/y/deny.toml", "a/other.toml"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+            entered: list[str] = []
+            real_walk = checker.os.walk
+
+            def recording_walk(top):
+                for step in real_walk(top):
+                    entered.append(Path(step[0]).name)
+                    yield step
+
+            with unittest.mock.patch.object(checker.os, "walk", recording_walk):
+                found = checker.find_deny_files(root)
+        self.assertEqual(
+            [p.relative_to(root).as_posix() for p in found],
+            ["a/inner/deny.toml", "b/deny.toml"],
+        )
+        self.assertNotIn("target", entered)
+        self.assertNotIn("node_modules", entered)
 
     def test_open_critical_advisory_fails_after_fourteen_days(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,12 +15,6 @@ yanked = "warn"
 # advisories NOT on this list still fail the build.
 ignore = [
     "RUSTSEC-2026-0543", # chrono (unmaintained, no patch), direct dependency; migrate to jiff per spec/tech-stack §2.1
-    "RUSTSEC-2024-0370", # proc-macro-error (unmaintained), transitive
-    "RUSTSEC-2024-0384", # instant (unmaintained), transitive
-    "RUSTSEC-2024-0436", # paste (unmaintained), transitive
-    "RUSTSEC-2024-0437", # protobuf recursion, transitive
-    "RUSTSEC-2024-0449", # unsafe-libyaml (unmaintained, no patch), transitive via axa -> serde_yaml
-    "RUSTSEC-2026-0195", # quick-xml namespace-declaration DoS, transitive (opendal)
 ]
 
 [licenses]

@@ -85,7 +85,7 @@
       "review_by": "2026-12-29",
       "remediation_commit": "c4732a569",
       "additional_commits": ["d38f265ed"],
-      "rationale": "AVX-512 backend bug with no upstream patch yet; the affected backend is opt-in via cfg/target-feature flags and no build or target profile in this repository enables it. Waiver expires on 30-day High SLA boundary unless patched upstream first."
+      "rationale": "AVX-512 backend bug, fixed upstream in 5.1.0 only. rusty_paseto 0.10.2, the latest release, still needs ed25519-dalek 2 and so curve25519-dalek 4.1.3, which has no patched 4.x release. The affected backend needs a nightly compiler or an explicit cfg, and no build or target profile in this repository uses either. Waiver expires on 30-day High SLA boundary unless rusty_paseto moves first."
     },
     {
       "id": "RUSTSEC-2026-0382",
@@ -149,13 +149,12 @@
       "ecosystem": "crates.io",
       "severity": "high",
       "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
-      "status": "waived",
+      "status": "removed",
       "published_date": "2026-06-29",
       "detected_date": "2026-07-13",
       "resolved_date": "2026-07-13",
-      "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Legacy transitive ignore carried from historical opendal dependency graph; no longer triggered in current lockfiles (warned advisory-not-detected) and queued for deny.toml cleanup."
+      "rationale": "Waived on 2026-07-13 as a transitive dependency of opendal. quick-xml left every lockfile on 2026-11-05 with the move to axa, and the ignore was deleted on 2026-12-24 after cargo-deny matched nothing in any crate, with all features on."
     },
     {
       "id": "RUSTSEC-2024-0449",
@@ -169,7 +168,7 @@
       "resolved_date": "2026-11-03",
       "review_by": "2027-05-02",
       "remediation_commit": "3a8cf36ad",
-      "rationale": "Informational unmaintained notice carried transitively via historical serde_yaml stack; no longer triggered in sampled lockfiles and queued for deny.toml cleanup."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
     },
     {
       "id": "RUSTSEC-2024-0437",
@@ -177,13 +176,12 @@
       "package": "protobuf",
       "ecosystem": "crates.io",
       "severity": "high",
-      "status": "waived",
+      "status": "patched",
       "published_date": "2024-12-12",
       "detected_date": "2026-07-13",
       "resolved_date": "2026-07-13",
-      "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Legacy transitive ignore from initial SEC-I1 rollout; no longer triggered in current lockfiles (services use prost 0.14) and queued for deny.toml cleanup."
+      "rationale": "Waived on 2026-07-13. Every lockfile that holds protobuf (through prometheus) holds 3.7.2, the patched release, and the ignore was deleted on 2026-12-24 after cargo-deny matched nothing in any crate, with all features on."
     },
     {
       "id": "RUSTSEC-2024-0436",
@@ -197,7 +195,7 @@
       "resolved_date": "2026-07-13",
       "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Legacy informational compile-time macro notice from SEC-I1 rollout; no longer triggered in current lockfiles."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
     },
     {
       "id": "RUSTSEC-2024-0384",
@@ -211,7 +209,7 @@
       "resolved_date": "2026-07-13",
       "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Legacy informational unmaintained notice from SEC-I1 rollout; no longer triggered in current lockfiles."
+      "rationale": "Informational unmaintained notice with no patched release. Reached only through fluvio, the optional `fluvio` feature of ten services, which no published image enables. The default graph that the deny stage checks does not reach it."
     },
     {
       "id": "RUSTSEC-2024-0370",
@@ -219,13 +217,12 @@
       "package": "proc-macro-error",
       "ecosystem": "crates.io",
       "severity": "unmaintained",
-      "status": "waived",
+      "status": "removed",
       "published_date": "2024-09-01",
       "detected_date": "2026-07-13",
       "resolved_date": "2026-07-13",
-      "review_by": "2027-01-01",
       "remediation_commit": "79a7f59b4",
-      "rationale": "Legacy informational compile-time macro notice from SEC-I1 rollout; no longer triggered in current lockfiles."
+      "rationale": "Compile-time macro notice waived on 2026-07-13. No lockfile holds proc-macro-error, and the ignore was deleted on 2026-12-24 after cargo-deny matched nothing in any crate, with all features on."
     }
   ]
 }

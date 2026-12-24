@@ -6,12 +6,12 @@ stable compiler is `1.N`, the MSRV is `1.(N-2)`.
 
 | | |
 |---|---|
-| Current stable (`N`) | **1.100.0** (2026-11-17) |
+| Current stable (`N`) | **1.100.1** |
 | **Declared MSRV (`N-2`)** | **1.98** |
-| Toolchain we *build* with | **1.100.0** (`rust-toolchain.toml`) |
+| Toolchain we *build* with | **1.100.1** (`rust-toolchain.toml`) |
 | Single source of truth | [`ci/msrv.txt`](../../ci/msrv.txt) |
 
-The build pin (since 2026-11-17, 1.100.0) is deliberately ahead of the MSRV: it
+The build pin (now 1.100.1; on 1.100 since 2026-11-17) is deliberately ahead of the MSRV: it
 is the current stable we format and lint with, while the MSRV is the oldest
 compiler we promise still works. They are two numbers with two different jobs
 (§3). `make ci-minimum-supported-rust-version` proves both N-2 and N-1.
@@ -78,7 +78,7 @@ rust-version = "1.98"
   repository has **no root `Cargo.toml`** — each crate is its own
   workspace (see [`scripts/ci-crates.sh`](../../scripts/ci-crates.sh)), so
   there is nothing to inherit from.
-- The value is duplicated across 46 manifests, and duplication drifts,
+- The value is duplicated across 25 manifests, and duplication drifts,
   so **[`ci/msrv.txt`](../../ci/msrv.txt) is the single source of truth**
   and a CI stage fails when any manifest disagrees with it (§4).
 - `rust-version` is not cosmetic. With edition 2024 (resolver `"3"`)
@@ -90,13 +90,14 @@ rust-version = "1.98"
 
 ### Exempt: the `fuzz/` sub-crates
 
-The `fuzz/` sub-crates (18 of them) are **excluded** and carry no
+The `fuzz/` sub-crates (16 of them) are **excluded** and carry no
 `rust-version`. They are `publish = false` scaffolding that only ever
 builds under `cargo +nightly fuzz` with sanitizer instrumentation
 ([`.github/workflows/fuzz.yml`](../../.github/workflows/fuzz.yml)); a
 stable-toolchain floor would be a claim nothing checks and nobody could
-use. Everything else — service crates, matcher crates, library crates,
-and the `migration/` sub-crates — declares it: 46 crates in total.
+use. Everything else — service, matcher and library crates — declares it:
+25 crates in total. The GitHub `msrv` job takes its matrix from
+`scripts/ci-crates.sh --msrv`, which leaves these sub-crates out.
 
 ## 3. MSRV vs. `rust-toolchain.toml` — three numbers, two jobs
 
@@ -105,7 +106,7 @@ They are routinely confused, so, explicitly:
 | Number | Where | What it means |
 |---|---|---|
 | **1.100** (`N`) | upstream | the newest stable compiler that exists |
-| **1.100.0** | [`rust-toolchain.toml`](../../rust-toolchain.toml) | the compiler this repo *builds and formats with*, pinned so `cargo fmt` is byte-identical on every machine |
+| **1.100.1** | [`rust-toolchain.toml`](../../rust-toolchain.toml) | the compiler this repo *builds and formats with*, pinned so `cargo fmt` is byte-identical on every machine |
 | **1.98** (`N-2`) | `ci/msrv.txt` + every `Cargo.toml` | the oldest compiler we *promise still works* |
 
 The pin exists to stop rustfmt drift churning the tree; the MSRV exists
@@ -130,7 +131,7 @@ The stage does two things:
 
 1. **Consistency** — every non-`fuzz` `Cargo.toml` declares a
    `rust-version` and it equals `ci/msrv.txt`. A crate added without the
-   field fails here, which is the only reliable way to keep 46 manifests
+   field fails here, which is the only reliable way to keep 25 manifests
    in step.
 2. **Compilation** — `cargo +<msrv> check --all-targets` in each crate,
    which is where a `std` method stabilised in 1.98 is actually caught.

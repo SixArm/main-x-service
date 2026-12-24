@@ -403,7 +403,7 @@ The per-crate `ci.yaml`/`quality.yml` workflows above are what a single
 crate runs; what actually drives **family-wide** CI is the root
 `scripts/ci-check.sh` + `scripts/ci-crates.sh` machinery, since there is
 no root `Cargo.toml` and so nothing can `--workspace` across the whole
-tree. `scripts/ci-crates.sh` discovers all ~55 crates and feeds them to
+tree. `scripts/ci-crates.sh` discovers all 25 crates and their 16 `fuzz/` sub-crates and feeds them to
 `scripts/ci-check.sh`, which both `.github/workflows/ci.yml` and
 `.woodpecker.yml` (Codeberg) call identically, stage by stage: `fmt`,
 `docs`, `clippy`, `test`, `test-db`, `deny`, `evidence`, `fuzz`, `msrv`,

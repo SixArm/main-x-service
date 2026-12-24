@@ -10,6 +10,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 import tomllib
@@ -18,6 +19,7 @@ from typing import Any
 
 VALID_SEVERITIES = frozenset({"critical", "high", "medium", "low", "unmaintained"})
 VALID_STATUSES = frozenset({"patched", "removed", "waived", "open"})
+PRUNED_DIRECTORIES = frozenset({"target", "node_modules"})
 
 
 @dataclass(frozen=True)
@@ -101,16 +103,25 @@ def load_register(register_path: Path) -> tuple[dict[str, int], list[dict[str, A
     return sla_days, advisories
 
 
+def find_deny_files(repo_root: Path) -> list[Path]:
+    """Every ``deny.toml`` under ``repo_root``, outside build output.
+
+    Build directories are pruned, not filtered afterwards: a built checkout
+    holds hundreds of thousands of files under ``target``.
+    """
+    found: list[Path] = []
+    for directory, subdirectories, files in os.walk(repo_root):
+        subdirectories[:] = [d for d in subdirectories if d not in PRUNED_DIRECTORIES]
+        if "deny.toml" in files:
+            found.append(Path(directory) / "deny.toml")
+    return sorted(found)
+
+
 def collect_repo_ignored_ids(repo_root: Path) -> dict[str, set[str]]:
     """Return mapping ``ignored_id -> {source_paths}`` across ``deny.toml`` and container scan policy."""
     ignored: dict[str, set[str]] = {}
 
-    deny_files = sorted(
-        p
-        for p in repo_root.rglob("deny.toml")
-        if "target" not in p.parts and "node_modules" not in p.parts
-    )
-    for deny_file in deny_files:
+    for deny_file in find_deny_files(repo_root):
         rel = deny_file.relative_to(repo_root).as_posix()
         parsed = tomllib.loads(deny_file.read_text(encoding="utf-8"))
         adv_section = parsed.get("advisories")

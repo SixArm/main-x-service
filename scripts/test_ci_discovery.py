@@ -89,6 +89,32 @@ class DiscoveryScriptTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertTrue(run.stdout.strip())
 
+    def discovered(self, *args: str) -> list[str]:
+        run = subprocess.run(
+            [str(ROOT / "scripts" / "ci-crates.sh"), *args],
+            cwd=ROOT,
+            env={k: v for k, v in os.environ.items() if not k.startswith("CI_")},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return run.stdout.split()
+
+    def test_msrv_list_drops_only_the_crates_the_stage_exempts(self) -> None:
+        every, msrv = self.discovered(), self.discovered("--msrv")
+        dropped = [crate for crate in every if crate not in msrv]
+        self.assertTrue(dropped)
+        self.assertEqual([c for c in dropped if not c.endswith("/fuzz")], [])
+        self.assertEqual([c for c in msrv if c.endswith("/fuzz")], [])
+        self.assertEqual(msrv, [c for c in every if c not in dropped])
+        # The stage really does exempt what the list leaves out.
+        run = subprocess.run(
+            [str(ROOT / "scripts" / "ci-check.sh"), "msrv", dropped[0]],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("exempt from the MSRV", run.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

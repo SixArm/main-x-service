@@ -186,7 +186,7 @@ check nobody trusts.
 
 There is **no root `Cargo.toml`**: each crate is its own workspace, so
 nothing can use `--workspace` to cover the tree. `scripts/ci-crates.sh`
-discovers the ~55 crates and feeds them to each stage.
+discovers the 25 crates and their 16 `fuzz/` sub-crates and feeds them to each stage.
 
 | Stage | Command | Notes |
 |---|---|---|
@@ -209,7 +209,7 @@ discovers the ~55 crates and feeds them to each stage.
 stable 1.100. It is declared per crate (`rust-version` in every
 `[package]`, since there is no root manifest to inherit from), sourced
 from [`ci/msrv.txt`](ci/msrv.txt), and enforced by the `msrv` stage. The
-`rust-toolchain.toml` pin (1.100.0, what we build, format and lint with) is
+`rust-toolchain.toml` pin (1.100.1, what we build, format and lint with) is
 deliberately ahead of the MSRV; they are distinct numbers with distinct jobs
 (§3 of the policy doc). `make ci-minimum-supported-rust-version` checks and
 tests both N-2 and N-1. The binding constraint is still

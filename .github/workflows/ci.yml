@@ -47,6 +47,7 @@ jobs:
     outputs:
       crates: ${{ steps.list.outputs.crates }}
       db-crates: ${{ steps.list.outputs.db-crates }}
+      msrv-crates: ${{ steps.list.outputs.msrv-crates }}
       front-ends: ${{ steps.list-fe.outputs.front-ends }}
     steps:
       - uses: actions/checkout@v7
@@ -68,6 +69,10 @@ jobs:
           # intersected with the same affected set.
           db_crates="$(scripts/ci-crates.sh --json --db)"
           echo "db-crates=${db_crates}" >> "$GITHUB_OUTPUT"
+          # The msrv stage exempts the nightly-only fuzz/ sub-crates, so do
+          # not start a runner for each just to be told so.
+          msrv_crates="$(scripts/ci-crates.sh --json --msrv)"
+          echo "msrv-crates=${msrv_crates}" >> "$GITHUB_OUTPUT"
       - id: list-fe
         # Same change-aware convention as scripts/ci-crates.sh, over the
         # sixteen SvelteKit front-ends (tasks.md WEB-2).
@@ -231,12 +236,12 @@ jobs:
     needs: discover
     # Skip outright when the change-aware matrix is empty; GitHub rejects
     # a matrix vector with no values instead of running zero jobs.
-    if: needs.discover.outputs.crates != '[]'
+    if: needs.discover.outputs.msrv-crates != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        crate: ${{ fromJson(needs.discover.outputs.crates) }}
+        crate: ${{ fromJson(needs.discover.outputs.msrv-crates) }}
     steps:
       - uses: actions/checkout@v7
       - name: free disk space (drop preinstalled runner bloat this repo never touches)
