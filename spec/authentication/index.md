@@ -528,10 +528,9 @@ is **admin-gated** (`401` no/invalid token, `403` unless `access=admin`)
 unauthenticated by family convention" design: an audit-recent feed on
 *this* service carries **emails**, so leaving it open was itself an
 enumeration oracle (SEC-A2, fixed; see
-[security.md](../../agents/share/security.md) §2). The sibling
-care-pathway `/audit/recent` stays open because its rows carry no PII —
-the two services differ precisely because their audit rows carry
-different sensitivity, not because of an inconsistency to close. The
+[security.md](../../agents/share/security.md) §2). The registries' own
+audit reads sit behind their blanket guard and follow the record-level
+read ([auditability](../auditability/index.md) §2.4). The
 right-of-access requirement is separately met by the bearer-gated
 per-subject `/api/auth/account/audit`, so a subject's own trail is
 reachable by that subject regardless of admin status. See

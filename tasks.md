@@ -14,6 +14,10 @@
 
 ## Handoff — 2026-12-07
 
+**Later work:** the 2026-12-24 dependency update and review is Phase 21, which
+lists what it left open (UPD-1 to UPD-11). LCI-8 is partly done: the hosted
+MSRV matrix skips exempt crates.
+
 **Work in progress: none.** Everything started is committed and pushed to
 `main` on GitHub and Codeberg, and the working copy was clean. The latest
 work was the `axa` 0.25.0 upgrade and a fix that lets event, person and
@@ -9908,3 +9912,72 @@ real gaps:
   by waiting 3 s first). All six copies (course, person, thing, worker,
   place, event) now let the sync settle before putting the index out of
   step; each passed three times, and fails if the task does not run.
+
+## Phase 21 — Dependency update and code review (2026-12-24)
+
+Every crate and front end was updated, then the services and front ends were
+reviewed for defects. Each crate's `CHANGELOG.md` says what changed.
+
+**Fixed.** Authentication: OIDC, erasure and unbounded sign-up input.
+Link-graph: a reconciliation pass removed edges another service had asserted.
+Case-folder: a move to a cabinet that could not be looked up was accepted.
+Registries: updates racing a delete wrote onto the deleted row; a record could
+be merged into itself under a second spelling of its id; erasing an already
+deleted case or pathway left its payload; organization and course merges did
+not lock their rows. Person and worker: export, masked view, audit, merge and
+erase now take the record-level decision. Masking: `mask:<group>` was read as
+no mask in four services, and audit rows and merge history showed whole
+payloads to masked callers. Patient-flow: audit feeds, topology deletes and
+double stays. Verifier: a multi-byte obligation panicked. Front ends: match
+pages, sign-out, case search and hidden paging.
+
+**Behaviour change.** With auth on, the system-wide audit feeds of person,
+worker and patient-flow need `destructive` (`access=admin` by default).
+
+**Held back.** TypeScript 7 (`svelte-check` support is experimental and
+`typescript-eslint` does not allow it), and releases under two days old:
+`axa` 0.28.1, `axa-test` 0.19.1, `uuid` 1.30, `mimalloc` 3.7.3, `vite` 8.4.6,
+`croner` 5.1.2.
+
+**Open.** Found by reading unless it says otherwise; not fixed.
+
+- [ ] **UPD-1 (M) P1** `cargo deny` audits default features only, so it misses
+  RUSTSEC-2026-0542, 2026-0441 and 2025-0134 behind `fluvio` (ten services)
+  and RUSTSEC-2023-0071 (`rsa`) behind `oidc` (authentication). **Decision:**
+  audit all features and waive with dates, or drop the features. *Verify:* the
+  `deny` stage names them.
+- [ ] **UPD-2 (M) P1** Organization and care-pathway updates, deletes and FHIR
+  writes, care-pathway erase, patient-flow topology create and update, and its
+  bed-request list and eligible reads take no record-level decision. The
+  per-record audit reads of organization and care-pathway withhold payloads
+  but still list the rows to a denied caller. *Verify:* a `resource.*` deny
+  refuses each.
+- [ ] **UPD-3 (M) P2** A merge reads both records before it locks them, so an
+  edit committed in between is overwritten; soft deletes filter on `id` alone
+  in several services; the merge-history row is written after the merge
+  commits. *Verify:* two-connection tests.
+- [ ] **UPD-4 (M) P1** Erasure leaves data copied elsewhere: a merge survivor's
+  payload, the survivor's audit rows, and `event_outbox`. *Verify:* a search
+  of every table for the erased value finds nothing.
+- [ ] **UPD-5 (M) P2** Course merge moves neither instances nor syllabus
+  sections (its FR-8), and an automatic merge is not counted in
+  `course_merged_total`.
+- [ ] **UPD-6 (S) P2** Person and worker merge responses are unmasked, and
+  `/audit/disclosures` is `404` for a deleted record.
+- [ ] **UPD-7 (S) P2** Authentication: an OIDC claim map revokes the user's other
+  sessions at every sign-in, changed or not; a map whose keys are all invalid
+  clears the user's attributes; `cargo doc --features oidc` fails on two links.
+- [ ] **UPD-8 (S) P2** Case-folder: a Thing Service error on volume create reads
+  as a title `422`; a failed worker lookup falls back to the typed name;
+  `remove_folder` ignores write failures; `rename` turns any error into `404`.
+- [ ] **UPD-9 (S) P3** Front ends: organization's list search filters only the
+  loaded rows; `checkDuplicates()` is mistyped, and unused, in worker, event,
+  place and thing; person and worker review pages offer Load more wrongly; the
+  case board hides custom statuses.
+- [ ] **UPD-10 (S) P2** Patient-flow now refuses a second active stay and a
+  topology delete that strands beds, but does not repair rows that already
+  exist.
+- [ ] **UPD-11 (S) P3** The nine matchers use `serde_json` only in tests and doc
+  examples. Moving it to dev-dependencies would drop its
+  `arbitrary_precision` feature from whatever embeds them, so check number
+  round-trips in each service first.

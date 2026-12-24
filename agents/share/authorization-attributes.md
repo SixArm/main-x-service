@@ -288,8 +288,17 @@ gRPC, and match-candidate read paths:
   redacted views (`***-**-6789` etc.). Both `worker-service` and
   `person-service` destructure their record structs exhaustively and
   test that every serialized JSON field maps to a group.
-- **Case service:** remains an all-or-nothing `"mask"` reference on
-  `GET /api/cases/{pid}` (`auth::authorize_record`).
+- **Case, organization, care-pathway and patient-flow** have one mask and
+  no field groups, so **any** mask obligation is the whole mask there:
+  `mask`, `mask:<group>` and a malformed `mask:` alike (`auth::is_masked`,
+  patient-flow's `auth::must_mask`, 2026-12-24). Reading only the bare
+  `mask` had served the full record to a caller the policy masked.
+- **Audit and merge history follow the read.** A `snapshot` or a merge
+  row's `transferred` is a whole payload, so those three registries
+  return it as `null` where the caller's record-level read is masked or
+  denied. Person, worker and patient-flow instead require `destructive`
+  for their system-wide audit feeds, and person and worker take the
+  record-level decision and mask on the per-record trail.
 
 ## 12. Policy lifecycle & attribute vocabulary (delivered)
 

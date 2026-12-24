@@ -143,13 +143,20 @@ plural):
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/api/care-pathways/audit/recent` | — | Newest-first system-wide trail (capped). |
-| GET | `/api/care-pathways/{pid}/audit` | — | Every audit row for one record, newest first. |
+| GET | `/api/care-pathways/audit/recent` | Guard | Newest-first system-wide trail (capped). |
+| GET | `/api/care-pathways/{pid}/audit` | Guard | Every audit row for one record, newest first. |
 | GET | `/api/auth/account/audit` | Bearer | A subject's **own** audit trail (GDPR right of access). |
 
+"Guard" is the blanket guard, so these are open while
+`<ENTITY>_REQUIRE_AUTH` is off. With it on, a row's `snapshot` is a whole
+payload and follows the record-level read: case, organization and
+care-pathway return it as `null` where that read is masked or denied, and
+person, worker and patient-flow require `destructive` for their
+system-wide feeds.
+
 The authentication service additionally exposes `/api/auth/audit/recent`
-(system-wide, deliberately unauthenticated, mirroring the family
-pattern) and the bearer-gated per-subject `/api/auth/account/audit`.
+(system-wide, `access=admin` only, because its rows carry emails) and the
+bearer-gated per-subject `/api/auth/account/audit`.
 
 ### 2.5 The actor
 

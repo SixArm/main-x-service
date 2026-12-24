@@ -33,8 +33,13 @@ scripts/test-db.sh down <crate>          # psql · logs · url · status · down
 TEST_DB_PORT=5433 scripts/test-db.sh up <crate>   # a second one alongside
 ```
 
-Three properties worth knowing:
+Properties worth knowing:
 
+- **Run one suite at a time against a container.** Search catch-up reads
+  `pg_snapshot_xmin`, which covers the whole server, so a second suite's
+  open transactions hold it back and tests such as
+  `catch_up_pages_through_rows_*` fail for no fault of their own. Give a
+  second suite its own container with `TEST_DB_PORT`.
 - **PGDATA is on tmpfs**, so every `up` is a fresh `initdb` and nothing
   survives a `down`. A test database that accumulates state is the
   difference between a real failure and a stale one. (In the 18 image
