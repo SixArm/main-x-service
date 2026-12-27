@@ -86,6 +86,9 @@ COPY --from=builder --chown=place:place \
     /app/place/place-service-with-axum/target/release/place-service \
     /app/place-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/place/place-service-with-axum/Cargo.lock /usr/share/doc/place-service/Cargo.lock
+
 
 # Tantivy full-text index (SEARCH_INDEX_PATH — this crate's own
 # src/config/ module, not axa's configuration; default
@@ -93,6 +96,9 @@ COPY --from=builder --chown=place:place \
 RUN mkdir -p /app/data/search_index && chown -R place:place /app
 
 USER place
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/place-service", "--version"]
 
 EXPOSE 8080
 

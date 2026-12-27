@@ -44,7 +44,13 @@ COPY --from=builder --chown=casefolder:casefolder \
     /app/case-folder/case-folder-service-with-rust/target/release/case-folder-service-with-rust-cli \
     /app/case-folder-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/case-folder/case-folder-service-with-rust/Cargo.lock /usr/share/doc/case-folder-service/Cargo.lock
+
 USER casefolder
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/case-folder-service", "--version"]
 
 EXPOSE 5150
 

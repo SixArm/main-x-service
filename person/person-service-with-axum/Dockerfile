@@ -90,6 +90,9 @@ COPY --from=builder --chown=person:person \
     /app/person/person-service-with-axum/target/release/person-service \
     /app/person-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/person/person-service-with-axum/Cargo.lock /usr/share/doc/person-service/Cargo.lock
+
 # Migrations are NOT auto-applied on boot; keep the raw SQL in the
 # image so an operator can shell in and run them against the
 # configured `DB_URL` without re-mounting.
@@ -99,6 +102,9 @@ COPY --chown=person:person person/person-service-with-axum/migrations ./migratio
 RUN mkdir -p /app/data/search_index && chown -R person:person /app
 
 USER person
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/person-service", "--version"]
 
 EXPOSE 8080
 

@@ -95,12 +95,18 @@ COPY --from=builder --chown=case:case \
     /app/case/case-service-with-axum/target/release/case-service \
     /app/case-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/case/case-service-with-axum/Cargo.lock /usr/share/doc/case-service/Cargo.lock
+
 
 # Tantivy full-text index (CASE_SEARCH_INDEX_PATH, default
 # `data/search-index` relative to CWD — see src/search/mod.rs).
 RUN mkdir -p /app/data/search-index && chown -R case:case /app
 
 USER case
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/case-service", "--version"]
 
 EXPOSE 5150
 

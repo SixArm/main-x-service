@@ -85,8 +85,14 @@ COPY --from=builder --chown=linkgraph:linkgraph \
     /app/link/link-graph-service-with-axum/target/release/link-graph-service \
     /app/link-graph-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/link/link-graph-service-with-axum/Cargo.lock /usr/share/doc/link-graph-service/Cargo.lock
+
 
 USER linkgraph
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/link-graph-service", "--version"]
 
 EXPOSE 5160
 

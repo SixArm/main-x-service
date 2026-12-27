@@ -86,6 +86,9 @@ COPY --from=builder --chown=thing:thing \
     /app/thing/thing-service-with-axum/target/release/thing-service \
     /app/thing-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/thing/thing-service-with-axum/Cargo.lock /usr/share/doc/thing-service/Cargo.lock
+
 
 # Tantivy full-text index (SEARCH_INDEX_PATH — this crate's own
 # src/config/ module, not axa's configuration; default
@@ -93,6 +96,9 @@ COPY --from=builder --chown=thing:thing \
 RUN mkdir -p /app/data/search_index && chown -R thing:thing /app
 
 USER thing
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/thing-service", "--version"]
 
 EXPOSE 8080
 

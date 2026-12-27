@@ -90,6 +90,9 @@ COPY --from=builder --chown=course:course \
     /app/course/course-service-with-axum/target/release/course-service \
     /app/course-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/course/course-service-with-axum/Cargo.lock /usr/share/doc/course-service/Cargo.lock
+
 # Migrations are NOT auto-applied on boot; keep the raw SQL in the
 # image so an operator can shell in and run them against the
 # configured `DB_URL` without re-mounting.
@@ -99,6 +102,9 @@ COPY --chown=course:course course/course-service-with-axum/migrations ./migratio
 RUN mkdir -p /app/data/search_index && chown -R course:course /app
 
 USER course
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/course-service", "--version"]
 
 EXPOSE 8080
 

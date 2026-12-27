@@ -89,12 +89,18 @@ COPY --from=builder --chown=organization:organization \
     /app/organization/organization-service-with-axum/target/release/organization-service \
     /app/organization-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/organization/organization-service-with-axum/Cargo.lock /usr/share/doc/organization-service/Cargo.lock
+
 
 # Tantivy full-text index (ORGANIZATION_SEARCH_INDEX_PATH, default
 # `data/search-index` relative to CWD — see src/search/mod.rs).
 RUN mkdir -p /app/data/search-index && chown -R organization:organization /app
 
 USER organization
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/organization-service", "--version"]
 
 EXPOSE 5150
 

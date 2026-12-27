@@ -84,10 +84,16 @@ COPY --from=builder --chown=authsvc:authsvc \
     /app/authentication/authentication-service-with-axum/target/release/authentication-service-cli \
     /app/authentication-service-cli
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/authentication/authentication-service-with-axum/Cargo.lock /usr/share/doc/authentication-service-cli/Cargo.lock
+
 
 RUN chown -R authsvc:authsvc /app
 
 USER authsvc
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/authentication-service-cli", "--version"]
 
 EXPOSE 5150
 
