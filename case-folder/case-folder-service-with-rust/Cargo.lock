@@ -203,6 +203,34 @@ dependencies = [
  "async-trait",
  "axa-environment",
  "axa-problem",
+ "axum",
+ "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ppp",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower-http 0.7.1",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axa"
+version = "0.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b81f1ed039713ec008738b0dfddf4dff8ed74a271c843897c6e60a4fbd83059"
+dependencies = [
+ "async-trait",
+ "axa-environment",
+ "axa-problem",
  "axa-request-rate-limit",
  "axum",
  "clap",
@@ -242,9 +270,9 @@ dependencies = [
 
 [[package]]
 name = "axa-request-rate-limit"
-version = "0.3.7"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dd5e8ffd3ac96a9b44084f244d704435b0527f0828715d2758acac363a00ccc"
+checksum = "f4f5a26028196e5876cf6de8078cdf2234b9b10e61ad0f85687dbebd16e58f6c"
 dependencies = [
  "axa-problem",
  "axum",
@@ -258,7 +286,7 @@ version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf445b5d773ee79ef4b2e4eca2a8592f6ba16c59a1b0a9da206aff73d3831c36"
 dependencies = [
- "axa",
+ "axa 0.27.1",
  "axum-test",
  "serde_json",
  "tracing",
@@ -433,7 +461,7 @@ name = "case-folder-service-with-rust"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axa",
+ "axa 0.28.1",
  "axa-test",
  "axum",
  "chrono",
