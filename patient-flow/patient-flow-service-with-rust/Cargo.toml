@@ -38,7 +38,7 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 # `serde` for the timestamps and dates the row structs serialize.
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.29", features = ["v4", "serde"] }
-mimalloc = { version = "0.1.52" }
+mimalloc = { version = "3.7.3" }
 prometheus = { version = "0.14" }
 # Upstream display-name lookups (`http` client mode only; stub is the
 # default). Same minimal reqwest configuration as the verifier's fetch.
