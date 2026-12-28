@@ -127,7 +127,7 @@ required-features = []
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 # reqwest's `rustls-no-provider` needs a process-default provider in tests.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-axa-test = "0.18"
+axa-test = "0.19"
 axum-test = "21"
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
