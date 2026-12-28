@@ -123,7 +123,7 @@ optional = true
 # src/bin/main.rs); gated by target so normal glibc/macOS builds do not
 # pull it in. cfg(target_env = "musl") matches musl-libc targets.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 
 [[bin]]
 name = "authentication-service-cli"
