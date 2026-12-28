@@ -56,7 +56,7 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 prometheus = { version = "0.14" }
 
 # Faster memory allocator, used only for MUSL static builds (see src/bin/main.rs).
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 # Canonical matching algorithm — embedded and used directly as the API DTO.
 organization-matcher = { path = "../organization-matcher-rust-crate" }
