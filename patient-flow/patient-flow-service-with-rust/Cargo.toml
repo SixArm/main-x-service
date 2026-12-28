@@ -82,7 +82,7 @@ opentelemetry-proto = { version = "0.33", default-features = false, features = [
 ] }
 tonic = "0.14"
 tokio-stream = { version = "0.1", features = ["net"] }
-axa-test = "0.18"
+axa-test = "0.19"
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }
