@@ -51,7 +51,7 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 chrono = { version = "0.4", features = ["serde"] }
 validator = { version = "0.21" }
 uuid = { version = "1.29", features = ["v4", "serde"] }
-mimalloc = { version = "0.1.52" }
+mimalloc = { version = "3.7.3" }
 prometheus = { version = "0.14" }
 # SHA-256 for the tamper-evident audit hash chain (HIPAA §164.312(c)).
 # Also a dev-dependency below, for the in-process token tests.
