@@ -335,6 +335,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c72b2e0dd38cb663a7666d62d339e68209d672f76ee83f6afdd45c5250112e57"
 dependencies = [
  "async-trait",
+ "axa-environment",
+ "axa-problem",
+ "axum",
+ "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ppp",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower-http 0.7.1",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axa"
+version = "0.28.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b81f1ed039713ec008738b0dfddf4dff8ed74a271c843897c6e60a4fbd83059"
+dependencies = [
+ "async-trait",
  "axa-accepts-version-negotiation",
  "axa-cursor-pagination",
  "axa-environment",
@@ -397,9 +425,9 @@ checksum = "c9cd9698461a22ce55b7a007064af3e039230d247896c4c1448cc391ac83be2f"
 
 [[package]]
 name = "axa-openapi-docs"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "239e7cbd9c258c2d7bfd562e71eff869287515c88cb286b04fcd29f4206f1c25"
+checksum = "a86dd4dd5c0617123a0060e2515e4f86f85f3a0fcb4e71093a1bd9d26e5bd335"
 dependencies = [
  "axum",
  "serde_json",
@@ -408,9 +436,9 @@ dependencies = [
 
 [[package]]
 name = "axa-opentelemetry"
-version = "0.1.3"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d9680292bafb0edf90943e98cc772f7feb2c4a54de7d24f0506d76f7b2964b8"
+checksum = "034f88559ce63a3b576de8c6491d4bf9f563e31f756608ec6828e054299b0b61"
 dependencies = [
  "axum",
  "opentelemetry",
@@ -424,9 +452,9 @@ dependencies = [
 
 [[package]]
 name = "axa-postgres-job-queue"
-version = "0.7.3"
+version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0299358cc8c3608925084588fcca7eb3f441c5f46ec385929ba886d9c24462e"
+checksum = "4d5b6abd4bff54d661b235715fe525de2c4770abaf5b2506f237a7d9b30e8630"
 dependencies = [
  "croner",
  "jiff 1.1.1",
@@ -440,9 +468,9 @@ dependencies = [
 
 [[package]]
 name = "axa-postgres-sqlx"
-version = "0.2.3"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50cc3b220130d2c9dc2b458d986c48aaa2f58955dc07d3d433f52ae26a25d3aa"
+checksum = "e3f3ab3bfb086ff09856225e2743f2568a7b4f73bcd3aa0c8c04936e86dbe490"
 dependencies = [
  "sqlx",
 ]
@@ -460,9 +488,9 @@ dependencies = [
 
 [[package]]
 name = "axa-request-rate-limit"
-version = "0.3.7"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dd5e8ffd3ac96a9b44084f244d704435b0527f0828715d2758acac363a00ccc"
+checksum = "f4f5a26028196e5876cf6de8078cdf2234b9b10e61ad0f85687dbebd16e58f6c"
 dependencies = [
  "axa-problem",
  "axum",
@@ -476,7 +504,7 @@ version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf445b5d773ee79ef4b2e4eca2a8592f6ba16c59a1b0a9da206aff73d3831c36"
 dependencies = [
- "axa",
+ "axa 0.27.1",
  "axum-test",
  "serde_json",
  "tracing",
@@ -3579,7 +3607,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "authentication-verifier",
- "axa",
+ "axa 0.28.1",
  "axa-test",
  "axum",
  "axum-test",
