@@ -56,7 +56,7 @@ required-features = []
 # A throwaway certificate for the local TLS server that records which key
 # exchange group a client negotiates.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
-axa-test = "0.18"
+axa-test = "0.19"
 serial_test = "4.0.1"
 
 # Faster dev builds: line tables are enough for backtraces and panics, and
