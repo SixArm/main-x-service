@@ -45,7 +45,7 @@ chrono = { version = "0.4", features = ["serde"] }
 jiff = { version = "1", features = ["serde"] }
 jiff-sqlx = { version = "1", features = ["postgres", "serde"] }
 uuid = { version = "1.29", features = ["v4", "serde"] }
-mimalloc = { version = "0.1.52" }
+mimalloc = { version = "3.7.3" }
 prometheus = { version = "0.14" }
 
 # The one shared cross-service-linking contract: EntityType / EntityRef
