@@ -5,7 +5,7 @@
 //! `CarePathway` field — see `super::columns`) per line, so a JSONL
 //! round-trip is lossless including nested identifiers / condition codes
 //! / relationships / arrays. Reading is line-oriented: the caller
-//! iterates lines and parses each with [`parse_line`](crate::bulk::jsonl::parse_line), recording per-row
+//! iterates lines and parses each with [`parse_line`], recording per-row
 //! parse errors (§7) rather than aborting the whole file.
 
 use uuid::Uuid;

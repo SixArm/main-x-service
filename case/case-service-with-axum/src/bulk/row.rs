@@ -1,4 +1,4 @@
-//! The bulk wire envelope — [`BulkCaseRow`](crate::bulk::row::BulkCaseRow).
+//! The bulk wire envelope — [`BulkCaseRow`].
 //!
 //! `case_matcher::Case` (the service's API DTO, stored verbatim as JSONB)
 //! carries **no `pid` field of its own** — the public id lives only in

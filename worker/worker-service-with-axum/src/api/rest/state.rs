@@ -3,8 +3,8 @@
 //! [`AppState`] bundles the database connection and the service singletons
 //! (repository, event publisher, audit log, search engine, matcher, config)
 //! behind `Arc`s so it is cheap to clone into Axum's per-request state. The
-//! trait-object fields ([`WorkerRepository`](crate::db::repositories::WorkerRepository), [`EventProducer`](crate::streaming::EventProducer),
-//! [`WorkerMatcher`](crate::matching::WorkerMatcher)) keep handlers decoupled from concrete implementations.
+//! trait-object fields ([`WorkerRepository`], [`EventProducer`],
+//! [`WorkerMatcher`]) keep handlers decoupled from concrete implementations.
 
 #[cfg(feature = "paseto")]
 use authentication_verifier::Verifier;

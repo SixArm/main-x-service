@@ -5,7 +5,7 @@
 //! The two tables are separate bookkeeping. When axa gives up on a job, its
 //! `axa_queue` row says `failed` or `needs_review`, but the worker that would have updated
 //! `bulk_jobs` is the thing that died, so the `bulk_jobs` row would stay
-//! `queued` or `running` for ever. [`reconcile_lost`](crate::bulk::reconcile::reconcile_lost) closes that gap.
+//! `queued` or `running` for ever. [`reconcile_lost`] closes that gap.
 //!
 //! **The link.** There is no foreign key. A queue row belongs to a bulk job
 //! when its `name` is one of the two workers' class names and `args->>'job_id'`
@@ -18,7 +18,7 @@
 //!   by itself, so a job it has requeued is never touched. A bulk job is not
 //!   queued as safe to repeat, so one lost with its worker is `needs_review`; or
 //! - it has no queue row at all and has not changed for
-//!   [`ENQUEUE_GRACE_MINUTES`](crate::bulk::reconcile::ENQUEUE_GRACE_MINUTES). The row is committed before its job is queued,
+//!   [`ENQUEUE_GRACE_MINUTES`]. The row is committed before its job is queued,
 //!   so a young job with no queue row may simply be mid-request. An old one was
 //!   never queued (`perform_later` failed) or its failed row was purged.
 //!

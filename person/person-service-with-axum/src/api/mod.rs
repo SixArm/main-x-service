@@ -1,11 +1,11 @@
 //! API surface: REST (Axum), FHIR R5, and gRPC, plus the shared response
 //! helpers.
 //!
-//! A REST success is bare JSON, built with [`ok`](crate::api::ok). An error is an
-//! RFC 9457 problem, built with [`ApiProblem`](crate::api::ApiProblem), the same shape axa
-//! answers its own errors with (`spec/restful` §1.3). Submodules: [`rest`](crate::api::rest)
-//! (the primary HTTP API + Swagger), [`fhir`](crate::api::fhir) (HL7 FHIR R5 Person), and
-//! [`grpc`](crate::api::grpc) (a real Tonic server — Create/Get/List/Delete Person).
+//! A REST success is bare JSON, built with [`ok`]. An error is an
+//! RFC 9457 problem, built with [`ApiProblem`], the same shape axa
+//! answers its own errors with (`spec/restful` §1.3). Submodules: [`rest`]
+//! (the primary HTTP API + Swagger), [`fhir`] (HL7 FHIR R5 Person), and
+//! [`grpc`] (a real Tonic server — Create/Get/List/Delete Person).
 
 /// HL7 FHIR R5 API for the Person resource.
 pub mod fhir;

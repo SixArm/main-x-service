@@ -7,10 +7,10 @@
 //! repository passes its **own** open transaction, giving the entity write
 //! and the event the same commit boundary. This lives on the plain
 //! `OutboxInsert` helper, **not** on the `dyn`-object-safe
-//! [`WorkerRepository`] trait.
+//! [`WorkerRepository`](crate::db::WorkerRepository) trait.
 //!
 //! `Model::recent` projects the last N rows to the frozen operator
-//! [`EventView`](crate::streaming::envelope::EventView) shape; `Model::unpublished` / `Model::mark_published`
+//! [`EventView`] shape; `Model::unpublished` / `Model::mark_published`
 //! are the relay's poll + ack, and `Model::purge_published` its
 //! retention sweep.
 

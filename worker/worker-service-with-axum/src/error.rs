@@ -1,6 +1,6 @@
 //! Error types for the Worker Service.
 //!
-//! Defines the crate-wide [`Error`] enum and the [`Result`] alias used as the
+//! Defines the crate-wide [`Error`](enum@crate::Error) enum and the [`Result`] alias used as the
 //! return type throughout the service. Each variant maps to a layer of the
 //! system (database, search, validation, API, …); the REST layer converts
 //! these into appropriate HTTP status codes.

@@ -1,11 +1,11 @@
-//! Event streaming: the [`PersonEvent`](crate::streaming::PersonEvent) envelope and the producer
+//! Event streaming: the [`PersonEvent`] envelope and the producer
 //! trait.
 //!
-//! Every CRUD/merge/link operation emits a [`PersonEvent`](crate::streaming::PersonEvent) so downstream
+//! Every CRUD/merge/link operation emits a [`PersonEvent`] so downstream
 //! systems (analytics, cache invalidation, replication) can react. The
 //! transport is pluggable behind the `EventProducer` trait. The
 //! default in-process implementation is
-//! [`InMemoryEventPublisher`](crate::streaming::producer::InMemoryEventPublisher) (see [`producer`](crate::streaming::producer)); the real
+//! [`InMemoryEventPublisher`] (see [`producer`]); the real
 //! production transport is `crate::relay::FluvioSink` (`EventSink`,
 //! the durable outbox relay — a separate, already-implemented seam from
 //! this module's `EventProducer`; spec T-33). Event payloads serialize

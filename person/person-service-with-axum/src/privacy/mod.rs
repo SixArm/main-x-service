@@ -1,10 +1,10 @@
 //! Privacy: data masking, consent checking, and GDPR export.
 //!
-//! These helpers back the privacy REST endpoints. [`mask_person`](crate::privacy::mask_person)
+//! These helpers back the privacy REST endpoints. [`mask_person`]
 //! redacts sensitive fields (tax ID, SSN/TAX/passport/DL identifiers,
 //! document numbers, phone/SMS/fax values) for the masked-view
-//! endpoint; [`export_person_data`](crate::privacy::export_person_data) serializes the full record for the
-//! GDPR right-of-access export; and [`has_active_consent`](crate::privacy::has_active_consent) answers
+//! endpoint; [`export_person_data`] serializes the full record for the
+//! GDPR right-of-access export; and [`has_active_consent`] answers
 //! whether a person has granted a given consent type that has not
 //! expired.
 //!

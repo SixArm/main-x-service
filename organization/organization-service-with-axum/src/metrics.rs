@@ -1,6 +1,6 @@
 //! Prometheus metrics for the organization service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry)
+//! This module owns a process-wide [`Registry`]
 //! populated with a fixed set of counters. Application code increments the
 //! global handles via [`Metrics::global`](crate::metrics::Metrics::global) (e.g.
 //! `crate::metrics::Metrics::global().organization_created_total.inc()`).

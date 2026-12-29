@@ -1,11 +1,11 @@
 //! Data-quality validation, normalization, and standardization for worker
 //! records.
 //!
-//! [`validate_worker`](crate::validation::validate_worker) runs the full rule
+//! [`validate_worker`] runs the full rule
 //! set and returns every problem found (rather than failing fast) so the API
 //! can report them all at once with a 422.
-//! [`normalize_phone`](crate::validation::normalize_phone) and
-//! [`standardize_address`](crate::validation::standardize_address) canonicalise
+//! [`normalize_phone`] and
+//! [`standardize_address`] canonicalise
 //! input at the service boundary so downstream matching sees consistent values.
 //!
 //! # Examples

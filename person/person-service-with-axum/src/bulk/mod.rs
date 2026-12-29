@@ -7,29 +7,29 @@
 //! format.
 //!
 //! Module map:
-//! - [`store`](crate::bulk::store) — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction
+//! - [`store`] — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction
 //!   (local-filesystem impl for dev/test; S3 in deployment).
-//! - [`jsonl`](crate::bulk::jsonl) — the streaming JSONL codec (person wire type per line).
-//! - [`stable_key`](crate::bulk::stable_key) — person's declared upsert key (§10.1).
-//! - [`error_report`](crate::bulk::error_report) — the per-row error report (§7).
+//! - [`jsonl`] — the streaming JSONL codec (person wire type per line).
+//! - [`stable_key`] — person's declared upsert key (§10.1).
+//! - [`error_report`] — the per-row error report (§7).
 //! - `pipeline` — the pure-ish
 //!   [`process_import_job`](crate::bulk::pipeline::process_import_job) /
 //!   [`process_export_job`](crate::bulk::pipeline::process_export_job) core (the
 //!   testable heart of the worker).
-//! - [`worker`](crate::bulk::worker) — the axa `BackgroundWorker` that drains `bulk_jobs`.
+//! - [`worker`] — the axa `BackgroundWorker` that drains `bulk_jobs`.
 //! - `handlers` — the REST surface (§4).
 //!
 //! Export masking + `include_soft_deleted` gating (rollout step 3) are
 //! implemented: an export defaults to the **masked** read view
-//! ([`MaskingProfile::Masked`](crate::bulk::MaskingProfile::Masked)) and only an elevated caller may request
+//! ([`MaskingProfile::Masked`]) and only an elevated caller may request
 //! the **full** (unmasked) profile or soft-deleted inclusion; every
 //! export is audited.
 //!
 //! **CSV** (rollout step 2b, BLK-2) is wired end-to-end: [`csv`] is a
-//! full peer of [`jsonl`](crate::bulk::jsonl) in [`BulkFormat`](crate::bulk::BulkFormat), the import/export worker
+//! full peer of [`jsonl`] in [`BulkFormat`], the import/export worker
 //! dispatches on `job.format`, and a **keyless row** (no strong
 //! identifier, no `tax_id`, no explicit `id` of its own — see
-//! [`stable_key::is_keyless`](crate::bulk::stable_key::is_keyless)) runs through the same search-blocking +
+//! [`stable_key::is_keyless`]) runs through the same search-blocking +
 //! matcher duplicate detection `POST /check-duplicates` uses, routing a
 //! likely duplicate to the stored [`crate::db::review_queue`]
 //! (`provenance = "import"`) instead of a blind create (§6).

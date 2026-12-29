@@ -1,11 +1,11 @@
 //! Full-text search over worker records, backed by Tantivy.
 //!
-//! [`SearchEngine`](crate::search::SearchEngine) wraps a
-//! [`WorkerIndex`](crate::search::index::WorkerIndex) and exposes index/search
+//! [`SearchEngine`] wraps a
+//! [`WorkerIndex`] and exposes index/search
 //! operations used by the REST search endpoint and by the matching layer's
 //! candidate-blocking step. Indexed fields include the names, birth date,
 //! gender, primary-address components, and identifiers; see
-//! [`index`](crate::search::index) for the schema.
+//! [`index`] for the schema.
 //!
 //! Searches return worker-ID strings; the caller hydrates full records from
 //! the repository. The index is kept in sync with database writes by the

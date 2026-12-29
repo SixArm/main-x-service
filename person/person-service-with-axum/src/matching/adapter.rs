@@ -7,7 +7,7 @@
 //! `Person` with country-specific identifier slots and explicit
 //! `phone`/`mobile`/`email`/`address` fields.
 //!
-//! [`to_matcher_person`](crate::matching::adapter::to_matcher_person) performs the lossy but well-defined projection from
+//! [`to_matcher_person`] performs the lossy but well-defined projection from
 //! the service shape to the matcher shape so callers can use the canonical
 //! algorithm without rewriting their domain model.
 //!

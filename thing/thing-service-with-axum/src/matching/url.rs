@@ -1,4 +1,4 @@
-//! URL similarity for [`Thing`] matching.
+//! URL similarity for [`Thing`](crate::models::thing::Thing) matching.
 //!
 //! Many schema.org/Thing properties are URLs (`url`, `main_entity_of_page`,
 //! `same_as`, `subject_of`). This module compares them after light
@@ -10,7 +10,7 @@
 //! - **0.75** — same host, different path (likely the same site/entity).
 //! - **0.0** — different host (or either side empty).
 //!
-//! [`url_list_similarity`](crate::matching::url::url_list_similarity) lifts the
+//! [`url_list_similarity`] lifts the
 //! pairwise score to the best match across
 //! two lists, which is how `same_as` cross-references are scored.
 //!

@@ -12,20 +12,20 @@
 //! (worker) service — verification is the read-model aggregator's job.
 //!
 //! Authorization reuses the person record-level ABAC guard
-//! ([`authorize_record`](crate::api::rest::auth::authorize_record)): a link write/read/delete is gated at the same
+//! ([`authorize_record`]): a link write/read/delete is gated at the same
 //! level as writing/reading the underlying person (a no-op when
 //! `PERSON_REQUIRE_AUTH` is off). Each mutation writes a best-effort
 //! audit row.
 //!
 //! **Cross-service `linked`/`unlinked` events are emitted** (LNK-1): the
-//! durable [`Envelope`](crate::streaming::Envelope) gained
+//! durable [`Envelope`] gained
 //! [`EventKind::Linked`](crate::streaming::EventKind)/`Unlinked` + an
 //! additive `data` field carrying the §4.2 edge detail, so under the
 //! `outbox` transport the edge upsert and its `linked` (or `unlinked`)
 //! event commit in one transaction (the outbox guarantee); under `memory`
 //! the in-memory [`PersonEvent::Linked`](crate::streaming::PersonEvent) is
 //! published as a lossy dev signal (it carries only the two `Uuid`s). The
-//! **bulk endpoint** ([`bulk_links`](crate::api::rest::links::bulk_links)) remains the aggregator's sync
+//! **bulk endpoint** ([`bulk_links`]) remains the aggregator's sync
 //! reconciliation path (design §8).
 
 use crate::api::{ApiProblem, ok};

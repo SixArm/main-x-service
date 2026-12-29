@@ -2,12 +2,12 @@
 //!
 //! Each handler bridges the FHIR wire format and the internal model: it
 //! converts with [`to_fhir_worker`] / [`from_fhir_worker`], reuses the same
-//! repository and search engine as the REST API via the shared [`AppState`](crate::api::rest::state::AppState),
+//! repository and search engine as the REST API via the shared [`AppState`],
 //! and reports errors as a FHIR [`FhirOperationOutcome`] (rather than the REST
 //! RFC 9457 problem, [`crate::api::ApiProblem`]) so responses stay FHIR-conformant.
 //! Every response carries `application/fhir+json`; search returns a FHIR
 //! `Bundle` of type `searchset`, and `GET /fhir/metadata` returns the
-//! `CapabilityStatement`. No doctests — these require a live [`AppState`](crate::api::rest::state::AppState).
+//! `CapabilityStatement`. No doctests — these require a live [`AppState`].
 
 use axa::client::ClientAddr;
 use axum::{

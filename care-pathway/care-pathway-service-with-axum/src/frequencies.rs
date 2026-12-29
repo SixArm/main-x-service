@@ -9,9 +9,9 @@
 //!
 //! Two sources:
 //!
-//! - [`from_pathways`](crate::frequencies::from_pathways) — counts over a given set of records. The batch
+//! - [`from_pathways`] — counts over a given set of records. The batch
 //!   `deduplicate` scan builds one from the rows it loaded.
-//! - [`current`](crate::frequencies::current) — a process-wide cached table over the active registry,
+//! - [`current`] — a process-wide cached table over the active registry,
 //!   used by `check-duplicates` and the bulk-import keyless-duplicate
 //!   path. It is rebuilt when older than `FREQUENCY_MAX_AGE`: **lazily
 //!   on use**. A stale table is served while one background task
@@ -20,7 +20,7 @@
 //!   concurrent requests meanwhile get `NoFrequencies` rather than
 //!   waiting.
 //!
-//! A population smaller than [`MIN_FREQUENCY_POPULATION`](crate::frequencies::MIN_FREQUENCY_POPULATION) yields
+//! A population smaller than [`MIN_FREQUENCY_POPULATION`] yields
 //! `NoFrequencies`, so every agreement uses the matcher's own table.
 //! Frequencies only ever change `evidence`, never `score`, `is_match` or
 //! `confidence`. The table holds normalised names in memory and is never

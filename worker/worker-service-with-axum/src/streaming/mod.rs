@@ -1,11 +1,11 @@
 //! Event streaming for worker lifecycle changes.
 //!
 //! Every CRUD/merge/link operation publishes a
-//! [`WorkerEvent`](crate::streaming::WorkerEvent) so downstream consumers
+//! [`WorkerEvent`] so downstream consumers
 //! (audit pipelines, projections, other services) can react. The
-//! [`EventProducer`](crate::streaming::EventProducer) trait abstracts the
+//! [`EventProducer`] trait abstracts the
 //! transport; the bundled
-//! [`InMemoryEventPublisher`](crate::streaming::InMemoryEventPublisher) is the
+//! [`InMemoryEventPublisher`] is the
 //! default in-process implementation. The real production broker path is
 //! the Phase-3 durable-bus outbox relay (`crate::relay`,
 //! `WORKER_EVENT_TRANSPORT=outbox`) — see `AGENTS.md` "Durable event bus

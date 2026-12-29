@@ -2,23 +2,23 @@
 //!
 //! This module is the service-side matching layer. It is split into one
 //! sub-module per scoring component plus a
-//! [`scoring`](crate::matching::scoring) orchestrator and an
-//! [`adapter`](crate::matching::adapter) to the canonical sibling
+//! [`scoring`] orchestrator and an
+//! [`adapter`] to the canonical sibling
 //! `thing-matcher` crate:
 //!
-//! - [`scoring`](crate::matching::scoring) —
-//!   [`scoring::compute_match`](crate::matching::scoring::compute_match), the
+//! - [`scoring`] —
+//!   [`scoring::compute_match`], the
 //!   public entry point that combines components into a
-//!   [`scoring::MatchResult`](crate::matching::scoring::MatchResult).
-//! - [`name`](crate::matching::name) — name similarity (Jaro-Winkler).
-//! - [`identifier`](crate::matching::identifier) — exact identifier-pair match
+//!   [`scoring::MatchResult`].
+//! - [`name`] — name similarity (Jaro-Winkler).
+//! - [`identifier`] — exact identifier-pair match
 //!   plus the deterministic short-circuit predicate.
-//! - [`description`](crate::matching::description) — free-text description
+//! - [`description`] — free-text description
 //!   similarity (Jaro-Winkler).
-//! - [`url`](crate::matching::url) — scheme/case-normalized URL and URL-list
+//! - [`url`] — scheme/case-normalized URL and URL-list
 //!   similarity.
-//! - [`phonetic`](crate::matching::phonetic) — Soundex, used as a small bonus.
-//! - [`adapter`](crate::matching::adapter) — converts a service
+//! - [`phonetic`] — Soundex, used as a small bonus.
+//! - [`adapter`] — converts a service
 //!   `Thing` into the canonical `thing-matcher`
 //!   shape.
 //!
@@ -34,7 +34,7 @@
 //! assert!(result.score > 0.95);
 //! ```
 
-/// Adapter from the service [`Thing`] to the
+/// Adapter from the service [`Thing`](crate::models::thing::Thing) to the
 /// canonical `thing-matcher` representation.
 pub mod adapter;
 /// Free-text description similarity (Jaro-Winkler).

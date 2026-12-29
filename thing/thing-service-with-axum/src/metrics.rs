@@ -1,8 +1,8 @@
 //! Prometheus metrics for the thing service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry)
+//! This module owns a process-wide [`Registry`]
 //! populated with a fixed set of counters and histograms. Application code
-//! increments the global [`METRICS`](crate::metrics::METRICS) via
+//! increments the global [`METRICS`] via
 //! `crate::metrics::METRICS` (e.g. `METRICS.thing_created_total.inc()`). Call
 //! [`Metrics::render`](crate::metrics::Metrics::render) to
 //! produce the Prometheus text-exposition format string; the crate

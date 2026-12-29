@@ -3,7 +3,7 @@
 //! Soundex collapses names that *sound* alike onto the same 4-character
 //! code (an initial letter plus three digits), so spelling variants such
 //! as `Smith`/`Smyth` or `Robert`/`Rupert` compare as equal. The name
-//! matcher applies [`phonetic_similarity`](crate::matching::phonetic::phonetic_similarity) as a small bonus on top of
+//! matcher applies [`phonetic_similarity`] as a small bonus on top of
 //! the string-edit-distance score (see `crate::matching::algorithms`).
 //!
 //! The digit mapping groups consonants by articulation:

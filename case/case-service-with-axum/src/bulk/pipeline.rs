@@ -1,7 +1,7 @@
 //! The import/export pipeline — the testable core of the bulk worker
 //! (`agents/share/bulk-import-export.md` §6, §7).
 //!
-//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
+//! [`process_import_job`] and [`process_export_job`] carry the whole
 //! per-row / per-job logic and take their collaborators (database
 //! connection) as arguments, so the axa background worker
 //! ([`crate::bulk::worker`]) is a thin adapter and the logic is

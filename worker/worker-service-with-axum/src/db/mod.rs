@@ -5,11 +5,11 @@
 //! `query_as!` / `query_scalar!` literal so the compiler checks it against
 //! the schema.
 //!
-//! Submodules: [`models`](crate::db::models) (row structs),
-//! [`repositories`](crate::db::repositories) (the
-//! [`WorkerRepository`](crate::db::repositories::WorkerRepository) trait and
-//! its sqlx implementation), and [`audit`](crate::db::audit) (the
-//! HIPAA-style audit-log repository). [`create_connection`](crate::db::create_connection)
+//! Submodules: [`models`] (row structs),
+//! [`repositories`] (the
+//! [`WorkerRepository`] trait and
+//! its sqlx implementation), and [`audit`] (the
+//! HIPAA-style audit-log repository). [`create_connection`]
 //! builds the pooled `PgPool` held in `AppState`.
 //!
 //! Per the layering rules (spec §8.2), this `db` layer never depends on the

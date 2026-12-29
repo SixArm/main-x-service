@@ -16,7 +16,7 @@
 //! matcher uses an opaque `(property_id: String, value: String)` shape and
 //! drops the metadata.
 //!
-//! [`to_matcher_thing`](crate::matching::adapter::to_matcher_thing) performs
+//! [`to_matcher_thing`] performs
 //! the projection so callers can use the canonical algorithm without
 //! rewriting their domain model.
 //!
@@ -30,7 +30,7 @@
 //! | `disambiguating_description` | `disambiguating_description` |
 //! | `additional_type` (Option) | one entry in `additional_types` |
 //! | `url` | `url` |
-//! | `identifiers[]` | mapped via [`map_identifier_property`](crate::matching::adapter::map_identifier_property) |
+//! | `identifiers[]` | mapped via [`map_identifier_property`] |
 //! | `images[0]` | `image` (first only — matcher takes a single URL) |
 //! | `main_entity_of_page` | `main_entity_of_page` |
 //! | `owner` | `owner` |
@@ -140,7 +140,7 @@ pub fn to_matcher_thing(t: &Thing) -> MThing {
 }
 
 /// Project a single service
-/// [`ThingIdentifier`](crate::models::identifier::ThingIdentifier) onto the
+/// [`ThingIdentifier`] onto the
 /// matcher's opaque
 /// `(property_id, value)` shape, dropping the `name`/`url` metadata. Returns
 /// `None` when the matcher rejects the pair (e.g. an empty value).

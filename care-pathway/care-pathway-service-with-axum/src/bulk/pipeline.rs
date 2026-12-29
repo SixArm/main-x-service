@@ -2,7 +2,7 @@
 //! worker (`agents/share/bulk-import-export.md` §6, §7; crate spec §9.4,
 //! §13 T-10).
 //!
-//! [`process_import_job`](crate::bulk::pipeline::process_import_job) and [`process_export_job`](crate::bulk::pipeline::process_export_job) carry the whole
+//! [`process_import_job`] and [`process_export_job`] carry the whole
 //! per-row / per-job logic and take a plain `&PgPool`, so the
 //! axa background worker ([`crate::bulk::worker`]) is a thin adapter
 //! and the logic is exercised directly by request-level tests without

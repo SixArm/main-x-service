@@ -4,9 +4,9 @@
 //! the source of the matcher's most powerful rule: a shared *deterministic*
 //! identifier short-circuits the entire score to 1.0. This module provides
 //! both the graded component score
-//! ([`identifier_similarity`](crate::matching::identifier::identifier_similarity))
+//! ([`identifier_similarity`])
 //! and the short-circuit predicate
-//! ([`has_deterministic_match`](crate::matching::identifier::has_deterministic_match)).
+//! ([`has_deterministic_match`]).
 //!
 //! Matching is exact on the `(property_id, value)` pair — there is no fuzzy
 //! comparison, because an identifier is either the same or it is not.

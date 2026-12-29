@@ -2,19 +2,19 @@
 //! assessment endpoints (`api::rest::assessments`).
 //!
 //! Pure persistence over [`crate::db::models::worker_assessments`]:
-//! [`insert`](crate::db::assessments::insert) records a new administration, [`list_for_worker`](crate::db::assessments::list_for_worker) reads
-//! one worker's live assessments (newest first), [`find`](crate::db::assessments::find) fetches one
+//! [`insert`] records a new administration, [`list_for_worker`] reads
+//! one worker's live assessments (newest first), [`find`] fetches one
 //! **scoped to its worker** (so a caller cannot read or mutate another
-//! worker's record through a guessed id), [`update`](crate::db::assessments::update) replaces the
+//! worker's record through a guessed id), [`update`] replaces the
 //! mutable columns, and `soft_delete` withdraws a record while
 //! keeping the audit trail intact.
 //!
-//! The row ↔ domain conversion lives here too ([`to_domain`](crate::db::assessments::to_domain),
-//! `from_domain`): the domain [`Assessment`](crate::models::assessment::Assessment) uses `chrono` dates and
+//! The row ↔ domain conversion lives here too ([`to_domain`],
+//! `from_domain`): the domain [`Assessment`] uses `chrono` dates and
 //! typed enums, the row stores `time::Date` and lowercase wire tokens
 //! with the per-scale results as JSONB. An unparsable token or
 //! malformed `results` payload is a data-integrity error, not a panic —
-//! [`to_domain`](crate::db::assessments::to_domain) returns [`crate::Error`] so a bad row surfaces as a
+//! [`to_domain`] returns [`crate::Error`] so a bad row surfaces as a
 //! `500` with a message rather than taking the process down (security
 //! invariant 2: never panic on stored/untrusted input).
 

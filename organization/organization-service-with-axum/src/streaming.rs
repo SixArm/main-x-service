@@ -1,26 +1,26 @@
 //! Event stream — Phases 1 & 2 of the durable event bus.
 //!
-//! Every CRUD action publishes a canonical [`Envelope`](crate::streaming::Envelope). Two transports
-//! sit behind the [`EventTransport`](crate::streaming::EventTransport) selector (config
+//! Every CRUD action publishes a canonical [`Envelope`]. Two transports
+//! sit behind the [`EventTransport`] selector (config
 //! `ORGANIZATION_EVENT_TRANSPORT`, default `memory`; see
 //! `agents/share/event-bus.md` §7):
 //!
 //! - **`memory`** (Phase 1, default) — a process-wide ring buffer via the
-//!   [`EventPublisher`](crate::streaming::EventPublisher) seam / [`InMemoryPublisher`](crate::streaming::InMemoryPublisher). Behaviour is
+//!   [`EventPublisher`] seam / [`InMemoryPublisher`]. Behaviour is
 //!   identical to the original free-function ring buffer; no DB, no tx.
-//! - **`outbox`** (Phase 2) — the [`OutboxPublisher`](crate::streaming::OutboxPublisher) inserts one
+//! - **`outbox`** (Phase 2) — the [`OutboxPublisher`] inserts one
 //!   `event_outbox` row **on the handler's transaction**, so the entity
 //!   write and its event commit or roll back together (no committed
 //!   change without its event, and vice versa). The transaction-aware
-//!   write+emit path is exposed as [`create_and_emit`](crate::streaming::create_and_emit) /
-//!   [`update_and_emit`](crate::streaming::update_and_emit) / [`delete_and_emit`](crate::streaming::delete_and_emit) / [`merge_and_emit`](crate::streaming::merge_and_emit), which
+//!   write+emit path is exposed as [`create_and_emit`] /
+//!   [`update_and_emit`] / [`delete_and_emit`] / [`merge_and_emit`], which
 //!   both the native and FHIR controllers call so neither has to know the
 //!   transport. Phase 3 (the Fluvio relay worker) is roadmap.
 //!
 //! The operator endpoint `GET /api/organizations/events/recent` returns
-//! the flat [`EventView`](crate::streaming::EventView) projection (`{kind, pid, name, seq}`), a frozen
+//! the flat [`EventView`] projection (`{kind, pid, name, seq}`), a frozen
 //! wire shape consumed by the front-end — served from the ring buffer
-//! (`memory`) or the outbox (`outbox`) via [`recent_events`](crate::streaming::recent_events), identically.
+//! (`memory`) or the outbox (`outbox`) via [`recent_events`], identically.
 //!
 //! In axa there is no per-request shared state for this, so the
 //! ring-buffer publisher is a `OnceLock`-initialised global.

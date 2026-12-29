@@ -6,15 +6,15 @@
 //!
 //! **Never real data, never derived from real data.** Every generated
 //! `subject_ref` / care-team `member_ref` / `location_ref` carries a
-//! fixed, recognizably-fake byte prefix ([`SUBJECT_PREFIX`](crate::data::journeys::SUBJECT_PREFIX),
-//! [`ACTOR_PREFIX`](crate::data::journeys::ACTOR_PREFIX), [`LOCATION_PREFIX`](crate::data::journeys::LOCATION_PREFIX)) rather than looking like an
+//! fixed, recognizably-fake byte prefix ([`SUBJECT_PREFIX`],
+//! [`ACTOR_PREFIX`], [`LOCATION_PREFIX`]) rather than looking like an
 //! ordinary random UUID — a human scanning logs, an export, or a
 //! database dump can rule this data out on sight, the same discipline
 //! IPPA-data's own disclaimer names ("no responsibility to answer any
 //! epidemiological question"). This module answers none either.
 //!
-//! **Reproducibility is the load-bearing property.** [`generate_cohort`](crate::data::journeys::generate_cohort)
-//! is a pure function of its [`SeedParams`](crate::data::journeys::SeedParams) — no clock read, no
+//! **Reproducibility is the load-bearing property.** [`generate_cohort`]
+//! is a pure function of its [`SeedParams`] — no clock read, no
 //! `Uuid::new_v4`, no I/O — so the same seed always produces the same
 //! cohort, byte for byte (pinned directly by
 //! `same_seed_produces_byte_identical_output` below). The pseudo-random
@@ -26,7 +26,7 @@
 //!
 //! A clean (no defect requested) instance satisfies every
 //! `spec/time-based-analysis.md` §5.1 segment invariant by
-//! construction. [`DEFECT_CODES`](crate::data::journeys::DEFECT_CODES) injects exactly one violation per
+//! construction. [`DEFECT_CODES`] injects exactly one violation per
 //! requested code, and every code is now exercised end to end by
 //! T-14h's data-quality report (`src/data_quality.rs`,
 //! `tests/requests/data_quality.rs`).

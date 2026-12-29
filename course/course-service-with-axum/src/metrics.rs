@@ -1,6 +1,6 @@
 //! Prometheus metrics for the course service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry)
+//! This module owns a process-wide [`Registry`]
 //! populated with a fixed set of counters. Application code increments the
 //! global handles via [`Metrics::global`](crate::metrics::Metrics::global) (e.g.
 //! `crate::metrics::Metrics::global().course_created_total.inc()`).
@@ -13,7 +13,7 @@
 //! there is no axa state to thread through, so handlers reach the
 //! metrics directly.
 //!
-//! `http_requests_total` is observed by [`track_http_requests_mw`](crate::metrics::track_http_requests_mw), an
+//! `http_requests_total` is observed by [`track_http_requests_mw`], an
 //! Axum middleware layered (via `route_layer`, T-18) on both router
 //! surfaces in [`crate::api::rest`] and [`crate::app`].
 //!

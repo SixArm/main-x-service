@@ -26,7 +26,7 @@
 //! precise narrowness that made the database triggers worthless: covering
 //! the parent while missing everything that matters.
 //!
-//! So the digest is taken over the **assembled domain [`Person`](crate::models::person::Person)** — the
+//! So the digest is taken over the **assembled domain [`Person`]** — the
 //! same value the API serves — plus the row's `deleted_at` lifecycle
 //! stamp, which the domain model does not carry.
 //!

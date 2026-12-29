@@ -1,7 +1,7 @@
 //! The crate-wide error type and [`Result`] alias.
 //!
 //! Every fallible operation in the service returns
-//! [`Result<T>`](Result) = `std::result::Result<T, Error>`. [`Error`] is
+//! [`Result<T>`](Result) = `std::result::Result<T, Error>`. [`Error`](enum@crate::Error) is
 //! a flat `thiserror` enum with one variant per failure domain; the API
 //! layer maps each variant onto an HTTP status code. Only
 //! [`sqlx::Error`] converts with `?` (into [`Error::Database`]); the rest

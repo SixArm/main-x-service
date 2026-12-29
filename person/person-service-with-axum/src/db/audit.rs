@@ -7,7 +7,7 @@
 //! the audit REST endpoints (per-entity, recent, per-user history).
 //!
 //! Every statement against `audit_log` is here, including the address
-//! retention sweep ([`scrub_addresses`](crate::db::audit::scrub_addresses)), the checkpoint reads, and the
+//! retention sweep ([`scrub_addresses`]), the checkpoint reads, and the
 //! `integrity_resign` task's re-MAC.
 
 use axa::postgres_sqlx::Db;

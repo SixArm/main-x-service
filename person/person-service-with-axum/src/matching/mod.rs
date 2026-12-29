@@ -1,17 +1,17 @@
 //! Person matching: algorithms, scoring, and matcher strategies.
 //!
 //! This is the matching layer's public face. It defines the
-//! [`PersonMatcher`](crate::matching::PersonMatcher) trait and two concrete strategies —
-//! [`ProbabilisticMatcher`](crate::matching::ProbabilisticMatcher) (weighted fuzzy) and
-//! [`DeterministicMatcher`](crate::matching::DeterministicMatcher) (rule-based) — both of which delegate the
-//! numeric work to the scorers in [`scoring`](crate::matching::scoring). The per-field algorithms
-//! live in [`algorithms`](crate::matching::algorithms) and the Soundex phonetic helper in
-//! [`phonetic`](crate::matching::phonetic).
+//! [`PersonMatcher`] trait and two concrete strategies —
+//! [`ProbabilisticMatcher`] (weighted fuzzy) and
+//! [`DeterministicMatcher`] (rule-based) — both of which delegate the
+//! numeric work to the scorers in [`scoring`]. The per-field algorithms
+//! live in [`algorithms`] and the Soundex phonetic helper in
+//! [`phonetic`].
 //!
-//! [`MatchResult`](crate::matching::MatchResult) pairs a candidate with its overall score and a
-//! per-component [`MatchScoreBreakdown`](crate::matching::MatchScoreBreakdown). The crate also re-exports the
-//! canonical sibling `person-matcher` library as [`matcher_lib`](crate::matching::matcher_lib); pair
-//! it with [`adapter::to_matcher_person`](crate::matching::adapter::to_matcher_person) to score service records
+//! [`MatchResult`] pairs a candidate with its overall score and a
+//! per-component [`MatchScoreBreakdown`]. The crate also re-exports the
+//! canonical sibling `person-matcher` library as [`matcher_lib`]; pair
+//! it with [`adapter::to_matcher_person`] to score service records
 //! through the reference engine.
 
 use crate::Result;

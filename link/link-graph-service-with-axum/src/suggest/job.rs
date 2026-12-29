@@ -91,7 +91,7 @@
 //!   a single pass do unbounded work.
 //! - **`LINK_GRAPH_SUGGEST_MAX_EDGES_PER_RUN`** (default `200`) — read by
 //!   `max_edges_per_run_from_env`. When `super::generate_candidates_bounded`
-//!   returns more candidates than this, [`run_suggestion_pass`](crate::suggest::job::run_suggestion_pass) `POST`s
+//!   returns more candidates than this, [`run_suggestion_pass`] `POST`s
 //!   only the **highest-confidence** `max_edges_per_run` of them (sorted
 //!   descending on `super::IdentityMatchScore::confidence`, ties broken
 //!   on the `(person, worker)` id pair for full determinism) — an
@@ -148,7 +148,7 @@
 //! because its own state, the read-model itself, already **is** durable
 //! and queryable; this job writes nothing durable of its own to double
 //! as that record). A pass that fails at the fetch step (the only error
-//! [`run_suggestion_pass`](crate::suggest::job::run_suggestion_pass) can return) records nothing, matching
+//! [`run_suggestion_pass`] can return) records nothing, matching
 //! `run_periodic`'s existing log-and-retry posture for that case.
 
 use async_trait::async_trait;

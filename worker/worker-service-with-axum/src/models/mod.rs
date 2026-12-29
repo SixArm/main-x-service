@@ -2,25 +2,25 @@
 //!
 //! This module is the single home for the service's value objects and
 //! aggregate records. The central aggregate is
-//! [`Worker`](crate::models::worker::Worker) (in the
-//! [`worker`](crate::models::worker) submodule); the remaining submodules
-//! carry the worker's sub-objects ([`identifier`](crate::models::identifier),
-//! [`document`](crate::models::document),
-//! [`emergency_contact`](crate::models::emergency_contact)), related
-//! aggregates ([`organization`](crate::models::organization),
-//! [`consent`](crate::models::consent),
-//! [`assessment`](crate::models::assessment) — aptitude / personality /
+//! [`Worker`] (in the
+//! [`worker`] submodule); the remaining submodules
+//! carry the worker's sub-objects ([`identifier`],
+//! [`document`],
+//! [`emergency_contact`]), related
+//! aggregates ([`organization`],
+//! [`consent`],
+//! [`assessment`] — aptitude / personality /
 //! psychometric / selection tests), and the records that drive
-//! deduplication workflows ([`merge`](crate::models::merge),
-//! [`review_queue`](crate::models::review_queue)). The NHS ODS
-//! (`ods`, [`geography`](crate::models::geography),
+//! deduplication workflows ([`merge`],
+//! [`review_queue`]). The NHS ODS
+//! (`ods`, [`geography`],
 //! `codesystem`) submodules add UK
 //! Organisation-Data-Service alignment for
 //! `Organization`.
 //!
 //! A handful of small, widely shared value types live directly in this file —
-//! [`Gender`](crate::models::Gender), [`Address`](crate::models::Address), and
-//! [`ContactPoint`](crate::models::ContactPoint) (with their `*Use` /
+//! [`Gender`], [`Address`], and
+//! [`ContactPoint`] (with their `*Use` /
 //! `*System` enums) — because they are referenced by several submodules and
 //! have no natural home of their own.
 //!
@@ -81,7 +81,7 @@ pub mod ods;
 pub mod organization;
 /// Deduplication review-queue items and batch-dedup request/response types.
 pub mod review_queue;
-/// The central [`Worker`] aggregate and its name/link types.
+/// The central [`Worker`](crate::models::Worker) aggregate and its name/link types.
 pub mod worker;
 
 pub use assessment::{

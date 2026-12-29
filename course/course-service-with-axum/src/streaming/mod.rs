@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Canonical durable-bus envelope + transport selector (event-bus.md
-/// §4/§7). Sits alongside the legacy [`CourseEvent`] in-memory publisher.
+/// §4/§7). Sits alongside the legacy [`CourseEvent`](crate::streaming::CourseEvent) in-memory publisher.
 pub mod envelope;
 
 // The envelope's lowercase `EventKind` is deliberately NOT re-exported

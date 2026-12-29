@@ -1,6 +1,6 @@
 //! Bearer-token authentication for the REST surface.
 //!
-//! [`AuthUser`](crate::api::rest::auth::AuthUser) is an Axum extractor that pulls `Authorization: Bearer
+//! [`AuthUser`] is an Axum extractor that pulls `Authorization: Bearer
 //! <paseto>`, verifies the PASETO `v4.public` (Ed25519) signature and
 //! claims against the authentication-service published key set (carried
 //! in `AppState::verifier`), and yields the verified `Claims`.
@@ -14,9 +14,9 @@
 //! ## Blanket enforcement
 //!
 //! When `PLACE_REQUIRE_AUTH` is truthy (`1`/`true`/`yes`/`on`,
-//! case-insensitive), the [`enforce`](crate::api::rest::auth::enforce) decision — wired as an Axum
+//! case-insensitive), the [`enforce`] decision — wired as an Axum
 //! middleware layer on the axa router in `src/app.rs` — requires a valid bearer token on
-//! every route except the public allow-list ([`PUBLIC_PATHS`](crate::api::rest::auth::PUBLIC_PATHS) +
+//! every route except the public allow-list ([`PUBLIC_PATHS`] +
 //! `PUBLIC_PATH_PREFIXES`: health, OpenAPI/Swagger docs, Prometheus
 //! metrics). It is **off by default**: unset/blank/`0`/junk ⇒ today's
 //! behaviour, where the extractor is opt-in per handler and
@@ -34,10 +34,10 @@
 //! **attribute-based access control** policy per
 //! `agents/share/authorization-attributes.md`: the request's action is
 //! derived from the HTTP method plus this crate's destructive named
-//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`](crate::api::rest::auth::DESTRUCTIVE_POST_SUFFIXES)), and the shared engine in the
+//! POSTs ([`DESTRUCTIVE_POST_SUFFIXES`]), and the shared engine in the
 //! `authentication-verifier` crate evaluates the policy over the
 //! token's `attrs` claim. The policy is read once at router
-//! construction ([`policy_from_env`](crate::api::rest::auth::policy_from_env)) from `PLACE_ABAC_POLICY` (inline
+//! construction ([`policy_from_env`]) from `PLACE_ABAC_POLICY` (inline
 //! JSON) or `PLACE_ABAC_POLICY_FILE` (path); unset or unparsable ⇒ the
 //! built-in default policy (`svc=true` ⇒ everything; `access=admin` ⇒
 //! destructive+write; `access=write` ⇒ write; otherwise read-only) —

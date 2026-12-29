@@ -7,10 +7,10 @@
 //! [`crate::db::models`]; the repository layer translates between the
 //! two so that storage concerns never leak into the domain.
 //!
-//! Submodules group the larger types ([`person`](crate::models::person), [`identifier`](crate::models::identifier),
-//! [`document`](crate::models::document), …) while this file holds the small shared value
-//! objects reused across them: [`Gender`](crate::models::Gender), [`Address`](crate::models::Address),
-//! [`ContactPoint`](crate::models::ContactPoint), and their FHIR-aligned `*Use` / `*System` enums.
+//! Submodules group the larger types ([`person`], [`identifier`],
+//! [`document`], …) while this file holds the small shared value
+//! objects reused across them: [`Gender`], [`Address`],
+//! [`ContactPoint`], and their FHIR-aligned `*Use` / `*System` enums.
 //!
 //! All serde representations use `lowercase` renaming so that the JSON
 //! shape matches the HL7 FHIR conventions the FHIR API layer expects

@@ -335,7 +335,7 @@ impl Ratio {
     #[must_use]
     pub fn new(numerator_ms: i64, denominator_ms: i64) -> Self {
         #[allow(clippy::cast_precision_loss)] // display ratio, not arithmetic
-        let value = (denominator_ms > 0).then(|| numerator_ms as f64 / denominator_ms as f64);
+        let value = (denominator_ms > 0).then_some(numerator_ms as f64 / denominator_ms as f64);
         Self {
             value,
             numerator_ms,
@@ -1180,7 +1180,8 @@ pub fn compliance_for(lead_times_ms: &[i64], spec: &ComplianceSpec<'_>) -> Compl
         .count();
     let breached = lead_times_ms.len().saturating_sub(within);
     #[allow(clippy::cast_precision_loss)] // display ratio
-    let achieved = (!lead_times_ms.is_empty()).then(|| within as f64 / lead_times_ms.len() as f64);
+    let achieved =
+        (!lead_times_ms.is_empty()).then_some(within as f64 / lead_times_ms.len() as f64);
     Compliance {
         standard: spec.label.to_string(),
         threshold_ms: spec.threshold_ms,
@@ -2077,8 +2078,8 @@ pub fn flow(
     observed_p50_ms: Option<i64>,
 ) -> Flow {
     let days = window_days.max(1) as f64;
-    let lambda = (window_days > 0).then(|| arrivals as f64 / days);
-    let mu = (window_days > 0).then(|| closures as f64 / days);
+    let lambda = (window_days > 0).then_some(arrivals as f64 / days);
+    let mu = (window_days > 0).then_some(closures as f64 / days);
 
     let (rho, rho_reason) = match (lambda, mu) {
         (Some(_), Some(m)) if m <= 0.0 => (

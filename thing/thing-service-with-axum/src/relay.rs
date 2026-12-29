@@ -3,26 +3,26 @@
 //! Phase 2 ([`crate::streaming`] + [`crate::db::outbox`]) durably enqueues
 //! each event into the `event_outbox` table inside the entity mutation's
 //! transaction. Phase 3 is the **relay**: a background loop that drains
-//! unpublished outbox rows to an [`EventSink`](crate::relay::EventSink), stamps `published_at`, and
+//! unpublished outbox rows to an [`EventSink`], stamps `published_at`, and
 //! periodically purges old published rows. Delivery is **at-least-once** (a
 //! crash between the sink send and the `published_at` stamp re-sends), so
 //! sinks/consumers dedupe on the envelope `event_id` (see
 //! `agents/share/event-bus.md` §6).
 //!
-//! The default [`LoggingSink`](crate::relay::LoggingSink) ships every event to the tracing log: it is
+//! The default [`LoggingSink`] ships every event to the tracing log: it is
 //! the **no-broker** dev/CI sink and a useful observability aid — the drain
 //! + retention machinery runs and is fully exercised without Fluvio.
 //! `FluvioSink` (BUS-3; only compiled under this crate's `fluvio` cargo
 //! feature, off by default, so a default build's dependency tree and
 //! behaviour are unchanged) is the real-broker `impl EventSink`; the
-//! [`EventSink`](crate::relay::EventSink) trait is the seam, so the drain loop and retention never
+//! [`EventSink`] trait is the seam, so the drain loop and retention never
 //! change between the two (`agents/share/event-bus.md` §5).
 //!
 //! Activation: the relay only runs when the transport is `outbox`
 //! (`THING_EVENT_TRANSPORT=outbox`) **and** `THING_EVENT_RELAY` is truthy —
 //! so it is a no-op by default, matching the family's flag-gated posture.
 //! With those on, `spawn` additionally selects `FluvioSink` over
-//! [`LoggingSink`](crate::relay::LoggingSink) when `THING_FLUVIO_ENDPOINT` (§7) is configured — see
+//! [`LoggingSink`] when `THING_FLUVIO_ENDPOINT` (§7) is configured — see
 //! `spawn`'s and `build_sink`'s doc comments in this file for the "no
 //! silent fallback" rule that governs an endpoint configured without the
 //! `fluvio` feature.

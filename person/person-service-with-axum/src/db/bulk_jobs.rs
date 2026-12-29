@@ -1,7 +1,7 @@
 //! `bulk_jobs` persistence helpers (`agents/share/bulk-import-export.md`
 //! §3).
 //!
-//! Thin data-access helpers over the [`bulk_jobs`](crate::db::models::bulk_jobs)
+//! Thin data-access helpers over the [`bulk_jobs`]
 //! table: create/enqueue a job, load one by id, and update its
 //! status + per-row counts + artifact references as the background worker
 //! progresses. The bulk **logic** lives in [`crate::bulk`]; this module

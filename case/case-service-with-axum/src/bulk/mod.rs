@@ -11,37 +11,37 @@
 //! separate service-owned domain model to convert to/from.
 //!
 //! Module map:
-//! - [`store`](crate::bulk::store) — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction:
+//! - [`store`] — the [`ArtifactStore`](crate::bulk::store::ArtifactStore) abstraction:
 //!   an **async** trait (so a future object-store backend needs no
 //!   breaking signature change) with a **local-filesystem-only**
 //!   implementation for this rollout (§ "Scope" below).
-//! - [`row`](crate::bulk::row) — [`row::BulkCaseRow`](crate::bulk::row::BulkCaseRow), the bulk wire envelope: the stored
+//! - [`row`] — [`row::BulkCaseRow`], the bulk wire envelope: the stored
 //!   `Case` plus an out-of-band `pid` the DTO itself does not carry.
-//! - [`jsonl`](crate::bulk::jsonl) — the streaming JSONL codec (one [`row::BulkCaseRow`](crate::bulk::row::BulkCaseRow) per
+//! - [`jsonl`] — the streaming JSONL codec (one [`row::BulkCaseRow`] per
 //!   line).
-//! - [`columns`](crate::bulk::columns) + [`csv`] — the CSV flattening declaration and codec
+//! - [`columns`] + [`csv`] — the CSV flattening declaration and codec
 //!   (§5).
-//! - [`stable_key`](crate::bulk::stable_key) — case's declared upsert key (§10.1 below): the
+//! - [`stable_key`] — case's declared upsert key (§10.1 below): the
 //!   agency-scoped `(agency_id, case_number)` pair, then `pid`.
-//! - [`error_report`](crate::bulk::error_report) — the per-row error report (§7).
+//! - [`error_report`] — the per-row error report (§7).
 //! - `pipeline` — the pure-ish
 //!   [`process_import_job`](crate::bulk::pipeline::process_import_job) /
 //!   [`process_export_job`](crate::bulk::pipeline::process_export_job) core (the
 //!   testable heart of the worker).
-//! - [`worker`](crate::bulk::worker) — the axa `BackgroundWorker` that drains `bulk_jobs`.
-//! - [`handlers`](crate::bulk::handlers) — the REST surface (§4): `POST/GET /api/cases/import[/{id}]`,
+//! - [`worker`] — the axa `BackgroundWorker` that drains `bulk_jobs`.
+//! - [`handlers`] — the REST surface (§4): `POST/GET /api/cases/import[/{id}]`,
 //!   `POST/GET /api/cases/export[/{id}]`, `GET /api/cases/bulk-jobs[/{id}]`.
 //!
 //! ## Scope (BLK-5)
 //!
 //! Per the task bound: **JSONL + CSV only** — no Parquet, no S3 artifact
 //! store (those are person-specific extras built after its own CSV /
-//! review-routing rollout steps). [`store::ArtifactStore`](crate::bulk::store::ArtifactStore) is written as
+//! review-routing rollout steps). [`store::ArtifactStore`] is written as
 //! an **async trait** (care-pathway's shape, not person's original sync
 //! one) specifically so that a future S3 rollout is an additive
 //! implementation, not a breaking signature change to every call site —
-//! see [`store`](crate::bulk::store)'s module docs for the full rationale. Only
-//! [`store::LocalFsArtifactStore`](crate::bulk::store::LocalFsArtifactStore) is implemented here.
+//! see [`store`]'s module docs for the full rationale. Only
+//! [`store::LocalFsArtifactStore`] is implemented here.
 //!
 //! ## Export governance (case's elevated posture)
 //!
