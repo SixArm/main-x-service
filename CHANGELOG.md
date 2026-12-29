@@ -11,11 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed — `axa` 0.29
 
-- Upgraded to `axa` 0.31 and `axa-test` 0.22.
-- Operators: before deploying over an existing database, compare the unique
-  indexes on `axa_queue` with `SETUP_STATEMENTS`, as
-  [axa's 0.31 upgrade notes](https://github.com/publicprojects-io/axa/blob/main/help/upgrading-to-0.31/index.md)
-  say.
+- Upgraded to `axa` 0.29 and `axa-test` 0.20.
 - Operators and clients: a request that writes (`POST`, `PUT`, `PATCH`,
   `DELETE`) and runs past its time limit now answers `504`, not `408`. The
   `code` is still `request_timeout`. A `504` does not say the write failed.
