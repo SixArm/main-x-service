@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — TypeScript 7 in the front ends
+
+- The case, care-pathway, course, event, organization, patient-flow, person, place, thing and worker front ends use
+  TypeScript 7.1 with `@sveltejs/ts-content-mapper`. `src/lib/svar.ts` keeps SVAR's optional props optional.
+
 ### Changed — Rust 1.101.0, MSRV 1.99, `axa` 0.31
 
 - The toolchain is pinned to Rust 1.101.0 and the minimum supported Rust version is 1.99 (N-2).

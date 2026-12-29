@@ -6,7 +6,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { Grid, Willow as GridTheme } from "@svar-ui/svelte-grid";
+  import { Grid as SvarGrid, Willow as GridTheme } from "@svar-ui/svelte-grid";
   import {
     FilterBar,
     Willow as FilterTheme,
@@ -14,6 +14,9 @@
   } from "@svar-ui/svelte-filter";
   import { getWards } from "#lib/api/flow.js";
   import type { Ward } from "#lib/api/types.js";
+  import { optionalProps } from "#lib/svar.js";
+
+  const Grid = optionalProps(SvarGrid);
 
   let wards = $state<Ward[]>([]);
   let loading = $state(true);

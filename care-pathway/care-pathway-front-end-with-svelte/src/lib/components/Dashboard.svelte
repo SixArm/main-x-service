@@ -8,7 +8,7 @@
 <script lang="ts">
     import { goto } from "$app/navigation";
     import { page } from "$app/state";
-    import { Grid, Willow as GridTheme } from "@svar-ui/svelte-grid";
+    import { Grid as SvarGrid, Willow as GridTheme } from "@svar-ui/svelte-grid";
     import {
         FilterBar,
         Willow as FilterTheme,
@@ -17,6 +17,9 @@
     import { CarePathwayRepository } from "#lib/api/care-pathways.js";
     import type { PathwayRef } from "#lib/api/types.js";
     import { t } from "#lib/i18n.svelte.js";
+    import { optionalProps } from "#lib/svar.js";
+
+    const Grid = optionalProps(SvarGrid);
 
     const repo = CarePathwayRepository.withFetch();
 

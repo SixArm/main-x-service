@@ -12,11 +12,14 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Kanban, Willow, getCardShape } from "@svar-ui/svelte-kanban";
+  import { Kanban as SvarKanban, Willow, getCardShape } from "@svar-ui/svelte-kanban";
   import type { KanbanInstanceApi } from "@svar-ui/svelte-kanban";
   import { CaseRepository } from "#lib/api/cases.js";
   import type { Case } from "#lib/api/types.js";
   import { t } from "#lib/i18n.svelte.js";
+  import { optionalProps } from "#lib/svar.js";
+
+  const Kanban = optionalProps(SvarKanban);
 
   const repo = CaseRepository.withFetch();
 

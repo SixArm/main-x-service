@@ -7,10 +7,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
-  import { Calendar, Willow } from "@svar-ui/svelte-calendar";
+  import { Calendar as SvarCalendar, Willow } from "@svar-ui/svelte-calendar";
   import type { CalendarInstanceApi } from "@svar-ui/svelte-calendar";
   import { getWards, getWhiteboard } from "#lib/api/flow.js";
   import type { BedCard } from "#lib/api/types.js";
+  import { optionalProps } from "#lib/svar.js";
+
+  const Calendar = optionalProps(SvarCalendar);
 
   type EddEntry = { stayPid: string; card: BedCard; ward: string };
 

@@ -30,7 +30,11 @@
   is guaranteed to answer 422.
 -->
 <script lang="ts">
-    import { Kanban, Willow, getCardShape } from "@svar-ui/svelte-kanban";
+    import {
+        Kanban as SvarKanban,
+        Willow,
+        getCardShape,
+    } from "@svar-ui/svelte-kanban";
     import type { KanbanInstanceApi } from "@svar-ui/svelte-kanban";
     import { WorkerRepository } from "#lib/api/workers.js";
     import type { ReviewQueueOptions } from "#lib/api/workers.js";
@@ -49,6 +53,9 @@
     } from "#lib/review.js";
     import { t } from "#lib/i18n.svelte.js";
     import type { StringKey } from "#lib/i18n.svelte.js";
+    import { optionalProps } from "#lib/svar.js";
+
+    const Kanban = optionalProps(SvarKanban);
 
     const repo = WorkerRepository.withFetch();
 
