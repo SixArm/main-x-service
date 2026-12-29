@@ -9,4 +9,4 @@
 # clears it by two releases.
 #
 # One bare `major.minor` line below; everything else here is a comment.
-1.98
+1.99

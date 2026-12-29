@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — Rust 1.101.0, MSRV 1.99, `axa` 0.31
+
+- The toolchain is pinned to Rust 1.101.0 and the minimum supported Rust version is 1.99 (N-2).
+- Upgraded to `axa` 0.31 and `axa-test` 0.22.
+- **Operators:** check the unique indexes on `axa_queue` before deploying over an existing database; see
+  axa's `help/upgrading-to-0.31`.
+
 ### Changed — `axa` 0.29
 
 - Upgraded to `axa` 0.29 and `axa-test` 0.20.

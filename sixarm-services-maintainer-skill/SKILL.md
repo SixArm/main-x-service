@@ -137,7 +137,7 @@ clippy-pedantic-clean, MSRV-clean, or that the new tests actually run
 (a past port that only compiled was not actually verified).
 
 **MSRV** is current stable minus two, in [`ci/msrv.txt`](../ci/msrv.txt)
-(today 1.98; policy in `spec/rust-msrv-n-minus-2/`) — declared per crate (`rust-version` in every
+(today 1.99; policy in `spec/rust-msrv-n-minus-2/`) — declared per crate (`rust-version` in every
 `[package]`; there's no root manifest to inherit from) and checked
 against that file, not hand-derived per crate.
 

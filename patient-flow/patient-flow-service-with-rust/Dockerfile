@@ -10,7 +10,7 @@
 # (`/app/patient-flow-service db migrate`) or set DB_AUTO_MIGRATE=true.
 # Production needs DB_URL with sslmode (see agents/share/axa.md).
 
-FROM rust:1.100-slim AS builder
+FROM rust:1.101-slim AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config \
