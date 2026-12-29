@@ -72,7 +72,7 @@ async fn a_bulk_import_outlives_the_request_timeout() {
         "{}",
     )
     .await;
-    assert_eq!(export, "408", "the one-second default is not in force");
+    assert_eq!(export, "504", "the one-second default is not in force");
 
     // A form with no file: refused once it has been read, before any storage.
     let import = status_of_late_body(

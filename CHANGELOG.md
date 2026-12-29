@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — `axa` 0.29
+
+- Upgraded to `axa` 0.29 and `axa-test` 0.20.
+- Operators and clients: a request that writes (`POST`, `PUT`, `PATCH`,
+  `DELETE`) and runs past its time limit now answers `504`, not `408`. The
+  `code` is still `request_timeout`. A `504` does not say the write failed.
+
 ### Changed — `axa` 0.25.0
 
 - Upgraded to `axa` 0.25.0 and `axa-test` 0.16.0. TLS, database connections
