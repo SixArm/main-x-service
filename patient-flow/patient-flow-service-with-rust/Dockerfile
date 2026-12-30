@@ -54,7 +54,13 @@ COPY --from=builder --chown=patientflow:patientflow \
     /app/patient-flow/patient-flow-service-with-rust/target/release/patient-flow-service \
     /app/patient-flow-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/patient-flow/patient-flow-service-with-rust/Cargo.lock /usr/share/doc/patient-flow-service/Cargo.lock
+
 USER patientflow
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/patient-flow-service", "--version"]
 
 EXPOSE 5150
 

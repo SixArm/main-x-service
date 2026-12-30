@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — service images list their crates
+
+- All 13 service images ship their `Cargo.lock` in `/usr/share/doc/`, so that a
+  scanner sees the crates and not only the Debian packages.
+- Each image build runs `--version` once, so that a missing library fails the
+  build and not the deployment.
+
 ### Changed — TypeScript 7 in the front ends
 
 - The case, care-pathway, course, event, organization, patient-flow, person, place, thing and worker front ends use

@@ -90,6 +90,9 @@ COPY --from=builder --chown=worker:worker \
     /app/worker/worker-service-with-axum/target/release/worker-service \
     /app/worker-service
 
+# The crates inside the program, for vulnerability scanners.
+COPY --from=builder /app/worker/worker-service-with-axum/Cargo.lock /usr/share/doc/worker-service/Cargo.lock
+
 # Migrations are NOT auto-applied on boot; keep the raw SQL in the
 # image so an operator can shell in and run them against the
 # configured `DB_URL` without re-mounting.
@@ -99,6 +102,9 @@ COPY --chown=worker:worker worker/worker-service-with-axum/migrations ./migratio
 RUN mkdir -p /app/data/search_index && chown -R worker:worker /app
 
 USER worker
+
+# Run the program once, so that a missing library fails the build.
+RUN ["/app/worker-service", "--version"]
 
 EXPOSE 8080
 
