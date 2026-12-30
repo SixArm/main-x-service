@@ -1,7 +1,7 @@
 //! Per-replica search catch-up and freshness lag.
 //!
 //! Each replica has its own Tantivy directory. The write path keeps the
-//! writing replica fresh on a best-effort basis; [`SearchSynchronizer`](crate::search_sync::SearchSynchronizer) reads
+//! writing replica fresh on a best-effort basis; [`SearchSynchronizer`] reads
 //! `cases` changes in `(change_xid, pid)` order, from a cursor saved
 //! beside the index, so a write the replica missed or never saw reaches it.
 //!

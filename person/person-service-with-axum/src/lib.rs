@@ -41,7 +41,7 @@ pub mod config;
 pub mod cursor_key;
 /// PostgreSQL persistence: row structs, repositories, audit log, outbox.
 pub mod db;
-/// Crate-wide [`Error`] enum and [`Result`] alias.
+/// Crate-wide [`Error`](enum@crate::Error) enum and [`Result`] alias.
 pub mod error;
 /// How the Fluvio connection is secured.
 pub mod fluvio_connection;

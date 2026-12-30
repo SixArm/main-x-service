@@ -1,11 +1,11 @@
 //! Privacy and data-masking utilities.
 //!
 //! Supports the privacy endpoints:
-//! [`mask_worker`](crate::privacy::mask_worker) redacts sensitive fields for
+//! [`mask_worker`] redacts sensitive fields for
 //! the masked-view endpoint,
-//! [`export_worker_data`](crate::privacy::export_worker_data) serialises a
+//! [`export_worker_data`] serialises a
 //! full record for GDPR right-of-access, and
-//! [`has_active_consent`](crate::privacy::has_active_consent) gates
+//! [`has_active_consent`] gates
 //! purpose-bound processing.
 //!
 //! # Examples

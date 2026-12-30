@@ -10,14 +10,14 @@
 //! `COURSE_EVENT_TRANSPORT=outbox` is set.
 //!
 //! [`Envelope::for_event`] builds the envelope from a domain
-//! [`Course`](crate::models::Course); [`EventView`] is the flat operator
+//! [`Course`]; [`EventView`] is the flat operator
 //! projection; [`EventTransport`] / [`transport`] read the configured
 //! transport once from the environment.
 //!
 //! Note: this module's [`EventKind`] (the lowercase `created` /
 //! `updated` / `deleted` / `merged` wire tokens the outbox stores) is
 //! distinct from the legacy PascalCase `super::EventKind` used by the
-//! in-memory [`CourseEvent`]; it is intentionally **not** re-exported at
+//! in-memory [`CourseEvent`](crate::streaming::CourseEvent); it is intentionally **not** re-exported at
 //! the `streaming` root, so refer to it as
 //! `crate::streaming::envelope::EventKind`.
 

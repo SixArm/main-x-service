@@ -3,11 +3,11 @@
 //!
 //! Two entry points cover the create/update boundary:
 //!
-//! - [`validate_thing`](crate::validation::validate_thing) collects *all*
+//! - [`validate_thing`] collects *all*
 //!   problems into a `Vec<ValidationError>` (an empty vec means valid). It
 //!   never short-circuits on the first error, so a caller can surface every
 //!   field problem at once (HTTP `422`).
-//! - [`normalize_thing`](crate::validation::normalize_thing) mutates a record
+//! - [`normalize_thing`] mutates a record
 //!   into canonical form: trims text,
 //!   lowercases URL schemes (preserving host/path), and dedupes repeatable
 //!   lists.

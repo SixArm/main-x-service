@@ -1,6 +1,6 @@
 //! Application wiring: configuration, routes, the command line, and the
 //! boot used by tests. Everything here is an ordinary function; the router
-//! that [`router`](crate::app::router) returns is a plain Axum router.
+//! that [`router`] returns is a plain Axum router.
 
 use axa::{
     AppContext, Environment, Error, Result,

@@ -1,6 +1,6 @@
 //! Configuration management for the Worker Service.
 //!
-//! Defines the [`Config`](crate::config::Config) tree and its sub-structs
+//! Defines the [`Config`] tree and its sub-structs
 //! (server, database, search, matching, observability, streaming).
 //! [`Config::default`](crate::config::Config) provides development-friendly
 //! defaults; [`Config::from_env`](crate::config::Config::from_env) is the

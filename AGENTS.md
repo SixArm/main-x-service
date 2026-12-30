@@ -205,11 +205,11 @@ discovers the 25 crates and their 16 `fuzz/` sub-crates and feeds them to each s
 | `bench` | `cargo bench --no-run` | compiles the Criterion benches (`--all-targets` already type-checks them; this proves they *link*) |
 | `container-scan` | Trivy image / base-image scan (`scripts/scan-container-images.py`) | builds each service `Dockerfile` (`image` mode, GitHub Actions [container-scan.yml](.github/workflows/container-scan.yml)) or scans its final runtime base image (`base-image` mode, [`.woodpecker.yml`](.woodpecker.yml)) and fails on `CRITICAL` CVEs per [`ci/container-scan-ignore.json`](ci/container-scan-ignore.json) |
 
-**The MSRV is the current stable minus two** — today **1.98**, from
+**The MSRV is the current stable minus two** — today **1.99**, from
 stable 1.100. It is declared per crate (`rust-version` in every
 `[package]`, since there is no root manifest to inherit from), sourced
 from [`ci/msrv.txt`](ci/msrv.txt), and enforced by the `msrv` stage. The
-`rust-toolchain.toml` pin (1.100.1, what we build, format and lint with) is
+`rust-toolchain.toml` pin (1.101.0, what we build, format and lint with) is
 deliberately ahead of the MSRV; they are distinct numbers with distinct jobs
 (§3 of the policy doc). `make ci-minimum-supported-rust-version` checks and
 tests both N-2 and N-1. The binding constraint is still

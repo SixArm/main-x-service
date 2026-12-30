@@ -10,7 +10,7 @@
 //!
 //! `organization_matcher::Organization` carries **no id of its own**
 //! (unlike person's `Person::id`) — the service assigns `pid` on create.
-//! [`to_row_value`](crate::bulk::columns::to_row_value) / [`from_row_value`](crate::bulk::columns::from_row_value) are the one place that merges an
+//! [`to_row_value`] / [`from_row_value`] are the one place that merges an
 //! `Option<Uuid>` pid with the organization's own fields into a single
 //! wire object (JSONL: the object *is* the line; CSV: the object's paths
 //! are the column cells), so every codec encodes/decodes the identical

@@ -4,8 +4,8 @@
 //! Each handler extracts [`AppState`] and the request body/query, runs the
 //! relevant business logic (validation, duplicate detection, matching,
 //! merging, masking, audit queries), and returns bare JSON
-//! ([`ok`](crate::api::ok)) or an RFC 9457 problem
-//! ([`ApiProblem`](crate::api::ApiProblem)) with the appropriate HTTP status. The `#[utoipa::path(...)]` attributes feed the
+//! ([`ok`]) or an RFC 9457 problem
+//! ([`ApiProblem`]) with the appropriate HTTP status. The `#[utoipa::path(...)]` attributes feed the
 //! OpenAPI document assembled in `super::ApiDoc`; the route table that maps
 //! paths to these functions lives in `super::workers_routes`.
 //!

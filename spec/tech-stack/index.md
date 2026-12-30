@@ -41,7 +41,7 @@ family moved off SeaORM, which no crate uses since 2026-11-08.
 
 | Concern | Technology | Purpose |
 |---|---|---|
-| Language | Rust, 2024 edition; MSRV **1.98** | Systems performance + memory safety |
+| Language | Rust, 2024 edition; MSRV **1.99** | Systems performance + memory safety |
 | Async runtime | Tokio | Async I/O and concurrency (NOT async_std) |
 | Web framework | Axum 0.8 + axa | HTTP server, routing, config/hooks/CLI (backend-only) |
 | Shared service plumbing | axa | Routes, middleware, errors, configuration, CLI, jobs (library, not framework) |
@@ -272,7 +272,7 @@ dependencies get no debug info at all.
 | Aspect | Value |
 |---|---|
 | Rust edition (target) | 2024 |
-| MSRV | **Rust 1.98** — current stable minus two, declared per crate and enforced in CI ([`../rust-msrv-n-minus-2/index.md`](../rust-msrv-n-minus-2/index.md)) |
+| MSRV | **Rust 1.99** — current stable minus two, declared per crate and enforced in CI ([`../rust-msrv-n-minus-2/index.md`](../rust-msrv-n-minus-2/index.md)) |
 | axa | 0.27, from crates.io (test helpers from `axa-test` 0.18) |
 | Axum | 0.8 |
 | sqlx | 0.9 |

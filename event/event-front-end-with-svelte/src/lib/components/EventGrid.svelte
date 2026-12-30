@@ -12,7 +12,10 @@
     - data ($derived): display rows recomputed whenever `events` changes.
 -->
 <script lang="ts">
-    import { Grid, Willow as GridTheme } from "@svar-ui/svelte-grid";
+    import {
+        Grid as SvarGrid,
+        Willow as GridTheme,
+    } from "@svar-ui/svelte-grid";
     import {
         FilterBar,
         Willow as FilterTheme,
@@ -20,6 +23,9 @@
     } from "@svar-ui/svelte-filter";
     import { t } from "#lib/i18n.svelte.js";
     import type { Event } from "#lib/api/types.js";
+    import { optionalProps } from "#lib/svar.js";
+
+    const Grid = optionalProps(SvarGrid);
 
     let {
         events,

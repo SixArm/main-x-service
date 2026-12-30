@@ -20,7 +20,7 @@
 //!    (`super::columns::from_row_value`'s `had_explicit_pid`) — this is
 //!    what makes re-importing an *export* (which carries pids) idempotent.
 //!
-//! A row satisfying none of the above is **keyless** ([`is_keyless`](crate::bulk::stable_key::is_keyless)):
+//! A row satisfying none of the above is **keyless** ([`is_keyless`]):
 //! there is no target to upsert onto, so the import pipeline routes it
 //! through duplicate detection instead of a blind create (§6).
 

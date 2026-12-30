@@ -1,8 +1,8 @@
 //! Prometheus metrics for the authentication service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry)
+//! This module owns a process-wide [`Registry`]
 //! populated with a fixed set of auth-specific counters. Application code
-//! increments the global [`Metrics`](crate::metrics::Metrics) handle returned by
+//! increments the global [`Metrics`] handle returned by
 //! [`Metrics::global`](crate::metrics::Metrics::global) (e.g. `Metrics::global().signup_total.inc()`). The
 //! HTTP surface exposes the registry at `GET /metrics.prom` in Prometheus
 //! text-exposition format (see [`crate::controllers::metrics`]). Configure

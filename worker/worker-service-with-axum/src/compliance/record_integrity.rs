@@ -28,14 +28,14 @@
 //! everything that matters.
 //!
 //! One honest limit specific to this crate: `worker_assessments` is *not*
-//! part of the assembled [`Worker`](crate::models::worker::Worker) the API serves, so it is not part of
+//! part of the assembled [`Worker`] the API serves, so it is not part of
 //! this digest either. Assessment rows are reached through their own
 //! sub-resource. Extending the hash to cover them means deciding how an
 //! assessment write rehashes its parent worker, which is a real design
 //! question rather than an oversight — recorded in the crate's
 //! `spec/12-compliance.md` rather than silently skipped.
 //!
-//! So the digest is taken over the **assembled domain [`Worker`](crate::models::worker::Worker)** — the
+//! So the digest is taken over the **assembled domain [`Worker`]** — the
 //! same value the API serves — plus the row's `deleted_at` lifecycle
 //! stamp, which the domain model does not carry.
 //!

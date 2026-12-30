@@ -1,6 +1,6 @@
 //! `Tantivy`-backed search facade for Thing records.
 //!
-//! [`SearchEngine`](crate::search::SearchEngine) wraps a [`ThingIndex`](crate::search::index::ThingIndex) with the operations the REST layer
+//! [`SearchEngine`] wraps a [`ThingIndex`] with the operations the REST layer
 //! needs: index/delete a record, exact full-text search, fuzzy (typo-tolerant)
 //! search, and the name-only "blocking" query the duplicate detector uses to
 //! narrow the candidate set before scoring. The index stores only the `id`

@@ -1,11 +1,11 @@
 //! HL7 FHIR R5 interop for the Person resource.
 //!
 //! Provides the bidirectional mapping between the internal domain
-//! `Person` and the wire-level [`FhirPerson`](crate::api::fhir::FhirPerson): `to_fhir_person` for
+//! `Person` and the wire-level [`FhirPerson`]: `to_fhir_person` for
 //! outbound responses and `from_fhir_person` for inbound requests. The
-//! FHIR resource shapes live in [`resources`](crate::api::fhir::resources), bundle handling in
-//! [`bundle`](crate::api::fhir::bundle), search-parameter parsing in [`search_parameters`](crate::api::fhir::search_parameters), and
-//! the Axum endpoints in [`handlers`](crate::api::fhir::handlers). Per
+//! FHIR resource shapes live in [`resources`], bundle handling in
+//! [`bundle`], search-parameter parsing in [`search_parameters`], and
+//! the Axum endpoints in [`handlers`]. Per
 //! `agents/share/fhir.md`'s "lossless where the model allows, explicit
 //! where it does not" principle, `from_fhir_person` parses every
 //! field FHIR carries an equivalent for (name array, marital status,
@@ -398,7 +398,7 @@ fn address_from_fhir(faddr: &resources::FhirAddress) -> Address {
     }
 }
 
-/// Parse one FHIR `ContactPoint` into the domain [`ContactPoint`](crate::models::ContactPoint),
+/// Parse one FHIR `ContactPoint` into the domain [`ContactPoint`],
 /// dropping entries with an unknown/absent system or a missing value.
 fn parse_fhir_contact_point(
     ftel: &resources::FhirContactPoint,

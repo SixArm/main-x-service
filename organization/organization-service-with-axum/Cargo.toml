@@ -4,7 +4,7 @@
 name = "organization-service"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99"
 publish = false
 default-run = "organization-service"
 description = "Organization Service - An organization administration microservice that interoperates with the organization-matcher crate"
@@ -21,7 +21,7 @@ integrity-mac = { path = "../../integrity/integrity-mac-rust-crate" }
 # an advance against one design family does not transfer.
 sha2 = { version = "0.11" }
 sha3 = { version = "0.12" }
-axa = { version = "0.27", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa = { version = "0.31", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "arbitrary_precision"] }
 tokio = { version = "1.55", default-features = false, features = [
@@ -56,7 +56,7 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 prometheus = { version = "0.14" }
 
 # Faster memory allocator, used only for MUSL static builds (see src/bin/main.rs).
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 # Canonical matching algorithm — embedded and used directly as the API DTO.
 organization-matcher = { path = "../organization-matcher-rust-crate" }
@@ -102,12 +102,12 @@ required-features = []
 [dev-dependencies]
 # reqwest's `rustls-no-provider` needs a process-default provider in tests.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-axa-test = "0.18"
+axa-test = "0.22"
 # A local OIDC provider so tests/keycloak_guard.rs can push a Keycloak access
 # token through the real guard without a Keycloak container. Tests only.
 authentication-verifier = { path = "../../authentication/authentication-verifier-rust-crate", default-features = false, features = ["test-idp"] }
 criterion = { version = "0.8", features = ["html_reports"] }
-axa = { version = "0.27", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
+axa = { version = "0.31", features = ["postgres-sqlx", "queue", "openapi", "opentelemetry", "versioning", "ratelimit", "cursor-pagination"] }
 # The `TestServer` axa's testing harness hands to a request test, and
 # `multipart::{MultipartForm, Part}` for the BLK-5 bulk-import request
 # tests (`tests/requests/bulk.rs`). Named explicitly so those tests can

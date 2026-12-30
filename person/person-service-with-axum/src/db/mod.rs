@@ -5,11 +5,11 @@
 //! `query_as!` / `query_scalar!` literal so the compiler checks it against
 //! the schema.
 //!
-//! [`create_connection`](crate::db::create_connection) builds a pooled `PgPool` from
-//! [`DatabaseConfig`](crate::config::DatabaseConfig). The submodules cover the row structs ([`models`]),
+//! [`create_connection`] builds a pooled `PgPool` from
+//! [`DatabaseConfig`]. The submodules cover the row structs ([`models`]),
 //! the repository trait and its implementation (`repositories`:
-//! [`PersonRepository`](crate::db::repositories::PersonRepository) / [`PgPersonRepository`](crate::db::repositories::PgPersonRepository)), and the HIPAA-style
-//! [`AuditLogRepository`](crate::db::audit::AuditLogRepository) ([`audit`](crate::db::audit)). The key traits and types are
+//! [`PersonRepository`] / [`PgPersonRepository`]), and the HIPAA-style
+//! [`AuditLogRepository`] ([`audit`]). The key traits and types are
 //! re-exported here for convenience.
 
 use sqlx::PgPool;

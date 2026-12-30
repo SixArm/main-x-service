@@ -1,11 +1,11 @@
 //! API surface for the worker service: REST, gRPC, and FHIR.
 //!
-//! Submodules: [`rest`](crate::api::rest) (the primary Axum JSON API),
-//! [`fhir`](crate::api::fhir) (HL7 FHIR R5 endpoints), and
-//! [`grpc`](crate::api::grpc) (a real Tonic server — Create/Get/List/Delete
+//! Submodules: [`rest`] (the primary Axum JSON API),
+//! [`fhir`] (HL7 FHIR R5 endpoints), and
+//! [`grpc`] (a real Tonic server — Create/Get/List/Delete
 //! Worker). This module also defines the shared response helpers: a REST
-//! success is bare JSON, built with [`ok`](crate::api::ok), and an error is
-//! an RFC 9457 problem, built with [`ApiProblem`](crate::api::ApiProblem),
+//! success is bare JSON, built with [`ok`], and an error is
+//! an RFC 9457 problem, built with [`ApiProblem`],
 //! the same shape axa answers its own errors with (`spec/restful` §1.3).
 
 /// HL7 FHIR R5 endpoints (the `Worker` resource).

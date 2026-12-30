@@ -11,7 +11,10 @@
     - data — `places` projected into flat grid rows (reactive).
 -->
 <script lang="ts">
-    import { Grid, Willow as GridTheme } from "@svar-ui/svelte-grid";
+    import {
+        Grid as SvarGrid,
+        Willow as GridTheme,
+    } from "@svar-ui/svelte-grid";
     import {
         FilterBar,
         Willow as FilterTheme,
@@ -19,6 +22,9 @@
     } from "@svar-ui/svelte-filter";
     import type { Place } from "#lib/api/types.js";
     import { t, translate } from "#lib/i18n.svelte.js";
+    import { optionalProps } from "#lib/svar.js";
+
+    const Grid = optionalProps(SvarGrid);
 
     let {
         places,

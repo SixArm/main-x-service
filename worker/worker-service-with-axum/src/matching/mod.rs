@@ -2,30 +2,30 @@
 //!
 //! Matching answers the question "do these two worker records describe the
 //! same person?" by producing a confidence score in `[0.0, 1.0]`, a
-//! per-component breakdown, and the [`MatchEvidence`](crate::matching::evidence::MatchEvidence) that says how much
+//! per-component breakdown, and the [`MatchEvidence`] that says how much
 //! the compared data *proves* (`agents/share/match-evidence.md`). Two
-//! strategies are offered behind the [`WorkerMatcher`](crate::matching::WorkerMatcher) trait:
+//! strategies are offered behind the [`WorkerMatcher`] trait:
 //!
-//! - [`ProbabilisticMatcher`](crate::matching::ProbabilisticMatcher) — the service's matcher. It scores through
+//! - [`ProbabilisticMatcher`] — the service's matcher. It scores through
 //!   the canonical `worker-matcher` engine via `adapter::to_matcher_worker`:
 //!   the score, `is_match`, the quality band, the breakdown and the
 //!   evidence are all the engine's. Since spec §13 T-23 closed, a
 //!   component neither worker holds is left out of the score rather than
 //!   counted as `0`.
-//! - [`DeterministicMatcher`](crate::matching::DeterministicMatcher) — rule-based scoring with short-circuits (an
+//! - [`DeterministicMatcher`] — rule-based scoring with short-circuits (an
 //!   exact tax-ID or identifier match pins the score to 1.0), from the
-//!   service's own [`DeterministicScorer`](crate::matching::scoring::DeterministicScorer); its breakdown and evidence are
+//!   service's own [`DeterministicScorer`]; its breakdown and evidence are
 //!   the engine's view of the same pair.
 //!
 //! Submodules:
 //! - `algorithms` — the individual component comparison functions.
-//! - [`phonetic`](crate::matching::phonetic) — Soundex phonetic encoding used as a name-score bonus.
-//! - [`scoring`](crate::matching::scoring) — the service's own [`ProbabilisticScorer`](crate::matching::scoring::ProbabilisticScorer) /
-//!   [`DeterministicScorer`](crate::matching::scoring::DeterministicScorer) and the [`MatchQuality`](crate::matching::scoring::MatchQuality) bands.
-//! - [`adapter`](crate::matching::adapter) — bridges service [`Worker`](crate::models::worker::Worker) records into the canonical
+//! - [`phonetic`] — Soundex phonetic encoding used as a name-score bonus.
+//! - [`scoring`] — the service's own [`ProbabilisticScorer`] /
+//!   [`DeterministicScorer`] and the [`MatchQuality`] bands.
+//! - [`adapter`] — bridges service [`Worker`] records into the canonical
 //!   `worker-matcher` crate (re-exported here as `matcher_lib`).
-//! - [`evidence`](crate::matching::evidence) — the wire mirror of the matcher's evidence.
-//! - [`frequencies`](crate::matching::frequencies) — value frequencies counted over the registry.
+//! - [`evidence`] — the wire mirror of the matcher's evidence.
+//! - [`frequencies`] — value frequencies counted over the registry.
 //!
 //! # Examples
 //!
@@ -47,7 +47,7 @@ use crate::Result;
 use crate::config::MatchingConfig;
 use crate::models::Worker;
 
-/// Bridge from service-side [`Worker`] records into the canonical `worker-matcher` crate.
+/// Bridge from service-side [`Worker`](crate::models::Worker) records into the canonical `worker-matcher` crate.
 pub mod adapter;
 pub mod algorithms;
 /// Per-component matching algorithms (name, DOB, gender, address, identifier, tax id, document).

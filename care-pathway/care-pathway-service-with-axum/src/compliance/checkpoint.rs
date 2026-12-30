@@ -17,7 +17,7 @@
 //!
 //! ## The mechanism
 //!
-//! A [`Checkpoint`](crate::compliance::checkpoint::Checkpoint) states "at position *N* the chain head was *H*, and
+//! A [`Checkpoint`] states "at position *N* the chain head was *H*, and
 //! *C* rows stood at or before *N*", plus a MAC so the checkpoint itself
 //! cannot be rewritten by someone holding only the database. The operator
 //! takes one periodically and stores it **outside this database** — a log

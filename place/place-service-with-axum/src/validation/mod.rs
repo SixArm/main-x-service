@@ -128,7 +128,7 @@ fn cap_string_array(errors: &mut Vec<ValidationError>, field: &str, values: &[St
     }
 }
 
-/// SEC-M1: cap the nested [`PostalAddress`](crate::models::address::PostalAddress)
+/// SEC-M1: cap the nested [`PostalAddress`]
 /// text fields, dotted under `address.*`.
 fn place_address_caps(errors: &mut Vec<ValidationError>, place: &Place) {
     if let Some(addr) = &place.address {
@@ -430,7 +430,7 @@ pub fn gln_is_valid(gln: &str) -> bool {
 /// `:` separator, hours in `00..=23`, and minutes in `00..=59`.
 ///
 /// Used by [`validate_place`] to reject malformed
-/// [`OpeningHoursSpecification`](crate::models::opening_hours::OpeningHoursSpecification)
+/// `OpeningHoursSpecification`
 /// times such as `"25:99"`, `"9am"`, or `""`. Schema.org stores opening hours
 /// as plain strings, so without this check any text would be accepted.
 ///

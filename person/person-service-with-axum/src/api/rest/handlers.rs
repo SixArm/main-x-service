@@ -1,11 +1,11 @@
 //! Axum handler functions and their request/response DTOs.
 //!
 //! Each handler takes [`AppState`] plus extracted path/query/JSON inputs
-//! and returns bare JSON ([`ok`](crate::api::ok)) or an RFC 9457 problem
-//! ([`ApiProblem`](crate::api::ApiProblem)) with an appropriate HTTP status. The flow follows the create/match/merge/search pipelines:
+//! and returns bare JSON ([`ok`]) or an RFC 9457 problem
+//! ([`ApiProblem`]) with an appropriate HTTP status. The flow follows the create/match/merge/search pipelines:
 //! validation, real-time duplicate detection, persistence via the
 //! repository, and search-index synchronization. The `#[utoipa::path]`
-//! attributes feed [`ApiDoc`] for OpenAPI/Swagger.
+//! attributes feed [`ApiDoc`](crate::api::rest::ApiDoc) for OpenAPI/Swagger.
 
 use crate::api::{ApiProblem, ok};
 use axa::client::ClientAddr;

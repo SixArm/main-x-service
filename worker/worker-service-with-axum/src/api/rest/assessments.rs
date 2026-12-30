@@ -6,7 +6,7 @@
 //! The surface is a sub-resource of a worker, so every request first
 //! loads the worker (`404` when unknown) and authorises at the
 //! **worker** level via the record-level ABAC guard
-//! ([`authorize_record`](crate::api::rest::auth::authorize_record)) — reading a worker's psychometric profile is
+//! ([`authorize_record`]) — reading a worker's psychometric profile is
 //! gated exactly like reading the worker, and recording one like
 //! writing the worker. All of it is a no-op when `WORKER_REQUIRE_AUTH`
 //! is off (the family's default-off posture,
@@ -24,7 +24,7 @@
 //!   audit row.
 //!
 //! Mutations are validated with
-//! [`validate_assessment`](crate::validation::validate_assessment)
+//! [`validate_assessment`]
 //! (`422` on failure) and status changes go through the lifecycle
 //! machine ([`AssessmentStatus::can_transition_to`](crate::models::assessment::AssessmentStatus::can_transition_to)), so an assessment
 //! cannot be walked backwards or resurrected from a terminal state.

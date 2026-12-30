@@ -11,23 +11,23 @@
 //! configuration (so its `proof_bits` bar is the family default, 30).
 //!
 //! Auto-merge is gated on `MatchStrength::Proven` (§4 of the contract);
-//! see [`permits_auto_merge`](crate::matching::evidence::permits_auto_merge).
+//! see [`permits_auto_merge`].
 //!
 //! # Value frequencies (contract §7)
 //!
 //! Agreeing on a common name ("USB Cable") proves less than agreeing on a
-//! rare one. [`frequencies_from`](crate::matching::evidence::frequencies_from) counts, over a population of active
+//! rare one. [`frequencies_from`] counts, over a population of active
 //! records, the share holding each name key (the matcher's own
 //! `frequency_key`, over the primary name and every alternate name,
 //! each record counted once per key). Below
-//! [`MIN_FREQUENCY_POPULATION`](crate::matching::evidence::MIN_FREQUENCY_POPULATION) records the result is [`Frequencies::None`](crate::matching::evidence::Frequencies::None)
+//! [`MIN_FREQUENCY_POPULATION`] records the result is [`Frequencies::None`]
 //! (a share from a small population is noise), so the plain `m`/`u`
 //! table applies.
 //!
-//! [`FrequencyCache`](crate::matching::evidence::FrequencyCache) holds the table the create-time and
+//! [`FrequencyCache`] holds the table the create-time and
 //! `check-duplicates` paths use: rebuilt when older than
-//! [`FREQUENCY_MAX_AGE`](crate::matching::evidence::FREQUENCY_MAX_AGE) by paging the repository, at most
-//! [`FREQUENCY_SCAN_CAP`](crate::matching::evidence::FREQUENCY_SCAN_CAP) records (above the cap the table is a sample
+//! [`FREQUENCY_MAX_AGE`] by paging the repository, at most
+//! [`FREQUENCY_SCAN_CAP`] records (above the cap the table is a sample
 //! of the most recently created records).
 //!
 //! # Masking

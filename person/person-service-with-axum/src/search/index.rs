@@ -3,10 +3,10 @@
 //! [`PersonIndexSchema`] declares the eleven indexed fields and how each
 //! is analyzed (`TEXT` = tokenized/lowercased for fuzzy name search,
 //! `STRING` = verbatim for exact lookups like ID and postal code).
-//! [`PersonIndex`] owns the on-disk [`Index`](tantivy::Index), a cached
-//! [`PersonIndexSchema`], and a long-lived [`IndexReader`](tantivy::IndexReader); it offers
+//! [`PersonIndex`] owns the on-disk [`Index`], a cached
+//! [`PersonIndexSchema`], and a long-lived [`IndexReader`]; it offers
 //! create/open, writer/reader accessors, manual reload, stats, and
-//! optimize. [`SearchEngine`] is the higher-level
+//! optimize. [`SearchEngine`](crate::search::SearchEngine) is the higher-level
 //! wrapper most code should use.
 
 use std::path::Path;

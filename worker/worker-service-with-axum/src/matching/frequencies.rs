@@ -14,7 +14,7 @@
 //!   loaded.
 //! - [`FrequencyCache`] holds one for the request paths (create-time
 //!   duplicate check, `check-duplicates`, `match`). It is rebuilt when
-//!   older than [`FREQUENCY_TABLE_TTL`](crate::matching::frequencies::FREQUENCY_TABLE_TTL), **in a background task**: the
+//!   older than [`FREQUENCY_TABLE_TTL`], **in a background task**: the
 //!   request that finds it stale starts the rebuild and is served the
 //!   table it already had, so no request ever waits on a scan. Until the
 //!   first build finishes, requests get [`FrequencySource::None`].

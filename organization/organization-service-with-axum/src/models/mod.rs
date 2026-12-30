@@ -7,7 +7,7 @@
 //! checked at compile time against the committed `.sqlx/` data, so a
 //! reviewer reads the whole of the service's SQL in this directory. The
 //! schema itself is the plain SQL under `migrations/`, run by
-//! [`MIGRATOR`](crate::models::MIGRATOR).
+//! [`MIGRATOR`].
 //!
 //! A helper that writes takes an [`axa::postgres_sqlx::Db`], so the caller passes
 //! either the pool or its own open transaction (`&mut *txn`). That is how

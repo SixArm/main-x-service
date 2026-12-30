@@ -5,10 +5,10 @@
 //! is the idempotent create/update on the
 //! `(from_pid, kind, to_ref, valid_from)` unique key (it also **revives**
 //! a soft-deleted row so the edge id stays stable across re-asserts),
-//! [`list_active`](crate::db::entity_links::list_active) lists a person's live outbound edges, [`find_active`](crate::db::entity_links::find_active)
-//! fetches one scoped to a person, [`list_all_active`](crate::db::entity_links::list_all_active) is the
+//! [`list_active`] lists a person's live outbound edges, [`find_active`]
+//! fetches one scoped to a person, [`list_all_active`] is the
 //! aggregator's reconciliation pull across all persons, and
-//! [`soft_delete`](crate::db::entity_links::soft_delete) withdraws one. Edge **validation** (that `to_ref`
+//! [`soft_delete`] withdraws one. Edge **validation** (that `to_ref`
 //! parses and the `kind`/endpoint pair is permitted) is DB-free and lives
 //! in `api::rest::links`; this layer never touches the far service.
 //!

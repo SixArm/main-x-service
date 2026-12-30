@@ -2,11 +2,11 @@
 //!
 //! Two operations support data-protection regimes:
 //!
-//! - [`mask_thing`](crate::privacy::mask_thing) returns a copy with sensitive
+//! - [`mask_thing`] returns a copy with sensitive
 //!   fields obscured, for privacy-conscious display (e.g. the masked-view
 //!   endpoint). Most schema.org/Thing properties are public bibliographic
 //!   data, so only `owner` and identifier values/URLs are touched.
-//! - [`gdpr_export`](crate::privacy::gdpr_export) returns the record's full
+//! - [`gdpr_export`] returns the record's full
 //!   JSON, unmodified, for a
 //!   GDPR Article 15 data-portability request.
 //!

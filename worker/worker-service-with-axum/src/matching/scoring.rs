@@ -1,7 +1,7 @@
 //! Match scoring calculations.
 //!
 //! Combines the per-component scores from
-//! [`algorithms`] into a single overall match
+//! [`algorithms`](crate::matching::algorithms) into a single overall match
 //! score. Two strategies live here:
 //!
 //! - [`ProbabilisticScorer`] — a weighted sum across name, birth date,

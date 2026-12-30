@@ -7,7 +7,7 @@
 //!
 //! 1. **Deterministic short-circuit** — if the records share a globally-unique
 //!    identifier
-//!    ([`has_deterministic_match`](crate::matching::identifier::has_deterministic_match)),
+//!    ([`has_deterministic_match`]),
 //!    return 1.0 immediately.
 //! 2. **Component scores** — name, identifier, description, url, same_as.
 //! 3. **Weighted average** over only the components for which *both* records

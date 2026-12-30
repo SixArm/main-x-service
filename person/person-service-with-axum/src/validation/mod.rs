@@ -1,10 +1,10 @@
 //! Data-quality validation and normalization for person records.
 //!
-//! The REST create/update handlers call [`validate_person`](crate::validation::validate_person) at the
+//! The REST create/update handlers call [`validate_person`] at the
 //! request boundary and reject (HTTP 422) any person that returns a
-//! non-empty [`ValidationError`](crate::validation::ValidationError) list. The same boundary also
-//! *normalizes* inputs — [`normalize_phone`](crate::validation::normalize_phone) produces an E.164-like
-//! string and [`standardize_address`](crate::validation::standardize_address) title-cases the locality,
+//! non-empty [`ValidationError`] list. The same boundary also
+//! *normalizes* inputs — [`normalize_phone`] produces an E.164-like
+//! string and [`standardize_address`] title-cases the locality,
 //! uppercases region/country, and expands street-type abbreviations.
 //!
 //! All functions here are pure (no I/O), so they are cheap to unit test

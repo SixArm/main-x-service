@@ -199,9 +199,9 @@ proptest! {
     /// examples pinned in `src/matcher.rs`'s unit tests. `url`/`same_as`
     /// are cleared on both sides so the shared degenerate identifier is
     /// the *only* thing `deterministic_match` could possibly fire on —
-    /// `thing_strategy()`'s small same_as/url alphabets can otherwise
+    /// `thing_strategy()`'s small `same_as/url` alphabets can otherwise
     /// coincidentally collide between two independently-generated things,
-    /// which would be a real (and correct) same_as/url match unrelated to
+    /// which would be a real (and correct) `same_as/url` match unrelated to
     /// this property.
     #[test]
     fn deterministic_match_never_trips_on_a_shared_degenerate_identifier(

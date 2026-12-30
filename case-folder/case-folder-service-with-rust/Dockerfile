@@ -8,7 +8,7 @@
 # There is no database. Production needs AUTH_SECRET, and the
 # MAIN_*_SERVICE_BASE_URL settings for the five upstream services.
 
-FROM rust:1.100-slim AS builder
+FROM rust:1.101-slim AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config \

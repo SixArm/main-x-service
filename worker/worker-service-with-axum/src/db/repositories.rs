@@ -1,4 +1,4 @@
-//! Repository layer translating between domain [`Worker`](crate::models::worker::Worker)s and their rows.
+//! Repository layer translating between domain [`Worker`]s and their rows.
 //!
 //! [`WorkerRepository`] is the async trait the API depends on;
 //! [`PgWorkerRepository`] is the `PostgreSQL` implementation over sqlx. The

@@ -1,10 +1,10 @@
 //! REST API wiring: route tables and the OpenAPI document.
 //!
-//! [`workers_routes`](crate::api::rest::workers_routes) mounts every handler under `/api`,
-//! [`metrics_routes`](crate::api::rest::metrics_routes) exposes `/metrics.prom`, and [`fhir_routes`](crate::api::rest::fhir_routes) the FHIR
-//! surface; `App::routes` mounts all three. [`ApiDoc`](crate::api::rest::ApiDoc) is the
+//! [`workers_routes`] mounts every handler under `/api`,
+//! [`metrics_routes`] exposes `/metrics.prom`, and [`fhir_routes`] the FHIR
+//! surface; `App::routes` mounts all three. [`ApiDoc`] is the
 //! utoipa-generated OpenAPI spec. Handlers live in `handlers`, shared state
-//! in [`state`](crate::api::rest::state).
+//! in [`state`].
 
 use utoipa::OpenApi;
 

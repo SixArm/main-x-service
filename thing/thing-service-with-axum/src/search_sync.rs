@@ -2,7 +2,7 @@
 //!
 //! Each `thing-service` replica maintains its own node-local Tantivy
 //! directory (`SEARCH_INDEX_PATH`). Inline write handlers keep the writing
-//! replica fresh on a best-effort basis, while [`SearchSynchronizer`](crate::search_sync::SearchSynchronizer)
+//! replica fresh on a best-effort basis, while [`SearchSynchronizer`]
 //! tails PostgreSQL `things` changes in `(change_xid, id)` order using a
 //! persisted per-replica watermark (`.search_sync_watermark.json`).
 //!

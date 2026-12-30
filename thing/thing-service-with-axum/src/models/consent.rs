@@ -1,11 +1,11 @@
 //! Consent records for data-protection compliance (GDPR).
 //!
 //! Some things — a personal device, a personally-identifying record — are
-//! subject to data-protection regimes. A [`Consent`](crate::models::consent::Consent)
+//! subject to data-protection regimes. A [`Consent`]
 //! captures a single grant of a particular
-//! [`ConsentType`](crate::models::consent::ConsentType) against a
+//! [`ConsentType`] against a
 //! `Thing`, tracking its
-//! [`ConsentStatus`](crate::models::consent::ConsentStatus) and optional expiry.
+//! [`ConsentStatus`] and optional expiry.
 //! [`Consent::is_active`](crate::models::consent::Consent::is_active)
 //! is the one predicate callers need: it folds status and expiry into a
 //! single boolean.

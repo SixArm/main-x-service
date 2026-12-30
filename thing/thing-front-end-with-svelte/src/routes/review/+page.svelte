@@ -38,7 +38,11 @@
   table renders its documented empty state rather than a lie.
 -->
 <script lang="ts">
-    import { Kanban, Willow, getCardShape } from "@svar-ui/svelte-kanban";
+    import {
+        Kanban as SvarKanban,
+        Willow,
+        getCardShape,
+    } from "@svar-ui/svelte-kanban";
     import type { KanbanInstanceApi } from "@svar-ui/svelte-kanban";
     import { ThingRepository } from "#lib/api/things.js";
     import { describeApiError } from "#lib/api/errorHandling.js";
@@ -59,6 +63,9 @@
     } from "#lib/review.js";
     import { t, translate } from "#lib/i18n.svelte.js";
     import type { StringKey } from "#lib/i18n.svelte.js";
+    import { optionalProps } from "#lib/svar.js";
+
+    const Kanban = optionalProps(SvarKanban);
 
     const repo = ThingRepository.withFetch();
 

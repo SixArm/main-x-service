@@ -7,7 +7,7 @@
 //! `query_scalar!` literal, checked at compile time against the committed
 //! `.sqlx/` data, so a reviewer reads the whole of the service's SQL in
 //! this directory. The schema itself is the plain SQL under
-//! `migrations/`, run by [`MIGRATOR`](crate::models::MIGRATOR).
+//! `migrations/`, run by [`MIGRATOR`].
 //!
 //! A helper takes an [`axa::postgres_sqlx::Db`] (or a `&mut PgConnection` when it
 //! only ever runs inside a caller's transaction), so the caller passes

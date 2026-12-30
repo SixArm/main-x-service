@@ -1,8 +1,8 @@
 //! Typed identifiers for a `Thing`.
 //!
-//! A [`ThingIdentifier`](crate::models::identifier::ThingIdentifier) follows
+//! A [`ThingIdentifier`] follows
 //! the schema.org [PropertyValue](https://schema.org/PropertyValue) shape: a
-//! scheme ([`IdentifierType`](crate::models::identifier::IdentifierType)) plus
+//! scheme ([`IdentifierType`]) plus
 //! a value, with optional human-readable name and authoritative URL.
 //! Identifiers are the strongest matching signal — a shared globally-unique
 //! identifier (see

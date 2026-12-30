@@ -6,7 +6,7 @@
 //! in-transaction `INSERT` — it takes an [`axa::postgres_sqlx::Db`] so a request
 //! handler can pass its own open transaction, giving the entity write and
 //! the event the same commit boundary. `Model::recent` projects the last
-//! N rows to the frozen operator [`EventView`](crate::streaming::EventView) shape.
+//! N rows to the frozen operator [`EventView`] shape.
 //! `Model::unpublished` / `Model::mark_published` /
 //! `Model::purge_published` are the Phase-3 relay worker's poll, ack and
 //! retention sweep.

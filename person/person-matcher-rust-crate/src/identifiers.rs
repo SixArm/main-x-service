@@ -1653,7 +1653,7 @@ pub fn parse_uk_nino(s: &str) -> Option<String> {
         return None;
     }
     let suffix = bytes[8] as char;
-    if !matches!(suffix, 'A' | 'B' | 'C' | 'D') {
+    if !matches!(suffix, 'A'..='D') {
         return None;
     }
     Some(cleaned)

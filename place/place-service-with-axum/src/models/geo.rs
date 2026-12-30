@@ -1,6 +1,6 @@
 //! Geographic coordinates for a [`Place`](crate::models::place::Place).
 //!
-//! This module defines [`GeoCoordinates`](crate::models::geo::GeoCoordinates), a WGS 84 latitude/longitude
+//! This module defines [`GeoCoordinates`], a WGS 84 latitude/longitude
 //! (and optional elevation) value object modeled on
 //! [schema.org/GeoCoordinates](https://schema.org/GeoCoordinates), plus a
 //! [great-circle distance](https://en.wikipedia.org/wiki/Great-circle_distance)

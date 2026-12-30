@@ -8,8 +8,8 @@
 //!
 //! Search returns person *IDs* (as strings); callers then hydrate the
 //! full records from the repository. Index internals (schema, stats,
-//! reader/writer lifecycle) live in [`index`](crate::search::index); the query helpers live in
-//! [`query`](crate::search::query).
+//! reader/writer lifecycle) live in [`index`]; the query helpers live in
+//! [`query`].
 //!
 //! Examples are omitted here because constructing an engine requires an
 //! on-disk index directory (typically a `tempfile::tempdir()` in tests);

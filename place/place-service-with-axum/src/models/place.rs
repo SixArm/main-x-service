@@ -1,4 +1,4 @@
-//! The central [`Place`](crate::models::place::Place) aggregate — a physical place identity, modeled on
+//! The central [`Place`] aggregate — a physical place identity, modeled on
 //! [schema.org/Place](https://schema.org/Place).
 //!
 //! `Place` is the record every other layer revolves around: matching scores

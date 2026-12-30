@@ -1,8 +1,8 @@
 //! Prometheus metrics for the person service.
 //!
-//! This module owns a process-wide [`Registry`](prometheus::Registry) populated with a fixed set
+//! This module owns a process-wide [`Registry`] populated with a fixed set
 //! of counters and histograms. Application code increments the global
-//! [`METRICS`](crate::metrics::METRICS) via `crate::metrics::METRICS` (e.g.
+//! [`METRICS`] via `crate::metrics::METRICS` (e.g.
 //! `METRICS.person_created_total.inc()`). The REST API exposes the
 //! registry at `GET /metrics.prom` in Prometheus text-exposition format
 //! (see [`crate::api::rest::handlers::metrics_prom`]). Configure your

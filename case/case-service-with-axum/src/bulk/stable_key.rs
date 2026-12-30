@@ -23,7 +23,7 @@
 //! "always-present" fallback: `case_matcher::Case` has no `tax_id`-style
 //! convenience scalar, and — critically — [`BulkCaseRow::pid`](crate::bulk::row::BulkCaseRow::pid) is a
 //! genuine `Option<Uuid>` with no fabricated default (see `row`'s
-//! module docs), so [`resolve_stable_key`](crate::bulk::stable_key::resolve_stable_key) can simply return `None` for a
+//! module docs), so [`resolve_stable_key`] can simply return `None` for a
 //! row with neither. That `None` **is** the keyless signal; there is no
 //! separate `row_has_explicit_id` byte-sniff to reconcile it with.
 
