@@ -273,7 +273,7 @@ dependencies get no debug info at all.
 |---|---|
 | Rust edition (target) | 2024 |
 | MSRV | **Rust 1.99** — current stable minus two, declared per crate and enforced in CI ([`../rust-msrv-n-minus-2/index.md`](../rust-msrv-n-minus-2/index.md)) |
-| axa | 0.27, from crates.io (test helpers from `axa-test` 0.18) |
+| axa | 0.33, from crates.io (test helpers from `axa-test` 0.24) |
 | Axum | 0.8 |
 | sqlx | 0.9 |
 | PostgreSQL | 18+ |

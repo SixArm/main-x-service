@@ -24,7 +24,7 @@ label (patient details, cabinet labels, worker name + role) so the
 audit log remains useful even when the upstream services rename
 records or go offline.
 
-- **Axum** on **[axa](https://github.com/publicprojects-io/axa)** 0.11 — the shared routes, middleware, health checks, configuration and command line
+- **Axum** on **[axa](https://github.com/publicprojects-io/axa)** 0.33 — the shared routes, middleware, health checks, configuration and command line
 - **No database** — the tracker owns no tables, and axa is built without a database feature, so it boots with no Postgres.
 - **[person-service-with-axum](../../person/person-service-with-axum)** — Main Patient Service backend
 - **[place-service-with-axum](../../place/place-service-with-axum)** — Main Place Service backend

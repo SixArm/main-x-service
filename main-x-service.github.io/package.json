@@ -15,17 +15,17 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@lilydesignsystem/svelte-picker-bar": "^0.13.0",
+    "@lilydesignsystem/svelte-picker-bar": "^0.13.2",
     "@lilydesignsystem/svelte-share-picker": "^0.4.0",
     "@lilydesignsystem/svelte-theme-picker": "^0.7.0",
-    "@lilydesignsystem/themes": "0.16.0"
+    "@lilydesignsystem/themes": "0.18.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.2",
     "@sveltejs/kit": "^3.7.0",
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
-    "svelte": "^5.63.0",
+    "svelte": "^5.63.1",
     "svelte-check": "^4.8.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

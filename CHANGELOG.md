@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed — `axa` 0.33 and current dependencies
+
+- Upgraded to `axa` 0.33 and `axa-test` 0.24, and refreshed every committed `Cargo.lock`.
+- Every front end and the documentation site use `@lilydesignsystem/themes` 0.18.1 and `svelte-picker-bar` 0.13.2; the
+  front ends use `svelte-headless` 0.27.2. Svelte is 5.63.1.
+- The case-folder front end stays on TypeScript 6: `typescript-eslint` and `openapi-typescript` do not support 7 yet.
+
 ### Changed — TypeScript 7 in the front ends
 
 - The case, care-pathway, course, event, organization, patient-flow, person, place, thing and worker front ends use
